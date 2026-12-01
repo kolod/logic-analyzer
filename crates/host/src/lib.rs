@@ -25,6 +25,7 @@ pub mod markers;
 pub mod notices;
 pub mod plan;
 pub mod presentation;
+pub mod sample_marks;
 pub mod sanitize;
 pub mod sessions;
 pub mod settings;
@@ -49,4 +50,4 @@ pub use state::{
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,
 /// events or their meaning changes this value together with the document.
-pub const HOST_API_VERSION: &str = "2.5";
+pub const HOST_API_VERSION: &str = "2.6";

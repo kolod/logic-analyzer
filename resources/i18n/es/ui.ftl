@@ -197,6 +197,7 @@ notice-view-newer = Los ajustes de vista de este archivo proceden de una versió
 menu-file-settings = Ajustes…
 menu-view-scale-up = Interfaz más grande
 menu-view-scale-down = Interfaz más pequeña
+menu-view-sample-marks = Mostrar los puntos de muestreo
 menu-help-about = Acerca de
 settings-title = Ajustes
 settings-unsaved-title = Captura sin guardar

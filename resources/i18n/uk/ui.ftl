@@ -197,6 +197,7 @@ notice-view-newer = Налаштування вигляду в цьому фай
 menu-file-settings = Налаштування…
 menu-view-scale-up = Збільшити інтерфейс
 menu-view-scale-down = Зменшити інтерфейс
+menu-view-sample-marks = Показувати мітки відліків
 menu-help-about = Про програму
 settings-title = Налаштування
 settings-unsaved-title = Незбережений запис

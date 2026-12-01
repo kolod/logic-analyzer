@@ -197,6 +197,7 @@ notice-view-newer = このファイルの表示設定は新しいバージョン
 menu-file-settings = 設定…
 menu-view-scale-up = 表示を拡大
 menu-view-scale-down = 表示を縮小
+menu-view-sample-marks = サンプル点を表示
 menu-help-about = バージョン情報
 settings-title = 設定
 settings-unsaved-title = 未保存のキャプチャ

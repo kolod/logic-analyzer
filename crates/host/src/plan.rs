@@ -117,6 +117,10 @@ pub struct ChannelPlan {
     pub edge_before: bool,
     /// A real edge of this channel lies after the window.
     pub edge_after: bool,
+    /// The level at the first sample of the window differs from the level of the sample before
+    /// it: a real change lies exactly at the left edge of the window. Only filled in by
+    /// [`build_plan_for_marks`] with its flag set; `false` otherwise.
+    pub edge_at_start: bool,
     /// Contiguous, sorted segments that cover every column.
     pub segments: Vec<Segment>,
 }
@@ -143,6 +147,21 @@ pub(crate) fn real_edge_after(snapshot: &Snapshot, channel: u8, from: u64) -> Op
         at = edge.position;
     }
     None
+}
+
+/// Whether the level of `channel` at `position` differs from the level just before it, both
+/// being real data.
+fn changes_at(snapshot: &Snapshot, channel: u8, position: u64) -> bool {
+    let Some(before) = position.checked_sub(1) else {
+        return false;
+    };
+    match (
+        snapshot.level_at(channel, before),
+        snapshot.level_at(channel, position),
+    ) {
+        (Ok(a), Ok(b)) => a != b && a != LevelState::Missing && b != LevelState::Missing,
+        _ => false,
+    }
 }
 
 /// The position of the last real transition of `channel` before `before`.
@@ -326,7 +345,8 @@ impl FramePlan {
 }
 
 /// Builds the plan. Never panics and never fails: a problem gives
-/// [`FrameState::CannotDraw`].
+/// [`FrameState::CannotDraw`]. The part that only the sample marks need
+/// ([`ChannelPlan::edge_at_start`]) is left out; see [`build_plan_for_marks`].
 #[must_use]
 pub fn build_plan(
     snapshot: Option<&Snapshot>,
@@ -334,8 +354,22 @@ pub fn build_plan(
     pixels: u32,
     channels: &[ChannelView],
 ) -> FramePlan {
+    build_plan_for_marks(snapshot, window, pixels, channels, false)
+}
+
+/// Like [`build_plan`]; with `sample_marks` the plan also says, for each channel, whether the level
+/// changes exactly at the first sample of the window ([`ChannelPlan::edge_at_start`]), which costs two
+/// more index lookups per channel and is needed only while the sample marks are shown.
+#[must_use]
+pub fn build_plan_for_marks(
+    snapshot: Option<&Snapshot>,
+    window: &ViewWindow,
+    pixels: u32,
+    channels: &[ChannelView],
+    sample_marks: bool,
+) -> FramePlan {
     let built = catch_unwind(AssertUnwindSafe(|| {
-        build_inner(snapshot, window, pixels, channels)
+        build_inner(snapshot, window, pixels, channels, sample_marks)
     }));
     built.unwrap_or_else(|_| {
         tracing::error!(target: "la_host", "the frame plan panicked");
@@ -353,6 +387,7 @@ fn build_inner(
     window: &ViewWindow,
     pixels: u32,
     channels: &[ChannelView],
+    sample_marks: bool,
 ) -> FramePlan {
     let Some(snapshot) = snapshot else {
         return FramePlan::blank(FrameState::NoCapture, window, pixels);
@@ -389,6 +424,7 @@ fn build_inner(
                 height: view.height,
                 edge_before: false,
                 edge_after: false,
+                edge_at_start: false,
                 segments: vec![Segment::Beyond {
                     from: 0,
                     to: pixels,
@@ -413,6 +449,7 @@ fn build_inner(
             height: view.height,
             edge_before: real_edge_before(snapshot, view.channel, window.start).is_some(),
             edge_after: real_edge_after(snapshot, view.channel, end.saturating_sub(1)).is_some(),
+            edge_at_start: sample_marks && changes_at(snapshot, view.channel, window.start),
             segments,
         });
     }

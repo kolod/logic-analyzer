@@ -197,6 +197,7 @@ notice-view-newer = Die Ansichtseinstellungen dieser Datei stammen aus einer neu
 menu-file-settings = Einstellungen…
 menu-view-scale-up = Größere Oberfläche
 menu-view-scale-down = Kleinere Oberfläche
+menu-view-sample-marks = Messpunkte anzeigen
 menu-help-about = Über
 settings-title = Einstellungen
 settings-unsaved-title = Nicht gespeicherte Aufnahme

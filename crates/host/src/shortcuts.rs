@@ -101,6 +101,8 @@ pub enum Action {
     RemoveSelectedMarker,
     /// Turn snapping of markers on or off.
     ToggleSnap,
+    /// Show or hide the dots that mark the places of the measurements.
+    ToggleSampleMarks,
     /// Open the dialog that asks which decoder to add, then send `AddDecoder`.
     AddDecoder,
 }
@@ -311,6 +313,12 @@ pub fn table() -> Vec<ShortcutEntry> {
             ["menu-markers", "menu-markers-snap"],
             Some(Accelerator::key("S")),
             EnabledWhen::CaptureExists,
+        ),
+        ShortcutEntry::new(
+            Action::ToggleSampleMarks,
+            ["menu-view", "menu-view-sample-marks"],
+            None,
+            EnabledWhen::Always,
         ),
         ShortcutEntry::new(
             Action::UiScaleUp,

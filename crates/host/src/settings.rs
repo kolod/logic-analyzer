@@ -122,6 +122,8 @@ pub struct Settings {
     pub snap_markers: bool,
     /// Whether the view follows the newest data of a running capture.
     pub follow_latest: bool,
+    /// Whether dots mark the places where the signals were measured (when zoomed in enough).
+    pub show_sample_marks: bool,
     /// The most recently saved or opened files, newest first.
     pub recent_files: Vec<String>,
     /// The window position and size.
@@ -157,6 +159,7 @@ impl Default for Settings {
             save_decoder_results: false,
             snap_markers: true,
             follow_latest: true,
+            show_sample_marks: false,
             recent_files: Vec::new(),
             window: None,
             last_device: None,

@@ -1,6 +1,6 @@
 # Host API
 
-Version: 2.5
+Version: 2.6
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -121,6 +121,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `RemoveMarker(u32)` | removes it; its number is not given again |
 | | `RemoveAllMarkers` | |
 | | `SetSnap(bool)` | snapping of markers to transitions |
+| View | `SetShowSampleMarks(bool)` | dots on the signals at the places of the measurements (shown only when zoomed in enough, see `sample_marks`); remembered |
 | Sessions | `SaveSession` | to the current file; `Ignored(needs_path)` when there is none |
 | | `SaveSessionAs(PathBuf)` | background save; atomic; the old file survives any failure |
 | | `OpenSession(PathBuf)` | background load; guarded; a failure leaves the capture on screen unchanged |
@@ -199,7 +200,7 @@ every zoom level (a test sweeps the zoom). A failure returns a plan whose `state
 window.
 
 Since 1.2 every shown channel's plan has `height` (the height the user set, 0 for automatic),
-`edge_before` and `edge_after`: whether a real edge of that channel lies before the window or after it.
+`edge_before` and `edge_after`: whether a real edge of that channel lies before the window or after it. `edge_at_start`: whether the level at the first sample of the window differs from the level of the sample before it (2.6; used by the sample marks; filled in only by `build_plan_for_marks` with its flag set, which the shell sets while the sample marks are on).
 They come from the storage's `previous_transition` and `next_transition` (O(log N) each, a few more
 for each gap that is skipped), computed once per plan for the shown channels only. An edge is *real*
 when the samples on both sides of it exist: the change next to a gap is not an edge.
@@ -345,7 +346,7 @@ enabled channels (`ConfigEdit::Channels`, `ConfigDraft::enabled_channels`) are a
 instead of a 32-bit mask, `Presentation::visible_mask` returns one, and the `VIEW` and `LAYT` sections
 accept up to 160 channels (a file of 32 channels or fewer is written exactly as before). 2.3 adds the settings of a richer capture device: the trigger kinds `Pattern` and `FastPattern`, the edits
 `ConfigEdit::Pattern`, `PreTrigger` and `Bursts`, the fields `pattern`, `pre_trigger_samples` and `bursts` of
-`ConfigDraft` and `Setting::Bursts`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
+`ConfigDraft` and `Setting::Bursts`. 2.6 adds `SetShowSampleMarks`, `Settings::show_sample_marks` and `la_host::sample_marks`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
 the entries of the Capture menu for them. The only shell in
 the repository was changed in the same merge. Additions of commands or `State` fields that existing shells can ignore
 are minor versions. Removing or changing the meaning of a command, a state field or an invariant is
