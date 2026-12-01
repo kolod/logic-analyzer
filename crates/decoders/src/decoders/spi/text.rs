@@ -5,11 +5,23 @@
 
 use crate::model::{Shape, Style, Text};
 
-const MSG_WORD_BOTH: &str = "ann-spi-word-both";
-const MSG_WORD_MOSI: &str = "ann-spi-word-mosi";
-const MSG_WORD_MISO: &str = "ann-spi-word-miso";
-const MSG_FRAME: &str = "ann-spi-frame";
-const MSG_FRAME_INCOMPLETE: &str = "ann-spi-frame-incomplete";
+/// The forms of the text of a word, longest first: `MOSI: 0x9F`, `0x9F`, `9F`. A block shows the first
+/// that fits (the `-full` ending of a key says there are shorter forms: see
+/// `la_host::decoders::annotation_text_fallbacks`). All three take the value with its `0x` and then
+/// the digits alone.
+const MSG_WORD_MOSI: &str = "ann-spi-word-mosi-full";
+const MSG_WORD_MISO: &str = "ann-spi-word-miso-full";
+
+/// Every message key of the forms of a word, the shorter ones included (they are made from the key
+/// above, so they are named here too).
+pub const WORD_KEYS: [&str; 6] = [
+    "ann-spi-word-mosi-full",
+    "ann-spi-word-mosi",
+    "ann-spi-word-mosi-bare",
+    "ann-spi-word-miso-full",
+    "ann-spi-word-miso",
+    "ann-spi-word-miso-bare",
+];
 const MSG_WORD_INCOMPLETE: &str = "ann-spi-word-incomplete";
 const MSG_CLOCK_NOT_IDLE_LOW: &str = "ann-spi-error-clock-not-idle-low";
 const MSG_CLOCK_NOT_IDLE_HIGH: &str = "ann-spi-error-clock-not-idle-high";
@@ -20,7 +32,7 @@ const MSG_CLOCK_SAMPLE: &str = "ann-spi-clock-sample";
 
 /// The colours of the blocks (indexes of the palette of eight annotation colours, as for I2C).
 const YELLOW: u8 = 1;
-const GREEN: u8 = 2;
+const ORANGE: u8 = 6;
 const RED: u8 = 0;
 const GREY: u8 = 7;
 
@@ -53,41 +65,58 @@ fn signal(shape: Shape) -> Style {
 /// A value of `bits` bits as hexadecimal with a digit for each four bits, `0x9F`.
 #[must_use]
 pub fn hex(value: u64, bits: u8) -> String {
-    let digits = usize::from(bits).div_ceil(4).max(1);
-    format!("0x{value:0digits$X}")
+    format!("0x{}", hex_digits(value, bits))
 }
 
-/// A word that was read on the lines that are given (`None` for a line that is not).
-pub fn word(mosi: Option<String>, miso: Option<String>) -> (Text, Style) {
-    let text = match (mosi, miso) {
-        (Some(mosi), Some(miso)) => message(MSG_WORD_BOTH, vec![mosi, miso]),
-        (Some(value), None) => message(MSG_WORD_MOSI, vec![value]),
-        (None, Some(value)) => message(MSG_WORD_MISO, vec![value]),
-        (None, None) => message(MSG_WORD_MOSI, vec![String::new()]),
+/// The same without the `0x`, `9F`.
+#[must_use]
+pub fn hex_digits(value: u64, bits: u8) -> String {
+    let digits = usize::from(bits).div_ceil(4).max(1);
+    format!("{value:0digits$X}")
+}
+
+/// The data line a row of the lane stands for: MOSI is the upper band, MISO the lower one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    /// Data out: the upper band, orange as a write is for I2C.
+    Mosi,
+    /// Data in: the lower band, yellow as a read is for I2C.
+    Miso,
+}
+
+impl Line {
+    /// The style of a block of this line: its band and the colour of the line.
+    fn block(self, colour: Option<u8>) -> Style {
+        match self {
+            Self::Mosi => part(colour.unwrap_or(ORANGE)),
+            Self::Miso => whole(colour.unwrap_or(YELLOW)),
+        }
+    }
+}
+
+/// A word that was read on a data line: `value` is hexadecimal with its `0x`, `digits` the same
+/// without it.
+pub fn word(line: Line, value: String, digits: String) -> (Text, Style) {
+    let key = match line {
+        Line::Mosi => MSG_WORD_MOSI,
+        Line::Miso => MSG_WORD_MISO,
     };
-    (text, part(YELLOW))
+    (message(key, vec![value, digits]), line.block(None))
 }
 
 /// A word that the frame ended in the middle of (red, an error) or the capture did (grey): `read` of
 /// `bits` bits.
-pub fn word_incomplete(read: u8, bits: u8, value: String, error: bool) -> (Text, Style) {
+pub fn word_incomplete(
+    line: Line,
+    read: u8,
+    bits: u8,
+    value: String,
+    error: bool,
+) -> (Text, Style) {
     (
         message(MSG_WORD_INCOMPLETE, vec![value, format!("{read}/{bits}")]),
-        part(if error { RED } else { GREY }),
+        line.block(Some(if error { RED } else { GREY })),
     )
-}
-
-/// The block of a whole frame: green when it is whole, red when something was wrong in it.
-pub fn frame(words: u32, errored: bool) -> (Text, Style) {
-    (
-        message(MSG_FRAME, vec![words.to_string()]),
-        whole(if errored { RED } else { GREEN }),
-    )
-}
-
-/// The block of a frame that the capture ended inside, or that lost samples.
-pub fn frame_incomplete() -> (Text, Style) {
-    (message(MSG_FRAME_INCOMPLETE, Vec::new()), whole(GREY))
 }
 
 /// The error that the clock was not at its idle level when the frame began.

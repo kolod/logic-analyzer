@@ -5,16 +5,17 @@
 | Part | Value |
 |------|-------|
 | id | `spi`, version 1 |
-| signals (in the order shown) | `mosi` (not required), `miso` (not required), `clk` (required), `enable` (required); none may share a channel |
+| signals (in the order shown) | `mosi` (not required), `miso` (not required), `clk` (required), `enable` (not required); none may share a channel |
 | `needs_one_of` (new, decoder API 1.3) | `["mosi", "miso"]` |
 | options | `order` choice `msb` / `lsb` (default `msb`); `bits` integer 1..=64 (default 8); `cpol` choice `0` / `1` (default `0`); `cpha` choice `0` / `1` (default `0`); `enable_active` choice `low` / `high` (default `low`) |
 | input | `Signals` |
 | outputs | item kind `spi` |
 | generator | yes |
 | lane_rows | 2 |
+| block_outline (new, decoder API 1.3) | `Hexagon` |
 
-Validation (setup): every role is assigned to an existing channel, no channel twice, `clk` and `enable`
-assigned, at least one of `mosi` and `miso` assigned; the options are inside their ranges. A partial setup
+Validation (setup): every role is assigned to an existing channel, no channel twice, `clk` assigned, at
+least one of `mosi` and `miso` assigned (`enable` may be left out); the options are inside their ranges. A partial setup
 (still being made) is not refused for what is missing.
 
 ## Run state (one pass)
@@ -37,21 +38,25 @@ State transitions on an edge at position `p`:
    `lsb`), add the edge marker on `clk`; when `bits_read == bits` close the word (its block ends at the end
    of the clock pulse of its last bit) and start the next.
 4. any other edge: ignored. Edges outside a frame: ignored without any annotation.
-5. end of a complete capture inside a frame: the open word (if any) is shown incomplete, the frame is drawn
-   incomplete, nothing is reported as an error.
+5. end of a complete capture inside a frame: the open word (if any) is shown incomplete (grey), the item of
+   the frame end is flagged incomplete, nothing is reported as an error.
 
 ## Word block
 
-- start: the sample of the first sampling edge of the word's first bit, moved back to the start of the pulse
-  it belongs to (the previous clock edge, or the frame start if there is none); end: the last sample of the
-  pulse of the last bit. For CPHA = 0 the block of the first word may begin at the frame start.
-- text: the values of the lines that are given, as hexadecimal with the width of the word (`bits` / 4 digits,
-  rounded up), MOSI first.
+- start: the clock edge before the first bit (the frame start if there is none), but not earlier than one
+  pulse width before the first reading edge; end: the clock edge after the last bit (the frame end if there is
+  none), but not later than one pulse width after the last reading edge. The pulse width is that of the pulse of
+  the first bit: from the clock edge before it to the reading edge when the data is read at the second edge of a
+  pulse, from the reading edge to the edge after it when it is read at the first. In an unbroken stream this is
+  the same as the clock edges; across a pause of the clock the block stays with its pulses.
+- one block in the row of each data line that is given, over the same time: the upper band for MOSI
+  (`Part`, orange), the lower band for MISO (`Whole`, yellow); text the value on that line, as hexadecimal
+  with the width of the word (`bits` / 4 digits, rounded up). A word cut short is red (an error) or grey.
 
-## Frame block
+## Frame
 
-From the first active sample to the last active sample, in the lower band; green when closed without an
-error, red with an error, grey when the capture ended inside it. Text: "Frame" and the number of words.
+There is no block for a frame in the lane: its start and its end are the dots on the enable line, and the
+items `frame start` and `frame end` carry it to a stacked decoder.
 
 ## Item `spi`
 

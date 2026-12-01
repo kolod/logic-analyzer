@@ -19,6 +19,27 @@ decoder before this one).
   `DECODER_API_VERSION` agree (test `decoder_api_doc`). Adding the field is a minor version: a decoder that
   says `&[]` behaves as before.
 
+## Descriptor field added (decoder API 1.3): `block_outline`
+
+`BlockOutline::Rectangle` (the default: every decoder before this one) or `BlockOutline::Hexagon`: how the blocks
+of the two bands of the lane are outlined. The host copies it to `LanePlan::outline`, and the interface draws
+the blocks of that lane with a point at each end.
+
+## Shorter forms of a text (host)
+
+`la_host::decoders::annotation_text_fallbacks` gives the shorter forms of the text of a block, longest first:
+for a message whose key ends in `-long` the key without it (as before), for one that ends in `-full` the key
+without it and that key with `-bare` added. All take the same arguments. The interface shows the first form that
+fits entirely.
+
+## Generator on a shared bus (`la_decoders::generators::spi`)
+
+`claims(setups)` makes one claim for each clock channel found among the SPI setups, covering the channels of all the
+devices on it, and `bus_source(setups, clk, seed)` makes the source: in each slot one device is selected (its enable
+line active, the others inactive), with its own mode and word size. `expected_in(setups, index, seed, length)` and
+`expected_errors_in(...)` say what the decoder of `setups[index]` must show. The registry passes the SPI setups to it
+together (`register_group_generator`).
+
 ## The decoder
 
 | Role | Required | Shown as |
@@ -26,7 +47,7 @@ decoder before this one).
 | `mosi` | no (one of `mosi`, `miso` needed) | MOSI |
 | `miso` | no | MISO |
 | `clk` | yes | Clock |
-| `enable` | yes | Enable |
+| `enable` | no (without it the whole capture is one frame) | Enable |
 
 | Option | Kind | Values | Default |
 |--------|------|--------|---------|

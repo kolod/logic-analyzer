@@ -272,7 +272,7 @@ decoder-spi-description = Liest den SPI-Bus (Takt, Enable und eine oder zwei Dat
 decoder-spi-signal-mosi = Datenausgang (MOSI, optional)
 decoder-spi-signal-miso = Dateneingang (MISO, optional)
 decoder-spi-signal-clk = Takt (SCLK)
-decoder-spi-signal-enable = Enable (Chip-Select)
+decoder-spi-signal-enable = Enable (Chip-Select, optional)
 decoder-spi-option-order = Bitreihenfolge
 decoder-spi-option-bits = Bits pro Wort (1 bis 64)
 decoder-spi-option-cpol = Taktpolarität (CPOL)
@@ -286,11 +286,12 @@ decoder-spi-choice-cpha-0 = CPHA = 0: Daten bei der ersten Taktflanke gelesen
 decoder-spi-choice-cpha-1 = CPHA = 1: Daten bei der zweiten Taktflanke gelesen
 decoder-spi-choice-enable-active-low = Aktiv niedrig
 decoder-spi-choice-enable-active-high = Aktiv hoch
-ann-spi-word-both = MOSI { $value }, MISO { $second }
-ann-spi-word-mosi = MOSI { $value }
-ann-spi-word-miso = MISO { $value }
-ann-spi-frame = Rahmen, Wörter: { $value }
-ann-spi-frame-incomplete = Unvollständiger Rahmen
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
 ann-spi-word-incomplete = Unvollständiges Wort: { $second } Bits ({ $value })
 ann-spi-error-clock-not-idle-low = Der Takt war nicht niedrig (sein Ruhepegel), als der Rahmen begann
 ann-spi-error-clock-not-idle-high = Der Takt war nicht hoch (sein Ruhepegel), als der Rahmen begann

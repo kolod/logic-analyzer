@@ -52,6 +52,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     generator: false,
     lane_rows: 3,
     needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 /// What the decoder was called with, in order.

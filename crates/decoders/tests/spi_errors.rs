@@ -11,38 +11,19 @@
 mod common;
 
 use common::spi::{
-    Bus, CLK, EN, FrameInfo, LEAD, MISO, MOSI, Mode, RED, SLOT, arrow, decode, decode_capture, dot,
-    expected_frame, frame_block, frame_incomplete, hex, sorted, word_block,
+    Bus, CLK, EN, FrameInfo, LEAD, MISO, MOSI, Mode, SLOT, arrow, decode, decode_capture, dot,
+    expected_frame, hex, incomplete_blocks, sorted, word_blocks,
 };
 use common::{Lcg, Part, capture_from_parts};
-use la_decoders::model::{Annotation, Kind, Shape, Style, Target, Text};
+use la_decoders::model::{Annotation, Kind, Shape, Target, Text};
 use la_decoders::run::ChunkLimits;
 
 fn keyed(a: &Annotation, key: &str) -> bool {
     matches!(&a.text, Text::Message { key: k, .. } if *k == key)
 }
 
-fn incomplete_word(
-    start: u64,
-    end: u64,
-    read: u8,
-    bits: u8,
-    value: &str,
-    error: bool,
-) -> Annotation {
-    Annotation {
-        kind: Kind::Range { start, end },
-        target: Target::Lane,
-        style: Style {
-            colour: Some(if error { RED } else { common::spi::GREY }),
-            shape: Shape::Part,
-        },
-        text: Text::Message {
-            key: "ann-spi-word-incomplete",
-            args: vec![value.to_owned(), format!("{read}/{bits}")],
-        },
-        error,
-    }
+fn is_word(a: &Annotation) -> bool {
+    matches!(&a.text, Text::Message { key, .. } if key.starts_with("ann-spi-word"))
 }
 
 /// The bits of `value` (8 bits, most significant first).
@@ -72,16 +53,19 @@ fn a_frame_that_ends_inside_a_word_gives_the_whole_words_and_the_bits_read() {
         let decoded = decode(&bus.words(), &mode);
 
         assert_eq!(info.words.len(), 3);
-        let mut expected = vec![
-            // The frame is red with one error in it.
-            frame_block(info.start, info.end, 2, true),
-            dot(info.start, true),
-            dot(info.end, false),
-            word_block(&mode, &info.words[0]),
-            word_block(&mode, &info.words[1]),
-            // The word cut short runs to the end of the frame, 4 of 8 bits, value 0xB.
-            incomplete_word(info.words[2].start, info.end, 4, 8, "0xB", true),
-        ];
+        let mut expected = vec![dot(info.start, true), dot(info.end, false)];
+        expected.extend(word_blocks(&mode, &info.words[0]));
+        expected.extend(word_blocks(&mode, &info.words[1]));
+        // The word cut short runs to the end of the frame: 4 of 8 bits, value 0xB, an error.
+        expected.extend(incomplete_blocks(
+            &mode,
+            info.words[2].start,
+            info.end,
+            4,
+            "0xB",
+            "",
+            true,
+        ));
         expected.extend(info.sampling.iter().map(|(at, r)| arrow(*at, *r)));
         assert_eq!(decoded.all, sorted(expected), "cpol {cpol} cpha {cpha}");
         assert_eq!(decoded.refused, 0);
@@ -108,23 +92,20 @@ fn a_clock_that_is_not_idle_when_the_frame_begins_is_reported_and_decoding_conti
         } else {
             "ann-spi-error-clock-not-idle-low"
         };
-        assert_eq!(error.len(), 2, "cpol {cpol}: the mark and the frame");
-        assert!(error.iter().any(|a| keyed(a, key)
-            && a.kind == Kind::Point { at: info.start }
-            && a.target == Target::Lane));
-        assert!(error.iter().any(|a| keyed(a, "ann-spi-frame")));
-        // The words after it are all there.
-        let words = decoded
-            .lane()
-            .iter()
-            .filter(|a| a.style.shape == Shape::Part)
-            .count();
-        assert_eq!(words, 2, "cpol {cpol}");
+        assert_eq!(error.len(), 1, "cpol {cpol}: the mark");
+        assert!(
+            keyed(error[0], key)
+                && error[0].kind == Kind::Point { at: info.start }
+                && error[0].target == Target::Lane
+        );
+        // The words after it are all there: two words on each of the two lines.
+        let words = decoded.lane().iter().filter(|a| is_word(a)).count();
+        assert_eq!(words, 4, "cpol {cpol}");
     }
 }
 
 #[test]
-fn a_capture_that_ends_inside_a_frame_shows_it_incomplete_and_no_error() {
+fn a_capture_that_ends_inside_a_frame_shows_the_word_incomplete_and_no_error() {
     let mode = Mode::default_mode();
     let mut bus = Bus::new(mode);
     bus.idle(48);
@@ -134,18 +115,17 @@ fn a_capture_that_ends_inside_a_frame_shows_it_incomplete_and_no_error() {
     let words: Vec<u32> = bus.words()[..cut as usize].to_vec();
     let decoded = decode(&words, &mode);
     assert!(decoded.all.iter().all(|a| !a.error));
-    let expected = vec![
-        frame_incomplete(info.start, cut),
-        dot(info.start, true),
-        incomplete_word(info.start, cut, 2, 8, "0x3", false),
-        arrow(info.sampling[0].0, true),
-        arrow(info.sampling[1].0, true),
-    ];
+    let mut expected = vec![dot(info.start, true)];
+    // The word begins half a slot before its first reading edge, not at the start of the frame.
+    let first = info.sampling[0].0 - SLOT / 2;
+    expected.extend(incomplete_blocks(&mode, first, cut, 2, "0x3", "0x0", false));
+    expected.push(arrow(info.sampling[0].0, true));
+    expected.push(arrow(info.sampling[1].0, true));
     assert_eq!(decoded.all, sorted(expected));
 }
 
 #[test]
-fn a_frame_without_a_clock_pulse_is_shown_empty_and_without_error() {
+fn a_frame_without_a_clock_pulse_has_its_dots_and_no_word_and_no_error() {
     let mode = Mode::default_mode();
     let mut bus = Bus::new(mode);
     bus.idle(32);
@@ -153,7 +133,7 @@ fn a_frame_without_a_clock_pulse_is_shown_empty_and_without_error() {
     bus.idle(32);
     let decoded = decode(&bus.words(), &mode);
     assert_eq!(decoded.all, sorted(expected_frame(&mode, &info)));
-    assert_eq!(decoded.lane().len(), 1);
+    assert!(decoded.lane().is_empty());
     assert!(decoded.all.iter().all(|a| !a.error));
 }
 
@@ -162,29 +142,13 @@ fn a_glitch_of_the_enable_line_shorter_than_a_pulse_is_a_frame_with_no_words() {
     let mode = Mode::default_mode();
     let mut bus = Bus::new(mode);
     bus.idle(40);
-    // An enable that is active for 5 samples with the clock still.
-    let info = {
-        let start = bus.pos();
-        bus.frame_bits(&[], &[]);
-        FrameInfo {
-            start,
-            end: bus.pos(),
-            ..FrameInfo::default()
-        }
-    };
+    bus.frame_bits(&[], &[]);
     bus.idle(40);
     let decoded = decode(&bus.words(), &mode);
-    assert_eq!(decoded.lane().len(), 1);
+    assert!(decoded.lane().is_empty());
     assert_eq!(decoded.overlay(EN).len(), 2);
     assert!(decoded.overlay(CLK).is_empty());
     assert!(decoded.all.iter().all(|a| !a.error));
-    assert_eq!(
-        decoded.lane()[0].kind,
-        Kind::Range {
-            start: info.start,
-            end: info.end
-        }
-    );
 }
 
 #[test]
@@ -207,7 +171,7 @@ fn a_frame_active_at_the_first_sample_begins_there_without_a_start_dot() {
 }
 
 #[test]
-fn a_gap_in_a_frame_ends_it_as_incomplete_and_the_decoding_goes_on_after_it() {
+fn a_gap_in_a_frame_ends_it_and_the_decoding_goes_on_after_it() {
     let mode = Mode::default_mode();
     let mut bus = Bus::new(mode);
     bus.idle(48);
@@ -230,32 +194,30 @@ fn a_gap_in_a_frame_ends_it_as_incomplete_and_the_decoding_goes_on_after_it() {
     );
     capture.close().unwrap();
     let decoded = decode_capture(&capture, &mode, &ChunkLimits::default());
-    let lane = decoded.lane();
     let gap_start = cut as u64;
-    // The loss is an error over the lost positions.
-    assert!(lane.iter().any(|a| a.error
-        && keyed(a, "ann-spi-error-gap")
-        && a.kind
-            == Kind::Range {
-                start: gap_start,
-                end: gap_start + gap
-            }));
-    // The frame cut by it is incomplete and ends where the loss begins.
-    assert!(lane.iter().any(|a| keyed(a, "ann-spi-frame-incomplete")
-        && a.kind
-            == Kind::Range {
-                start: first.start,
-                end: gap_start
-            }));
-    // The frame after the gap is whole and has its two words.
+    // The loss is the only error, over the lost positions.
+    let errors: Vec<&Annotation> = decoded.all.iter().filter(|a| a.error).collect();
+    assert_eq!(errors.len(), 1);
+    assert!(
+        keyed(errors[0], "ann-spi-error-gap")
+            && errors[0].kind
+                == Kind::Range {
+                    start: gap_start,
+                    end: gap_start + gap
+                }
+    );
+    // The frame after the gap is read whole: its words are there, shifted by the gap.
     let shift = gap_start + gap;
-    assert!(lane.iter().any(|a| keyed(a, "ann-spi-frame")
-        && a.kind
-            == Kind::Range {
-                start: second.start + shift,
-                end: second.end + shift
-            }
-        && !a.error));
+    for word in &second.words {
+        let shifted = common::spi::WordInfo {
+            start: word.start + shift,
+            end: word.end + shift,
+            ..word.clone()
+        };
+        for block in word_blocks(&mode, &shifted) {
+            assert!(decoded.all.contains(&block), "{block:?}");
+        }
+    }
     assert_eq!(decoded.refused, 0);
 }
 
@@ -274,17 +236,16 @@ fn the_values_of_an_incomplete_word_use_the_data_line_that_is_given() {
     bus.idle(48);
     let decoded = decode(&bus.words(), &mode);
     let value = hex(0b11010, 5);
+    let first = info.sampling[0].0 - SLOT / 2;
+    let expected = incomplete_blocks(&mode, first, info.end, 5, "", &value, true);
+    assert_eq!(expected.len(), 1);
+    assert!(decoded.all.contains(&expected[0]));
     assert!(
         decoded
             .lane()
             .iter()
-            .any(|a| keyed(a, "ann-spi-word-incomplete")
-                && matches!(&a.text, Text::Message { args, .. } if args[0] == value)
-                && a.kind
-                    == Kind::Range {
-                        start: info.start,
-                        end: info.end
-                    })
+            .all(|a| a.style.shape == Shape::Whole || !is_word(a)),
+        "only the MISO row has a word"
     );
 }
 
@@ -340,12 +301,13 @@ fn random_signals_never_break_the_decoder() {
             msb: round % 4 != 0,
             bits: [1, 3, 8, 13, 32, 64][(round % 6) as usize],
             enable_high: round % 11 == 0,
+            enable: round % 17 != 0,
             mosi: round % 13 != 0,
             miso: true,
         };
         let decoded = decode_capture(&capture, &mode, &limits);
         assert_eq!(decoded.refused, 0, "round {round}");
-        if decoded.lane().iter().any(|a| a.style.shape == Shape::Part) {
+        if decoded.lane().iter().any(is_word) {
             with_words += 1;
         }
     }

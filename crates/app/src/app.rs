@@ -11,6 +11,7 @@ use iced::widget::{
     scrollable, stack, text, text_input, tooltip,
 };
 use iced::{Element, Fill, Length, Subscription, Task, Theme, keyboard, theme, window};
+use iced_aw::NumberInput;
 use la_decoders::setup::{Source, Value};
 use la_devices::{DeviceId, Pattern, Trigger, TriggerKind};
 use la_host::decoders::{CatalogueOptionKind, InstanceState};
@@ -182,7 +183,7 @@ pub enum Message {
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
     /// The text of a number option of a decoder instance changed.
-    DecoderOptionText(u32, String, String),
+    DecoderOptionNumber(u32, String, i64),
     /// A switch option of a decoder instance was changed.
     DecoderOptionFlag(u32, String, bool),
     /// A generator option of a decoder instance changed (`errors` or `error_rate`).
@@ -1596,17 +1597,12 @@ impl App {
                     value: Value::Choice(choice.value),
                 })
             }
-            Message::DecoderOptionText(id, option, text) => {
-                let parsed = text.trim().parse::<i64>().ok();
-                self.option_texts.insert((id, option.clone()), text);
-                match parsed {
-                    Some(number) => self.run(Command::SetDecoderOption {
-                        id,
-                        option,
-                        value: Value::Integer(number),
-                    }),
-                    None => Task::none(),
-                }
+            Message::DecoderOptionNumber(id, option, number) => {
+                self.run(Command::SetDecoderOption {
+                    id,
+                    option,
+                    value: Value::Integer(number),
+                })
             }
             Message::DecoderGenerator(id, key, value) => {
                 let Some(mut setup) = self
@@ -2760,20 +2756,20 @@ impl App {
                         .width(Fill)
                         .into()
                     }
-                    CatalogueOptionKind::Integer { default, .. } => {
-                        let shown = self
-                            .option_texts
-                            .get(&(id, option.id.clone()))
-                            .cloned()
-                            .unwrap_or_else(|| match current {
-                                Some(Value::Integer(v)) => v.to_string(),
-                                _ => default.to_string(),
-                            });
-                        text_input("", &shown)
-                            .size(13)
-                            .width(110)
-                            .on_input(move |t| Message::DecoderOptionText(id, option_id.clone(), t))
-                            .into()
+                    CatalogueOptionKind::Integer { min, max, default } => {
+                        let shown = match current {
+                            Some(Value::Integer(v)) => v,
+                            _ => *default,
+                        };
+                        // A spin edit of the widget library: it keeps the number inside the range of the
+                        // option, steps it by one with its buttons and with the mouse wheel.
+                        NumberInput::new(&shown, *min..=*max, move |n| {
+                            Message::DecoderOptionNumber(id, option_id.clone(), n)
+                        })
+                        .step(1)
+                        .set_size(13)
+                        .width(Fill)
+                        .into()
                     }
                     CatalogueOptionKind::Boolean { default } => {
                         let on = match current {
@@ -5851,6 +5847,54 @@ mod tests {
         let _ = app.update(Message::Run(Command::SetShowSampleMarks(true)));
         assert!(app.shell.state().settings.show_sample_marks);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_spin_edit_of_a_number_option_sets_the_option_and_the_host_keeps_it_in_range() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-spin");
+        let _ = app.update(Message::Run(Command::AddDecoder {
+            decoder: "spi".to_owned(),
+        }));
+        let id = app.shell.state().decoders.instances[0].id;
+        let bits = |app: &App| {
+            app.shell
+                .state()
+                .decoders
+                .instance(id)
+                .unwrap()
+                .setup
+                .options
+                .get("bits")
+                .cloned()
+        };
+        let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 12));
+        assert_eq!(bits(&app), Some(Value::Integer(12)));
+        // The widget never sends a number outside the range; if one came, the host refuses it.
+        let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 65));
+        assert_eq!(bits(&app), Some(Value::Integer(12)));
+        // The range the widget is given is the one of the option, from the catalogue.
+        let entry = app
+            .shell
+            .state()
+            .decoders
+            .catalogue
+            .iter()
+            .find(|c| c.id == "spi")
+            .unwrap();
+        let range = entry
+            .options
+            .iter()
+            .find(|o| o.id == "bits")
+            .map(|o| &o.kind);
+        assert!(matches!(
+            range,
+            Some(CatalogueOptionKind::Integer {
+                min: 1,
+                max: 64,
+                default: 8
+            })
+        ));
     }
 
     #[test]

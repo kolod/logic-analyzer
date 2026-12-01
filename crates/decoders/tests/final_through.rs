@@ -42,6 +42,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     generator: false,
     lane_rows: 3,
     needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 /// What a test decoder says about its progress.

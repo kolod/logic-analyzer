@@ -272,7 +272,7 @@ decoder-spi-description = Читає шину SPI (такт, дозвіл і о�
 decoder-spi-signal-mosi = Вихід даних (MOSI, необов’язково)
 decoder-spi-signal-miso = Вхід даних (MISO, необов’язково)
 decoder-spi-signal-clk = Такт (SCLK)
-decoder-spi-signal-enable = Дозвіл (вибір мікросхеми)
+decoder-spi-signal-enable = Дозвіл (вибір мікросхеми, необов’язково)
 decoder-spi-option-order = Порядок бітів
 decoder-spi-option-bits = Бітів у слові (від 1 до 64)
 decoder-spi-option-cpol = Полярність такту (CPOL)
@@ -286,11 +286,12 @@ decoder-spi-choice-cpha-0 = CPHA = 0: дані читаються за перш�
 decoder-spi-choice-cpha-1 = CPHA = 1: дані читаються за другим фронтом такту
 decoder-spi-choice-enable-active-low = Активний низький
 decoder-spi-choice-enable-active-high = Активний високий
-ann-spi-word-both = MOSI { $value }, MISO { $second }
-ann-spi-word-mosi = MOSI { $value }
-ann-spi-word-miso = MISO { $value }
-ann-spi-frame = Кадр, слів: { $value }
-ann-spi-frame-incomplete = Неповний кадр
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
 ann-spi-word-incomplete = Неповне слово: { $second } бітів ({ $value })
 ann-spi-error-clock-not-idle-low = Такт не був низьким (рівень спокою), коли почався кадр
 ann-spi-error-clock-not-idle-high = Такт не був високим (рівень спокою), коли почався кадр

@@ -9,13 +9,20 @@
 /// The Japanese subset (SIL Open Font License 1.1, see `assets/fonts/OFL-NotoSansJP.txt`).
 pub const JAPANESE: &[u8] = include_bytes!("../assets/fonts/NotoSansJP-subset.ttf");
 
+/// The glyphs of the arrows of the spin edit of a number option (the font of `iced_aw`, a handful of
+/// glyphs; the widget draws its buttons with it and shows an empty box where it is not registered).
+pub const SPIN_ARROWS: &[u8] = iced_aw::ICED_AW_FONT_BYTES;
+
 /// The toolkit settings with the embedded fonts registered (for the headless renderer of the
 /// tests; the application registers the font on its builder).
 #[cfg(test)]
 #[must_use]
 pub fn settings() -> iced::Settings {
     iced::Settings {
-        fonts: vec![std::borrow::Cow::Borrowed(JAPANESE)],
+        fonts: vec![
+            std::borrow::Cow::Borrowed(JAPANESE),
+            std::borrow::Cow::Borrowed(SPIN_ARROWS),
+        ],
         ..iced::Settings::default()
     }
 }

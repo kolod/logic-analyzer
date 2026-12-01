@@ -61,7 +61,8 @@ pub struct Lines {
     /// The channel of the clock.
     pub clk: u8,
     /// The channel of the enable line.
-    pub enable: u8,
+    /// The channel of the enable line, if there is one. Without it the whole capture is one frame.
+    pub enable: Option<u8>,
     /// MOSI is given.
     pub mosi: bool,
     /// MISO is given.
@@ -71,8 +72,17 @@ pub struct Lines {
 /// The word being read.
 #[derive(Debug, Clone, Copy)]
 struct Word {
-    /// The clock edge before its first bit (or the start of the frame).
+    /// The clock edge before its first bit (or the start of the frame): where the block would begin if
+    /// the clock never paused.
     cell_start: u64,
+    /// The first and the last edge at which a bit of it was read.
+    first_edge: u64,
+    last_edge: u64,
+    /// The width of the clock pulse of the first bit: from the clock edge before it to the reading
+    /// edge when that is the second edge of the pulse, from the reading edge to the edge after it when
+    /// it is the first. A block reaches no further than that before its first reading edge and after
+    /// its last, so a pause of the clock is not drawn as part of a word.
+    width: Option<u64>,
     /// Bits read so far.
     read: u8,
     mosi: u64,
@@ -83,8 +93,6 @@ struct Word {
 #[derive(Debug, Clone, Copy)]
 struct Frame {
     start: u64,
-    /// Words that are complete.
-    words: u32,
     /// Something was wrong in it.
     errored: bool,
     /// The last clock edge inside the frame.
@@ -197,10 +205,15 @@ impl Machine {
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
         self.started = true;
-        let active = match reader.level("enable", at) {
-            Level::High => Some(self.settings.enable_high),
-            Level::Low => Some(!self.settings.enable_high),
-            Level::Missing => None,
+        let active = if self.lines.enable.is_none() {
+            // Without an enable line the bus is always active: the frame is the capture.
+            Some(true)
+        } else {
+            match reader.level("enable", at) {
+                Level::High => Some(self.settings.enable_high),
+                Level::Low => Some(!self.settings.enable_high),
+                Level::Missing => None,
+            }
         };
         if active == Some(true) && self.frame.is_none() {
             // Its start is not known: it began before `at`.
@@ -216,7 +229,6 @@ impl Machine {
             )?;
             self.frame = Some(Frame {
                 start: at,
-                words: 0,
                 errored: false,
                 last_clock_edge: None,
                 word: None,
@@ -346,18 +358,19 @@ impl Machine {
     ) -> Result<(), DecodeError> {
         let mut frame = Frame {
             start: at,
-            words: 0,
             errored: false,
             last_clock_edge: None,
             word: None,
         };
-        put(
-            sink,
-            Kind::Point { at },
-            Target::Channel(self.lines.enable),
-            text::enable_start(),
-            false,
-        )?;
+        if let Some(enable) = self.lines.enable {
+            put(
+                sink,
+                Kind::Point { at },
+                Target::Channel(enable),
+                text::enable_start(),
+                false,
+            )?;
+        }
         sink.emit(
             Event {
                 tag: items::FRAME_START,
@@ -399,6 +412,15 @@ impl Machine {
         let Some(mut frame) = self.frame else {
             return Ok(());
         };
+        if !sampling {
+            // The edge after the first reading edge of a word (data read at the first edge of a pulse)
+            // gives the width of the pulse.
+            if let Some(word) = frame.word.as_mut() {
+                if word.width.is_none() && !self.settings.cpha_second && at > word.first_edge {
+                    word.width = Some(at.saturating_sub(word.first_edge));
+                }
+            }
+        }
         if frame.word.is_some_and(|w| w.read >= self.settings.bits) {
             // A complete word ends at the clock edge after its last bit.
             self.emit_word(&mut frame, at, false, sink)?;
@@ -406,10 +428,18 @@ impl Machine {
         if sampling {
             let word = frame.word.get_or_insert(Word {
                 cell_start: frame.last_clock_edge.unwrap_or(frame.start),
+                first_edge: at,
+                last_edge: at,
+                // Data read at the second edge of a pulse: the pulse began at the edge before.
+                width: frame
+                    .last_clock_edge
+                    .filter(|_| self.settings.cpha_second)
+                    .map(|previous| at.saturating_sub(previous)),
                 read: 0,
                 mosi: 0,
                 miso: 0,
             });
+            word.last_edge = at;
             let before = at.saturating_sub(1);
             let bit = |role: &str| matches!(reader.level(role, before), Level::High);
             let index = word.read;
@@ -460,40 +490,37 @@ impl Machine {
         let bits = self.settings.bits;
         let complete = word.read >= bits;
         let shown = |value: u64, read: u8| text::hex(value, read.max(1));
-        let (text_and_style, error) = if complete {
-            frame.words = frame.words.saturating_add(1);
-            (
-                text::word(
-                    self.lines.mosi.then(|| shown(word.mosi, bits)),
-                    self.lines.miso.then(|| shown(word.miso, bits)),
-                ),
-                false,
-            )
-        } else {
-            // A word cut short: the first data line given shows what was read.
-            let value = if self.lines.mosi {
-                word.mosi
-            } else {
-                word.miso
-            };
+        if !complete {
             frame.errored |= cut;
-            (
-                text::word_incomplete(word.read, bits, shown(value, word.read), cut),
-                cut,
-            )
+        }
+        let error = !complete && cut;
+        // The block of a word reaches one pulse width before its first reading edge and after its last
+        // at most: a pause of the clock is not part of it.
+        let start = match word.width {
+            Some(width) => word.cell_start.max(word.first_edge.saturating_sub(width)),
+            None => word.cell_start,
+        };
+        let end = match word.width {
+            Some(width) if complete => end.min(word.last_edge.saturating_add(width)),
+            _ => end,
         };
         let end = end.min(self.length);
-        if word.cell_start < end {
-            put(
-                sink,
-                Kind::Range {
-                    start: word.cell_start,
-                    end,
-                },
-                Target::Lane,
-                text_and_style,
-                error,
-            )?;
+        if start < end {
+            // One block in the row of each data line that is given, over the same time.
+            for (given, line, value) in [
+                (self.lines.mosi, text::Line::Mosi, word.mosi),
+                (self.lines.miso, text::Line::Miso, word.miso),
+            ] {
+                if !given {
+                    continue;
+                }
+                let block = if complete {
+                    text::word(line, shown(value, bits), text::hex_digits(value, bits))
+                } else {
+                    text::word_incomplete(line, word.read, bits, shown(value, word.read), cut)
+                };
+                put(sink, Kind::Range { start, end }, Target::Lane, block, error)?;
+            }
             let flags = (if self.lines.mosi {
                 items::MOSI_GIVEN
             } else {
@@ -511,7 +538,7 @@ impl Machine {
                     mosi: word.mosi,
                     miso: word.miso,
                 }
-                .item(word.cell_start, end, error),
+                .item(start, end, error),
             )?;
         }
         Ok(())
@@ -526,22 +553,6 @@ impl Machine {
         // enable line ended the frame, plain when the capture did).
         self.emit_word(&mut frame, at, how == Close::Enable, sink)?;
         let end = at.min(self.length);
-        if frame.start < end {
-            let shown = match how {
-                Close::Enable => text::frame(frame.words, frame.errored),
-                Close::Cut => text::frame_incomplete(),
-            };
-            put(
-                sink,
-                Kind::Range {
-                    start: frame.start,
-                    end,
-                },
-                Target::Lane,
-                shown,
-                how == Close::Enable && frame.errored,
-            )?;
-        }
         sink.emit(
             Event {
                 tag: items::FRAME_END,
@@ -556,11 +567,11 @@ impl Machine {
             }
             .item(end, end, how == Close::Enable && frame.errored),
         )?;
-        if how == Close::Enable && at < self.length {
+        if let (Close::Enable, Some(enable), true) = (how, self.lines.enable, at < self.length) {
             put(
                 sink,
                 Kind::Point { at },
-                Target::Channel(self.lines.enable),
+                Target::Channel(enable),
                 text::enable_end(),
                 false,
             )?;

@@ -430,7 +430,7 @@ decoder-spi-description = Reads the SPI bus (clock, enable and one or two data l
 decoder-spi-signal-mosi = Data out (MOSI, optional)
 decoder-spi-signal-miso = Data in (MISO, optional)
 decoder-spi-signal-clk = Clock (SCLK)
-decoder-spi-signal-enable = Enable (chip select)
+decoder-spi-signal-enable = Enable (chip select, optional)
 decoder-spi-option-order = Bit order
 decoder-spi-option-bits = Bits per word (1 to 64)
 decoder-spi-option-cpol = Clock polarity (CPOL)
@@ -444,16 +444,19 @@ decoder-spi-choice-cpha-0 = CPHA = 0: data is read at the first clock edge
 decoder-spi-choice-cpha-1 = CPHA = 1: data is read at the second clock edge
 decoder-spi-choice-enable-active-low = Active low
 decoder-spi-choice-enable-active-high = Active high
-# Annotation: a word read on both data lines. $value is the MOSI value and $second the MISO value, such as 0x9F.
-ann-spi-word-both = MOSI { $value }, MISO { $second }
-# Annotation: a word read on the MOSI line only.
-ann-spi-word-mosi = MOSI { $value }
-# Annotation: a word read on the MISO line only.
-ann-spi-word-miso = MISO { $value }
-# Annotation: a frame, the time the enable line is active. $value is the number of words in it.
-ann-spi-frame = Frame, words: { $value }
-# Annotation: a frame that the capture ended inside.
-ann-spi-frame-incomplete = Incomplete frame
+# Annotation: a word read on the MOSI line, in its longest form. $value is the value with its 0x, such as 0x9F;
+# the shorter forms of the same block (the key without -full, and with -bare) are used when this one does not fit.
+ann-spi-word-mosi-full = MOSI: { $value }
+# The same, without the name of the line.
+ann-spi-word-mosi = { $value }
+# The same, without the 0x: $second is the digits alone, such as 9F.
+ann-spi-word-mosi-bare = { $second }
+# Annotation: a word read on the MISO line, in its longest form.
+ann-spi-word-miso-full = MISO: { $value }
+# The same, without the name of the line.
+ann-spi-word-miso = { $value }
+# The same, without the 0x.
+ann-spi-word-miso-bare = { $second }
 # Annotation (error): a word cut short by the end of the frame. $second is the bits read and the bits of a word, such as 4/8; $value is what was read.
 ann-spi-word-incomplete = Incomplete word: { $second } bits ({ $value })
 # Annotation (error): the clock was not at its idle level (low) when the frame began.

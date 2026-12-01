@@ -86,6 +86,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     generator: true,
     lane_rows: 2,
     needs_one_of: &[],
+    block_outline: crate::descriptor::BlockOutline::Rectangle,
 };
 
 /// Finding the period: the part of the capture read so far, and the estimator.

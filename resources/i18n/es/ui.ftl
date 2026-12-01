@@ -272,7 +272,7 @@ decoder-spi-description = Lee el bus SPI (reloj, habilitación y una o dos líne
 decoder-spi-signal-mosi = Salida de datos (MOSI, opcional)
 decoder-spi-signal-miso = Entrada de datos (MISO, opcional)
 decoder-spi-signal-clk = Reloj (SCLK)
-decoder-spi-signal-enable = Habilitación (selección de chip)
+decoder-spi-signal-enable = Habilitación (selección de chip, opcional)
 decoder-spi-option-order = Orden de los bits
 decoder-spi-option-bits = Bits por palabra (1 a 64)
 decoder-spi-option-cpol = Polaridad del reloj (CPOL)
@@ -286,11 +286,12 @@ decoder-spi-choice-cpha-0 = CPHA = 0: datos leídos en el primer flanco del relo
 decoder-spi-choice-cpha-1 = CPHA = 1: datos leídos en el segundo flanco del reloj
 decoder-spi-choice-enable-active-low = Activa en nivel bajo
 decoder-spi-choice-enable-active-high = Activa en nivel alto
-ann-spi-word-both = MOSI { $value }, MISO { $second }
-ann-spi-word-mosi = MOSI { $value }
-ann-spi-word-miso = MISO { $value }
-ann-spi-frame = Trama, palabras: { $value }
-ann-spi-frame-incomplete = Trama incompleta
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
 ann-spi-word-incomplete = Palabra incompleta: { $second } bits ({ $value })
 ann-spi-error-clock-not-idle-low = El reloj no estaba bajo (su nivel de reposo) al empezar la trama
 ann-spi-error-clock-not-idle-high = El reloj no estaba alto (su nivel de reposo) al empezar la trama

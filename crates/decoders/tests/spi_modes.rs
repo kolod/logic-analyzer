@@ -110,11 +110,11 @@ fn the_least_significant_bit_first_reads_the_reversed_value() {
                 .collect()
         };
         let mut expected = Vec::new();
-        for (mosi, miso) in [(0x01_u8, 0x12_u8), (0x80, 0x34), (0xB2, 0x56)] {
+        for mosi in [0x01_u8, 0x80, 0xB2] {
             expected.push(format!(
-                "Message {{ key: \"ann-spi-word-both\", args: [\"0x{:02X}\", \"0x{:02X}\"] }}",
+                "Message {{ key: \"ann-spi-word-mosi-full\", args: [\"0x{:02X}\", \"{:02X}\"] }}",
                 mosi.reverse_bits(),
-                miso.reverse_bits()
+                mosi.reverse_bits()
             ));
         }
         assert_eq!(texts(&reversed), expected, "cpol {cpol} cpha {cpha}");
@@ -175,7 +175,7 @@ fn an_active_high_enable_line_makes_frames_of_the_high_times() {
         };
         let misread = decode(&bus.words(), &wrong);
         assert!(
-            misread.lane().iter().all(|a| a.style.shape != Shape::Part),
+            misread.lane().iter().all(|a| !matches!(&a.text, la_decoders::model::Text::Message { key, .. } if key.starts_with("ann-spi-word"))),
             "cpol {cpol} cpha {cpha}"
         );
     }

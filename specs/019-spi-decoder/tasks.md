@@ -143,6 +143,15 @@ ones.
 - [ ] T042 Run the manual scenario of `specs/019-spi-decoder/quickstart.md` on Windows and on Debian 13 and write the result into the pull request (needs a person at the screen) *(needs a person at the screen; not done)*
 - [X] T043 Run `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` and the benches against the baselines; fix anything found
 
+## Changes asked for by the owner after the tasks above were done
+
+Done and tested; they supersede the parts of the tasks above that they touch (see `research.md` R5 and R13).
+
+- [X] T044 The lane has one row for MOSI (upper band) and one for MISO (lower band) instead of a combined row and a frame row: `crates/decoders/src/decoders/spi/frame.rs`, `text.rs`, the tests and the documents
+- [X] T045 The enable line is optional; without it the whole capture is one frame: `spi/mod.rs`, `spi/frame.rs`, `generators/spi.rs`, tests `spi.rs`, `spi_round_trip.rs`, `spi_options.rs`, host test `decoder_spi.rs`
+- [X] T046 The words are hexagons: descriptor field `block_outline` (decoder API 1.3), `LanePlan::outline`, drawing in `crates/app/src/decoder_view.rs`
+- [X] T047 The text of a word block shortens to the value and then to its digits when it does not fit: keys `-full`, plain and `-bare`, `la_host::decoders::annotation_text_fallbacks`, `la_i18n::Key::owned`, `decoder_view::fitting_text`, tests in `decoder_view.rs` and `decoder_spi.rs`
+
 ## Dependencies & Execution Order
 
 - Phase 1 → Phase 2 → US1 → US2 → US3; US4 and US5 follow US1 (they touch `frame.rs` and `items.rs`), US4 after US2 so the error tests use the options; Polish last.

@@ -433,6 +433,39 @@ pub fn annotation_text_short(localizer: &Localizer, text: &Text) -> Option<Strin
     ))
 }
 
+/// The shorter forms of the text of a block, longest first, each of which the block shows if the one
+/// before it does not fit. A message whose key ends in `-long` has one (the key without that ending); a
+/// message whose key ends in `-full` has two: the key without that ending, and that key with `-bare`
+/// added. All take the same arguments.
+#[must_use]
+pub fn annotation_text_fallbacks(localizer: &Localizer, text: &Text) -> Vec<String> {
+    let Text::Message { key, args } = text else {
+        return Vec::new();
+    };
+    let form = |key: Key| localizer.message(&key, &message_args(args));
+    if let Some(short) = key.strip_suffix("-long") {
+        return vec![form(Key::from_static(short))];
+    }
+    if let Some(middle) = key.strip_suffix("-full") {
+        return vec![
+            form(Key::owned(middle.to_owned())),
+            form(Key::owned(format!("{middle}-bare"))),
+        ];
+    }
+    Vec::new()
+}
+
+/// The arguments of a message of a decoder, named in the order they come: `value`, `second`, `third`,
+/// `fourth`.
+fn message_args(args: &[String]) -> Args {
+    let names = ["value", "second", "third", "fourth"];
+    let mut formatted = Args::new();
+    for (name, value) in names.iter().zip(args) {
+        formatted = formatted.text(name, value);
+    }
+    formatted
+}
+
 fn refusal_of(error: &la_core::Error) -> Refusal {
     // The detail of a setup error starts with the setting it is about: `channels.clock: ...`.
     let setting = error
@@ -1401,6 +1434,13 @@ impl Shell {
                     .registry
                     .get(&instance.setup.decoder)
                     .map_or(3, |d| d.lane_rows),
+                outline: self
+                    .decoders
+                    .registry
+                    .get(&instance.setup.decoder)
+                    .map_or(la_decoders::descriptor::BlockOutline::Rectangle, |d| {
+                        d.block_outline
+                    }),
             });
             for channel in shown_channels {
                 if let Some(snapshot) = results.overlays.get(channel) {

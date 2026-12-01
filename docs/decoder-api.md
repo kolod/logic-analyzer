@@ -75,6 +75,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `outputs` | the item kinds it produces |
 | `generator` | whether a generator exists for it |
 | `lane_rows` | the rows of spans and marks of its lane, 1 to 3 (1.2); 3 packs its annotations as before, 2 is for a decoder that draws blocks of the two bands |
+| `block_outline` | how the blocks of its lane are outlined (1.3): `Rectangle` (the default, as the I2C lane) or `Hexagon` (a point at each end, for the values of a bus) |
 | `needs_one_of` | roles of which at least one must be assigned in a complete setup (1.3); empty for a decoder with no such rule; each role exists and is not `required`, none is repeated |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
@@ -224,7 +225,7 @@ depend on how many annotations the store holds.
 
 ## Versioning
 
-`DECODER_API_VERSION` is `1.3` (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor field `needs_one_of`). Adding an optional capability that existing decoders can ignore is a
+`DECODER_API_VERSION` is `1.3` (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor fields `needs_one_of` and `block_outline`). Adding an optional capability that existing decoders can ignore is a
 minor version; changing the meaning of a call, a chunk guarantee or a limit is a major version and
 requires every built-in decoder to be updated in the same merge. Each decoder has its own `version`
 (the descriptor field) for its saved options.

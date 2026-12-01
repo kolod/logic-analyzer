@@ -25,6 +25,7 @@ fn generated(seed: u64) -> (Mode, Vec<u32>) {
         msb: seed / 4 % 2 == 0,
         bits: [8, 5, 12, 1, 32, 64][(seed % 6) as usize],
         enable_high: seed / 3 % 2 == 1,
+        enable: true,
         mosi: true,
         miso: seed % 5 != 0,
     };

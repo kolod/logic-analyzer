@@ -272,7 +272,7 @@ decoder-spi-description = SPIバス(クロック、イネーブル、1本また�
 decoder-spi-signal-mosi = データ出力(MOSI、省略可)
 decoder-spi-signal-miso = データ入力(MISO、省略可)
 decoder-spi-signal-clk = クロック(SCLK)
-decoder-spi-signal-enable = イネーブル(チップセレクト)
+decoder-spi-signal-enable = イネーブル(チップセレクト、省略可)
 decoder-spi-option-order = ビット順
 decoder-spi-option-bits = ワードあたりのビット数(1〜64)
 decoder-spi-option-cpol = クロック極性(CPOL)
@@ -286,11 +286,12 @@ decoder-spi-choice-cpha-0 = CPHA = 0:最初のクロックエッジでデータ�
 decoder-spi-choice-cpha-1 = CPHA = 1:2番目のクロックエッジでデータを読む
 decoder-spi-choice-enable-active-low = アクティブロー
 decoder-spi-choice-enable-active-high = アクティブハイ
-ann-spi-word-both = MOSI { $value }、MISO { $second }
-ann-spi-word-mosi = MOSI { $value }
-ann-spi-word-miso = MISO { $value }
-ann-spi-frame = フレーム、ワード数:{ $value }
-ann-spi-frame-incomplete = 不完全なフレーム
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
 ann-spi-word-incomplete = 不完全なワード:{ $second } ビット({ $value })
 ann-spi-error-clock-not-idle-low = フレーム開始時にクロックがロー(アイドルレベル)ではありませんでした
 ann-spi-error-clock-not-idle-high = フレーム開始時にクロックがハイ(アイドルレベル)ではありませんでした

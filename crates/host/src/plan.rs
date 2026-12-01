@@ -236,6 +236,8 @@ pub struct LanePlan {
     pub slot: Option<u16>,
     /// The rows of spans and marks the decoder asks for (its `lane_rows`).
     pub rows: u8,
+    /// How the blocks of the lane are outlined (the decoder's `block_outline`).
+    pub outline: la_decoders::descriptor::BlockOutline,
 }
 
 /// A lane of the signal view: a shown channel or a decoder lane, by position in its list of

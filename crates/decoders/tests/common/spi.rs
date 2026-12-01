@@ -31,6 +31,7 @@ pub const TAIL: u64 = 8;
 
 /// The palette indexes the decoder uses (as the I2C decoder does).
 pub const YELLOW: u8 = 1;
+pub const ORANGE: u8 = 6;
 pub const GREEN: u8 = 2;
 pub const RED: u8 = 0;
 pub const GREY: u8 = 7;
@@ -43,6 +44,8 @@ pub struct Mode {
     pub msb: bool,
     pub bits: u8,
     pub enable_high: bool,
+    /// The enable line is given to the decoder.
+    pub enable: bool,
     pub mosi: bool,
     pub miso: bool,
 }
@@ -56,6 +59,7 @@ impl Mode {
             msb: true,
             bits: 8,
             enable_high: false,
+            enable: true,
             mosi: true,
             miso: true,
         }
@@ -238,15 +242,19 @@ impl Bus {
         while k0 < n {
             let count = bits.min(n - k0);
             let k1 = k0 + count - 1;
+            // A block reaches one pulse width (half a slot) before its first reading edge and after its
+            // last at most, so a pause of the clock is not part of a word: with the data read at the
+            // leading edge it begins half a slot before it (the trailing edge of the bit before, in an
+            // unbroken stream), with the data read at the trailing edge it begins at the leading edge
+            // and ends half a slot after the trailing edge (the next leading edge, in an unbroken
+            // stream).
             let wstart = if m.cpha {
                 leading(k0)
-            } else if k0 == 0 {
-                start
             } else {
-                trailing(k0 - 1)
+                leading(k0) - SLOT / 2
             };
             let wend = if m.cpha {
-                if k1 + 1 == n { end } else { leading(k1 + 1) }
+                trailing(k1) + SLOT / 2
             } else {
                 trailing(k1)
             };
@@ -276,8 +284,13 @@ impl Bus {
 
 /// A value as the decoder writes it: hexadecimal, a digit for each four bits.
 pub fn hex(value: u64, bits: u8) -> String {
-    let digits = usize::from(bits).div_ceil(4).max(1);
-    format!("0x{value:0digits$X}")
+    format!("0x{}", digits(value, bits))
+}
+
+/// The same without the `0x`.
+pub fn digits(value: u64, bits: u8) -> String {
+    let width = usize::from(bits).div_ceil(4).max(1);
+    format!("{value:0width$X}")
 }
 
 fn key_of(text: &Text) -> String {
@@ -307,55 +320,83 @@ fn annotation(
     }
 }
 
-/// The block of a word that is whole, on the lines that are given.
-pub fn word_block(mode: &Mode, w: &WordInfo) -> Annotation {
-    let bits = mode.bits;
-    let (key, args) = match (mode.mosi, mode.miso) {
-        (true, true) => (
-            "ann-spi-word-both",
-            vec![hex(w.mosi, bits), hex(w.miso, bits)],
-        ),
-        (true, false) => ("ann-spi-word-mosi", vec![hex(w.mosi, bits)]),
-        _ => ("ann-spi-word-miso", vec![hex(w.miso, bits)]),
-    };
+/// The block of a word on one data line: MOSI is the upper band (orange), MISO the lower (yellow).
+pub fn line_block(
+    mosi: bool,
+    start: u64,
+    end: u64,
+    key: &'static str,
+    args: Vec<String>,
+    colour: Option<u8>,
+    error: bool,
+) -> Annotation {
     annotation(
-        Kind::Range {
-            start: w.start,
-            end: w.end,
-        },
+        Kind::Range { start, end },
         Target::Lane,
-        Some(YELLOW),
-        Shape::Part,
+        Some(colour.unwrap_or(if mosi { ORANGE } else { YELLOW })),
+        if mosi { Shape::Part } else { Shape::Whole },
         key,
         args,
-        false,
+        error,
     )
 }
 
-/// The block of a frame closed by the enable line.
-pub fn frame_block(start: u64, end: u64, words: u32, errored: bool) -> Annotation {
-    annotation(
-        Kind::Range { start, end },
-        Target::Lane,
-        Some(if errored { RED } else { GREEN }),
-        Shape::Whole,
-        "ann-spi-frame",
-        vec![words.to_string()],
-        errored,
-    )
+/// The blocks of a word that is whole: one for each data line that is given.
+pub fn word_blocks(mode: &Mode, w: &WordInfo) -> Vec<Annotation> {
+    let bits = mode.bits;
+    let mut blocks = Vec::new();
+    if mode.mosi {
+        blocks.push(line_block(
+            true,
+            w.start,
+            w.end,
+            "ann-spi-word-mosi-full",
+            vec![hex(w.mosi, bits), digits(w.mosi, bits)],
+            None,
+            false,
+        ));
+    }
+    if mode.miso {
+        blocks.push(line_block(
+            false,
+            w.start,
+            w.end,
+            "ann-spi-word-miso-full",
+            vec![hex(w.miso, bits), digits(w.miso, bits)],
+            None,
+            false,
+        ));
+    }
+    blocks
 }
 
-/// The block of a frame the capture ended inside.
-pub fn frame_incomplete(start: u64, end: u64) -> Annotation {
-    annotation(
-        Kind::Range { start, end },
-        Target::Lane,
-        Some(GREY),
-        Shape::Whole,
-        "ann-spi-frame-incomplete",
-        Vec::new(),
-        false,
-    )
+/// The blocks of a word cut short, one for each data line that is given: red when the enable line
+/// ended the frame, grey when the capture did.
+pub fn incomplete_blocks(
+    mode: &Mode,
+    start: u64,
+    end: u64,
+    read: u8,
+    mosi: &str,
+    miso: &str,
+    error: bool,
+) -> Vec<Annotation> {
+    let colour = Some(if error { RED } else { GREY });
+    let mut blocks = Vec::new();
+    for (given, is_mosi, value) in [(mode.mosi, true, mosi), (mode.miso, false, miso)] {
+        if given {
+            blocks.push(line_block(
+                is_mosi,
+                start,
+                end,
+                "ann-spi-word-incomplete",
+                vec![value.to_owned(), format!("{read}/{}", mode.bits)],
+                colour,
+                error,
+            ));
+        }
+    }
+    blocks
 }
 
 /// The arrow on the clock at a sampling edge.
@@ -390,12 +431,8 @@ pub fn dot(at: u64, start: bool) -> Annotation {
 
 /// All the annotations the decoder must give for a frame that is whole and has no fault.
 pub fn expected_frame(mode: &Mode, info: &FrameInfo) -> Vec<Annotation> {
-    let mut all = vec![
-        frame_block(info.start, info.end, info.words.len() as u32, false),
-        dot(info.start, true),
-        dot(info.end, false),
-    ];
-    all.extend(info.words.iter().map(|w| word_block(mode, w)));
+    let mut all = vec![dot(info.start, true), dot(info.end, false)];
+    all.extend(info.words.iter().flat_map(|w| word_blocks(mode, w)));
     all.extend(info.sampling.iter().map(|(at, rising)| arrow(*at, *rising)));
     all
 }
@@ -420,7 +457,9 @@ fn sort_key(a: &Annotation) -> (Option<u8>, (u64, u64), String) {
 pub fn setup(mode: &Mode) -> Setup {
     let mut setup = Setup::new(1, ID);
     setup.channels.insert("clk".into(), CLK);
-    setup.channels.insert("enable".into(), EN);
+    if mode.enable {
+        setup.channels.insert("enable".into(), EN);
+    }
     if mode.mosi {
         setup.channels.insert("mosi".into(), MOSI);
     }
@@ -538,4 +577,32 @@ pub fn decode_with(words: &[u32], mode: &Mode, limits: &ChunkLimits) -> Decoded 
 /// Decodes with the default chunk limits.
 pub fn decode(words: &[u32], mode: &Mode) -> Decoded {
     decode_with(words, mode, &ChunkLimits::default())
+}
+
+/// Decodes a closed capture of `channels` channels with a setup of its own (for tests with more than
+/// one instance on the same bus).
+pub fn decode_setup_words(
+    words: &[u32],
+    channels: u8,
+    setup: &Setup,
+    limits: &ChunkLimits,
+) -> Decoded {
+    let mut capture = crate::common::capture_from_parts(
+        channels,
+        1_000_000,
+        &[crate::common::Part::Samples(words.to_vec())],
+    );
+    capture.close().unwrap();
+    let mut pass = new_pass(setup);
+    let outcome = run_pass(
+        &mut pass,
+        &capture.reader(),
+        limits,
+        &AtomicBool::new(false),
+        &mut || false,
+        &mut |_, _| {},
+    )
+    .unwrap();
+    assert_eq!(outcome, Outcome::Complete);
+    collect(&mut pass)
 }

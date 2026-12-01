@@ -89,10 +89,11 @@ impl PlantedError {
 /// The parameters of a generator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Params {
+    instance: u32,
     mosi: Option<u8>,
     miso: Option<u8>,
     clk: u8,
-    enable: u8,
+    enable: Option<u8>,
     settings: Settings,
     max_words: u64,
     errors: bool,
@@ -126,13 +127,14 @@ impl Frame {
 }
 
 impl Params {
-    /// The parameters for a setup and a capture seed; `None` unless the clock, the enable line and a
-    /// data line are assigned and the options are valid. Values out of range of the generator's own
+    /// The parameters for a setup and a capture seed; `None` unless the clock and a data line are
+    /// assigned and the options are valid (the enable line is optional; without it no errors are
+    /// planted, since the bus has no frames to cut). Values out of range of the generator's own
     /// options are clamped, never an error.
     #[must_use]
     pub fn from_setup(setup: &Setup, seed: u64) -> Option<Self> {
         let clk = *setup.channels.get("clk")?;
-        let enable = *setup.channels.get("enable")?;
+        let enable = setup.channels.get("enable").copied();
         let mosi = setup.channels.get("mosi").copied();
         let miso = setup.channels.get("miso").copied();
         if mosi.is_none() && miso.is_none() {
@@ -140,13 +142,14 @@ impl Params {
         }
         let option = |key: &str, default: i64| setup.generator.get(key).copied().unwrap_or(default);
         Some(Self {
+            instance: setup.instance,
             mosi,
             miso,
             clk,
             enable,
             settings: settings(setup).ok()?,
             max_words: option(OPTION_MAX_WORDS, 3).clamp(1, MAX_WORDS_LIMIT as i64) as u64,
-            errors: option(OPTION_ERRORS, 0) != 0,
+            errors: option(OPTION_ERRORS, 0) != 0 && enable.is_some(),
             error_rate: option(OPTION_ERROR_RATE, DEFAULT_ERROR_RATE).clamp(2, i64::MAX) as u64,
             seed: instance_seed(seed, setup.instance),
         })
@@ -217,11 +220,23 @@ impl Params {
         word >> shift & 1 == 1
     }
 
-    /// The sample at `position` as a word with a bit for each channel.
-    fn sample(&self, position: u64) -> u32 {
-        let length = self.frame_length();
-        let k = position / length;
-        let offset = position % length;
+    /// The channels this device uses (a bit mask).
+    fn channel_mask(&self) -> u32 {
+        [Some(self.clk), self.enable, self.mosi, self.miso]
+            .into_iter()
+            .flatten()
+            .filter_map(|c| 1_u32.checked_shl(u32::from(c)))
+            .fold(0, |mask, bit| mask | bit)
+    }
+
+    /// The level of the enable line when the device is not selected.
+    fn enable_idle(&self) -> bool {
+        !self.settings.enable_high
+    }
+
+    /// The sample `offset` samples into the slot of frame `k` as a word with a bit for each channel of
+    /// the device (a device whose frame is shorter than the slot is idle for the rest of it).
+    fn sample_in(&self, k: u64, offset: u64) -> u32 {
         let frame = self.frame(k);
         let total = frame.bits(self.bits());
         let idle_clock = self.settings.cpol_high;
@@ -264,9 +279,9 @@ impl Params {
         } else {
             !self.settings.enable_high
         };
-        let mut word = 0_u32;
-        for (channel, level) in [(self.clk, clk), (self.enable, enable)] {
-            word |= u32::from(level) << channel;
+        let mut word = u32::from(clk) << self.clk;
+        if let Some(channel) = self.enable {
+            word |= u32::from(enable) << channel;
         }
         if let Some(channel) = self.mosi {
             word |= u32::from(mosi) << channel;
@@ -278,25 +293,103 @@ impl Params {
     }
 }
 
+/// The devices on one bus: the SPI decoders that share a clock channel. The master addresses them
+/// one at a time, in a random order drawn from the seed: in each slot of one fixed length one device
+/// is selected (its enable line is active during its frame, the others stay inactive) and the frame
+/// uses the settings of that device, as a master that sets the mode and the word size for each
+/// device would. A bus of one device is the plain generator of that device.
+#[derive(Debug, Clone)]
+struct Bus {
+    devices: Vec<Params>,
+    /// The length of a slot: the longest frame of any device.
+    slot: u64,
+    seed: u64,
+}
+
+impl Bus {
+    /// The devices of the setups that share the clock channel `clk`: those that have an enable line
+    /// (the master selects them with it); when none has, the first of them alone (a bus with no
+    /// enable line has no way to tell its devices apart). `None` if there is none.
+    fn new(setups: &[&Setup], clk: u8, seed: u64) -> Option<Self> {
+        let all: Vec<Params> = setups
+            .iter()
+            .filter(|s| s.channels.get("clk") == Some(&clk))
+            .filter_map(|s| Params::from_setup(s, seed))
+            .collect();
+        let mut devices: Vec<Params> = all.iter().filter(|p| p.enable.is_some()).copied().collect();
+        if devices.is_empty() {
+            devices.extend(all.first().copied());
+        }
+        let slot = devices.iter().map(Params::frame_length).max()?;
+        Some(Self {
+            devices,
+            slot,
+            seed: mix(seed ^ u64::from(clk) ^ 0xB05),
+        })
+    }
+
+    /// The device selected in the slot `k`.
+    fn selected(&self, k: u64) -> usize {
+        match self.devices.len() {
+            0 | 1 => 0,
+            n => (mix(self.seed ^ mix(k ^ 0x5D1)) % n as u64) as usize,
+        }
+    }
+
+    /// The channels of all the devices (a bit mask).
+    fn channel_mask(&self) -> u32 {
+        self.devices.iter().fold(0, |m, d| m | d.channel_mask())
+    }
+
+    /// The sample at `position` as a word with a bit for each channel.
+    fn sample(&self, position: u64) -> u32 {
+        let k = position / self.slot;
+        let offset = position % self.slot;
+        let selected = self.selected(k);
+        // Every enable line is inactive, then the selected device writes its channels.
+        let mut word = 0_u32;
+        for device in &self.devices {
+            if let Some(channel) = device.enable {
+                word |= u32::from(device.enable_idle()) << channel;
+            }
+        }
+        let Some(device) = self.devices.get(selected) else {
+            return word;
+        };
+        let mask = device.channel_mask();
+        (word & !mask) | (device.sample_in(k, offset) & mask)
+    }
+}
+
 /// The source of the samples.
 pub struct SpiSource {
-    params: Params,
+    bus: Bus,
 }
 
 impl SignalSource for SpiSource {
     fn fill(&mut self, start: u64, out: &mut [u32]) {
         let mut position = start;
         for word in out.iter_mut() {
-            *word = self.params.sample(position);
+            *word = self.bus.sample(position);
             position = position.saturating_add(1);
         }
     }
 }
 
-/// The source for a setup and a capture seed, or `None` if a signal is not assigned.
+/// The source for a setup alone on its bus and a capture seed, or `None` if a signal is not assigned.
 #[must_use]
 pub fn source(setup: &Setup, seed: u64) -> Option<SpiSource> {
-    Params::from_setup(setup, seed).map(|params| SpiSource { params })
+    let clk = *setup.channels.get("clk")?;
+    Params::from_setup(setup, seed)?;
+    Bus::new(&[setup], clk, seed).map(|bus| SpiSource { bus })
+}
+
+/// The source for the devices of these setups that share the clock channel `clk`: the master addresses
+/// them in turn.
+#[must_use]
+pub fn bus_source(setups: &[Setup], clk: u8, seed: u64) -> Option<SpiSource> {
+    let refs: Vec<&Setup> = setups.iter().collect();
+    Bus::new(&refs, clk, seed).map(|bus| SpiSource { bus })
 }
 
 /// The channels the generator of a setup fills (a bit mask).
@@ -309,17 +402,43 @@ pub fn claimed_channels(setup: &Setup) -> u32 {
         .fold(0, |mask, bit| mask | bit)
 }
 
-/// The claim of the generator of a setup for the virtual device.
+/// The claims of the generators of all the SPI setups of a capture, one for each bus: the setups that
+/// share a clock channel are the devices of one bus, which the master addresses in turn (a setup that
+/// cannot be generated yet, for want of a clock or a data line, gives none).
+#[must_use]
+pub fn claims(setups: &[Setup]) -> Vec<Claim> {
+    let mut clocks: Vec<u8> = setups
+        .iter()
+        .filter(|s| Params::from_setup(s, 0).is_some())
+        .filter_map(|s| s.channels.get("clk").copied())
+        .collect();
+    clocks.sort_unstable();
+    clocks.dedup();
+    clocks
+        .into_iter()
+        .filter_map(|clk| {
+            let members: Vec<Setup> = setups
+                .iter()
+                .filter(|s| {
+                    s.channels.get("clk") == Some(&clk) && Params::from_setup(s, 0).is_some()
+                })
+                .cloned()
+                .collect();
+            let channels = Bus::new(&members.iter().collect::<Vec<_>>(), clk, 0)?.channel_mask();
+            Some(Claim {
+                channels,
+                make: Arc::new(move |seed| {
+                    bus_source(&members, clk, seed).map(|s| Box::new(s) as Box<dyn SignalSource>)
+                }),
+            })
+        })
+        .collect()
+}
+
+/// The claim of the generator of one setup alone on its bus.
 #[must_use]
 pub fn claim(setup: &Setup) -> Option<Claim> {
-    Params::from_setup(setup, 0)?;
-    let setup = setup.clone();
-    Some(Claim {
-        channels: claimed_channels(&setup),
-        make: Arc::new(move |seed| {
-            source(&setup, seed).map(|s| Box::new(s) as Box<dyn SignalSource>)
-        }),
-    })
+    claims(std::slice::from_ref(setup)).into_iter().next()
 }
 
 /// Everything a correct decode of the first `length` samples must show, for the frames that end
@@ -329,13 +448,17 @@ struct Analysis {
     errors: Vec<PlantedError>,
 }
 
-fn analyse(params: &Params, length: u64) -> Analysis {
+fn analyse(
+    params: &Params,
+    length: u64,
+    slot_length: u64,
+    selected: &dyn Fn(u64) -> bool,
+) -> Analysis {
     let mut analysis = Analysis {
         items: Vec::new(),
         errors: Vec::new(),
     };
     let bits = params.bits();
-    let frame_length = params.frame_length();
     let mut flags = 0_u8;
     if params.mosi.is_some() {
         flags |= items::MOSI_GIVEN;
@@ -343,9 +466,17 @@ fn analyse(params: &Params, length: u64) -> Analysis {
     if params.miso.is_some() {
         flags |= items::MISO_GIVEN;
     }
+    if params.enable.is_none() {
+        return analyse_without_enable(params, length, flags);
+    }
     let mut k = 0_u64;
-    while k * frame_length < length {
-        let base = k * frame_length;
+    while k * slot_length < length {
+        // A frame of another device on the bus is not this device's.
+        if !selected(k) {
+            k += 1;
+            continue;
+        }
+        let base = k * slot_length;
         let frame = params.frame(k);
         let total = frame.bits(bits);
         let start = base + IDLE_BEFORE;
@@ -377,22 +508,18 @@ fn analyse(params: &Params, length: u64) -> Analysis {
                 frame.cut_bits
             };
             let last = first + read - 1;
+            // A block reaches one pulse width (half a slot) before its first reading edge and after
+            // its last at most (see the decoder): the pauses of the clock are not part of a word.
             let word_start = if cpha {
                 leading(first)
-            } else if first == 0 {
-                start
             } else {
-                trailing(first - 1)
+                leading(first) - SLOT / 2
             };
             let complete = w < frame.words;
             let word_end = if !complete {
                 end
             } else if cpha {
-                if last + 1 == total {
-                    end
-                } else {
-                    leading(last + 1)
-                }
+                trailing(last) + SLOT / 2
             } else {
                 trailing(last)
             };
@@ -448,15 +575,169 @@ fn analyse(params: &Params, length: u64) -> Analysis {
     analysis
 }
 
-/// The items a correct decode of the first `length` samples must yield, in order, for the frames
-/// that end before `length`.
-#[must_use]
-pub fn expected(setup: &Setup, seed: u64, length: u64) -> Vec<Item> {
-    Params::from_setup(setup, seed).map_or_else(Vec::new, |p| analyse(&p, length).items)
+/// What a decode shows when there is no enable line: the whole capture is one frame that began before
+/// it and is still going on, so the words follow one another across the idle times between the frames
+/// the generator made, each reaching one pulse width before its first reading edge and after its last.
+fn analyse_without_enable(params: &Params, length: u64, flags: u8) -> Analysis {
+    let mut analysis = Analysis {
+        items: Vec::new(),
+        errors: Vec::new(),
+    };
+    let bits = params.bits();
+    let frame_length = params.frame_length();
+    let cpha = params.settings.cpha_second;
+    // The leading and the trailing edge of every clock pulse that ends before the capture does, and
+    // the words, each with the index of its first pulse.
+    let mut edges: Vec<(u64, u64)> = Vec::new();
+    let mut words: Vec<(u64, u64, u64, u64)> = Vec::new();
+    let mut k = 0_u64;
+    while k * frame_length < length {
+        let base = k * frame_length;
+        let frame = params.frame(k);
+        let total = frame.bits(bits);
+        let start = base + IDLE_BEFORE;
+        let end = start + LEAD + total * SLOT + TAIL;
+        if end >= length {
+            break;
+        }
+        let first = edges.len() as u64;
+        for j in 0..total {
+            let slot = start + LEAD + SLOT * j;
+            edges.push((slot + 4, slot + 12));
+        }
+        for w in 0..frame.words {
+            let value = |line: u64| {
+                let mut v = 0_u64;
+                for i in 0..bits {
+                    if params.bit(k, w * bits + i, line) {
+                        let shift = if params.settings.msb_first {
+                            bits - 1 - i
+                        } else {
+                            i
+                        };
+                        v |= 1 << shift;
+                    }
+                }
+                v
+            };
+            words.push((
+                first + w * bits,
+                first + w * bits + bits - 1,
+                if params.mosi.is_some() { value(0) } else { 0 },
+                if params.miso.is_some() { value(1) } else { 0 },
+            ));
+        }
+        k += 1;
+    }
+    analysis.items.push(
+        Event {
+            tag: items::FRAME_START,
+            bits: 0,
+            flags: items::START_UNKNOWN,
+            mosi: 0,
+            miso: 0,
+        }
+        .item(0, 0, false),
+    );
+    for (g0, g1, mosi, miso) in words {
+        let start = if cpha {
+            edges[g0 as usize].0
+        } else {
+            edges[g0 as usize].0 - SLOT / 2
+        };
+        let end = if cpha {
+            edges[g1 as usize].1 + SLOT / 2
+        } else {
+            edges[g1 as usize].1
+        };
+        analysis.items.push(
+            Event {
+                tag: items::WORD,
+                bits: bits as u8,
+                flags,
+                mosi,
+                miso,
+            }
+            .item(start, end, false),
+        );
+    }
+    analysis.items.push(
+        Event {
+            tag: items::FRAME_END,
+            bits: 0,
+            flags: items::INCOMPLETE,
+            mosi: 0,
+            miso: 0,
+        }
+        .item(length, length, false),
+    );
+    analysis
 }
 
-/// The errors planted in the frames that end before `length` that a correct decode reports, in order.
+/// The items a correct decode of the first `length` samples must yield, in order, for the frames
+/// that end before `length`, for a setup alone on its bus.
+#[must_use]
+pub fn expected(setup: &Setup, seed: u64, length: u64) -> Vec<Item> {
+    Params::from_setup(setup, seed).map_or_else(Vec::new, |p| {
+        analyse(&p, length, p.frame_length(), &|_| true).items
+    })
+}
+
+/// The errors planted in the frames that end before `length` that a correct decode reports, in order,
+/// for a setup alone on its bus.
 #[must_use]
 pub fn expected_errors(setup: &Setup, seed: u64, length: u64) -> Vec<PlantedError> {
-    Params::from_setup(setup, seed).map_or_else(Vec::new, |p| analyse(&p, length).errors)
+    Params::from_setup(setup, seed).map_or_else(Vec::new, |p| {
+        analyse(&p, length, p.frame_length(), &|_| true).errors
+    })
+}
+
+/// What the decoder of `setups[index]` must show of the bus these setups share (those with the same
+/// clock channel are the devices on it): the frames of the slots in which the master selected it.
+fn analyse_in(setups: &[Setup], index: usize, seed: u64, length: u64) -> Analysis {
+    let empty = Analysis {
+        items: Vec::new(),
+        errors: Vec::new(),
+    };
+    let Some(setup) = setups.get(index) else {
+        return empty;
+    };
+    let Some(clk) = setup.channels.get("clk").copied() else {
+        return empty;
+    };
+    let refs: Vec<&Setup> = setups.iter().collect();
+    let Some(bus) = Bus::new(&refs, clk, seed) else {
+        return empty;
+    };
+    let Some(device) = bus
+        .devices
+        .iter()
+        .position(|d| d.instance == setup.instance)
+    else {
+        return empty;
+    };
+    let params = bus.devices[device];
+    if bus.devices.len() == 1 {
+        return analyse(&params, length, bus.slot, &|_| true);
+    }
+    analyse(&params, length, bus.slot, &|k| bus.selected(k) == device)
+}
+
+/// The items the decoder of `setups[index]` must yield for the first `length` samples when the setups
+/// share a bus (see [`claims`]), in order. A setup that is not a device of the bus (it has no enable
+/// line and another has) gives none.
+#[must_use]
+pub fn expected_in(setups: &[Setup], index: usize, seed: u64, length: u64) -> Vec<Item> {
+    analyse_in(setups, index, seed, length).items
+}
+
+/// The errors planted for the decoder of `setups[index]` on a shared bus, in order.
+#[must_use]
+pub fn expected_errors_in(
+    setups: &[Setup],
+    index: usize,
+    seed: u64,
+    length: u64,
+) -> Vec<PlantedError> {
+    analyse_in(setups, index, seed, length).errors
 }

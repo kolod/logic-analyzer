@@ -41,14 +41,15 @@ The decoder is added by registering it, as feature 007 promised (`docs/decoder-a
 application shell changes.
 
 Out of scope: protocols built on SPI (SD card, flash commands, displays); SPI with more than one data
-line in each direction (dual, quad); a bit-banged bus with no enable line; detecting the bus speed or
-checking its timing; decoding without a clock; export of the decoded log (feature 009).
+line in each direction (dual, quad); detecting the bus speed or checking its timing; decoding without a clock; export of the decoded log (feature 009).
 
 ## Clarifications
 
 ### Session 2026-12-01
 
-- Q: Which signals are required? The description marks Clock as "not required". → A: Clock and Enable are required; MOSI and MISO are each optional, but at least one of them must be given (a one-way transfer needs only one data line).
+- Q: Which signals are required? The description marks Clock as "not required". → A: Clock is required; MOSI and MISO are each optional, but at least one of them must be given (a one-way transfer needs only one data line).
+- Q: Is the enable line required? → A: No (the owner's change after the first release of the spec). Without it the whole capture is one frame that began before it, and the words follow one another from the first reading edge; the dots on the enable line are not drawn.
+- Q: How are the words drawn? → A: As hexagons with a point at each end, `<  MOSI: 0x9F  >`, in a row for MOSI and a row for MISO; when the text does not fit, the name of the line is left out (`0x9F`), and when that does not fit either, the `0x` (`9F`); when not even that fits, no text. The point at each end has an angle of 120 degrees. A word does not begin earlier than one clock pulse width before its first reading edge, nor end later than one pulse width after its last, so a pause of the clock (a long enable time before the clock starts, a gap between two words, the end of a frame) is not drawn as part of a word.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -56,8 +57,8 @@ checking its timing; decoding without a clock; export of the decoded log (featur
 
 A user captured an SPI bus on four channels and adds the SPI decoder. They choose the four channels (the
 clock, the enable line, MOSI and MISO) and leave the other settings at their defaults (most significant bit first, 8 bits, clock idle low, data read
-on the rising edge, enable active low). The lane shows, for each frame, the words that were exchanged:
-the value on MOSI and the value on MISO, side by side.
+on the rising edge, enable active low). The lane has one row for MOSI and one for MISO: in each, the
+words of every frame side by side, with the value on that line.
 
 **Why this priority**: it is the whole point of the decoder: to see the bytes instead of the waveforms.
 
@@ -187,7 +188,9 @@ in order, with the values and positions the lane shows.
 
 - Only one data line is given (a write-only or a read-only device): the words show the one value; the other
   is not shown, and the decoder reports nothing about it.
-- Neither MOSI nor MISO is given: refused at setup with a message, as is a missing Clock or Enable.
+- Neither MOSI nor MISO is given: refused at setup with a message, as is a missing Clock.
+- No enable line: the whole capture is one frame; a glitch of the clock shifts every word after it, and the
+  decoder cannot tell (there is nothing to resynchronise on).
 - A word whose bits are fewer than the setting at the end of a frame: reported, never padded silently.
 - Two frames with no clock between them, or an enable line that glitches shorter than one clock pulse: shown
   as frames; the glitch frame has no words.
@@ -213,7 +216,8 @@ in order, with the values and positions the lane shows.
 
 - **FR-001**: The application MUST offer an "SPI" decoder, selectable in the same way as the I2C decoder, with
   the signals MOSI, MISO, Clock and Enable. Each is assigned to one channel of the capture.
-  Clock and Enable MUST be given; MOSI and MISO are each optional, but at least one of them MUST be given.
+  Clock MUST be given; MOSI and MISO are each optional, but at least one of them MUST be given; Enable is
+  optional (see FR-003).
   A setup that breaks this, or that gives one channel to two signals, MUST be refused with a message that
   names the problem.
 - **FR-002**: The decoder MUST offer the settings: bit order (most significant bit first, or least
@@ -222,7 +226,10 @@ in order, with the values and positions the lane shows.
   and enable polarity (active low or active high; default active low). Settings follow the rules for options
   of feature 007: validated with a message that names the range, saved with the session, a change re-runs the
   decoder.
-- **FR-003**: A frame MUST be the time the enable line is at its active level. Clock edges outside a frame
+- **FR-003**: A frame MUST be the time the enable line is at its active level. Without an enable line the
+  whole capture MUST be one frame that began before it: the words are counted from the first reading edge
+  and follow one another across the pauses of the clock, and a word not finished when the capture ends is
+  shown incomplete (not as an error). Clock edges outside a frame
   MUST be ignored without any annotation, mark or notice.
 - **FR-004**: Within a frame the decoder MUST read MOSI and MISO at the **sampling edge** of each clock pulse:
   with CPHA = 0 the first edge of the pulse (the one that leaves the idle level), with CPHA = 1 the second.
@@ -230,10 +237,13 @@ in order, with the values and positions the lane shows.
   with CPHA = 0 the falling edge, CPOL = 1 with CPHA = 1 the rising edge.
 - **FR-005**: The decoder MUST group the bits read in a frame into words of the configured number of bits, in
   the configured bit order, separately for MOSI and MISO, and MUST show for each word the value of each data line that was given.
-- **FR-006**: In its lane the decoder MUST show each frame as one block over its whole time, and in it each
-  word as a block over the clock pulses of its bits with the MOSI and the MISO value (those given) as text. A text that
-  does not fit MUST be hidden entirely, as for other decoders. Values are shown in hexadecimal with the width
-  of the word.
+- **FR-006**: In its lane the decoder MUST have one row for MOSI and one for MISO, each a row of blocks: every
+  word of every frame is a block over the clock pulses of its bits in the row of each data line that is given,
+  with the value on that line as text. The blocks MUST be drawn as hexagons with a point of 120 degrees at each end. A block MUST begin no earlier than one clock pulse width before the first reading edge of its word and end no later than one pulse width after the last, so that a pause of the clock is not drawn as part of the word. There
+  is no block for the frame itself: the dots of FR-007 mark where a frame begins and ends. The text of a
+  block MUST be, longest first: the name of the line and the value (`MOSI: 0x9F`), the value (`0x9F`), the
+  digits of the value (`9F`); a block shows the first of these that fits entirely, and no text when none
+  does. Values are in hexadecimal with the width of the word.
 - **FR-007**: The decoder MUST draw overlays on the signal channels: a mark on the Clock channel at every edge
   at which the data lines are read, and a point on the Enable channel at the start and at the end of every
   frame. Overlays MUST be placed exactly on the sample of the event.
@@ -256,6 +266,12 @@ in order, with the values and positions the lane shows.
 - **FR-011**: When an SPI decoder is configured on channels of the virtual device, the device MUST generate valid
   SPI traffic on them in the configured mode, bit order, word size and enable polarity: frames of random
   words, MISO answering MOSI (for the lines that are given), from a seed so that the same seed and settings give the same signal.
+- **FR-011a**: When several SPI decoders share the same clock channel (the same MOSI and MISO lines, and each its
+  own enable channel: several devices on one bus), the virtual device MUST generate one bus for all of them, as
+  a master would that addresses the devices in turn: in each slot of time one device is selected, its enable
+  line is active during its frame and the enable lines of the others are inactive, and the frame follows the
+  settings of the selected device (its mode, bit order and word size). Which device is addressed in a slot
+  comes from the seed. Each decoder then shows the frames of its own device and ignores the others.
 - **FR-012**: The generator MUST be able to plant errors on request (a frame that ends inside a word, a clock
   that is not idle at the start), and the number planted MUST be known so a test can compare it with the errors
   the decoder reports.
@@ -305,12 +321,15 @@ in order, with the values and positions the lane shows.
 
 ## Assumptions
 
+- Decoders that share a clock channel are the devices of one bus for the generator. A decoder with no enable
+  line cannot be told apart from the others, so when some decoders of a bus have an enable line only those are
+  generated, and a decoder without one reads whatever the bus carries.
+
 - Feature 007 is merged and its decoder contract (`docs/decoder-api.md`) is the one this decoder is written
   against; feature 008 (I2C) is the model for the way a real decoder, its generator and its tests are built, and
   feature 016 for the block style of the lane.
-- Frames are delimited only by the enable line; there is no decoding of a bus without one (out of scope).
-- The enable line is required (it is in the list of the description without a mark of being optional); so is
-  the clock, since no bit can be read without it (see Clarifications).
+- Frames are delimited by the enable line; without one the capture is a single frame (FR-003). The clock is
+  required, since no bit can be read without it (see Clarifications).
 - Both data lines, when given, are read at the same sampling edge; the values are shown for both even if one of
   the lines carries nothing meaningful (a write-only transfer has an idle MISO) — to see only the useful one,
   the user leaves the other out.

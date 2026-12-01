@@ -13,6 +13,17 @@ pub const MAX_OPTIONS: usize = 16;
 /// The longest identifier (decoder id, role, option, choice value), in characters.
 pub const MAX_ID_LEN: usize = 48;
 
+/// How the blocks of the two bands of a lane are outlined (decoder API 1.3).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BlockOutline {
+    /// Rectangles: parts of a packet side by side, as the I2C lane draws them.
+    #[default]
+    Rectangle,
+    /// Elongated hexagons with a point at each end, `<  0x9F  >`: values that each stand for one
+    /// word of a bus, as logic analyzers usually draw them.
+    Hexagon,
+}
+
 /// What a decoder reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
@@ -99,6 +110,8 @@ pub struct Descriptor {
     /// Roles of which at least one must be assigned a channel in a complete setup (decoder API 1.3);
     /// empty for a decoder with no such rule. Each must be a role that is not `required`.
     pub needs_one_of: &'static [&'static str],
+    /// How the blocks of its lane are outlined (decoder API 1.3).
+    pub block_outline: BlockOutline,
 }
 
 /// Whether `text` is a well-formed identifier: ASCII lowercase letters, digits, `.` and `_`, at

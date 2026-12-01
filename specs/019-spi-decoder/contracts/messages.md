@@ -14,10 +14,9 @@ exists in all six languages.
 | `decoder-spi-choice-cpol-0`, `-1` | "CPOL=0: clock idles low", "CPOL=1: clock idles high" | none |
 | `decoder-spi-choice-cpha-0`, `-1` | "CPHA=0: data read at the first edge", "CPHA=1: at the second edge" | none |
 | `decoder-spi-choice-enable-active-low`, `-high` | "Active low", "Active high" | none |
-| `ann-spi-word-both` | a word block with both lines | two arguments: the MOSI and the MISO value |
-| `ann-spi-word-mosi`, `ann-spi-word-miso` | a word block with one line | the value |
-| `ann-spi-frame` | the frame block | the number of words |
-| `ann-spi-frame-incomplete` | a frame that the capture ended inside, or that lost samples | none |
+| `ann-spi-word-mosi-full`, `ann-spi-word-miso-full` | a word block, longest form: `MOSI: 0x9F` | two arguments: the value with its `0x`, and the digits alone |
+| `ann-spi-word-mosi`, `ann-spi-word-miso` | the same without the name of the line: `0x9F` (the first shorter form) | the same two |
+| `ann-spi-word-mosi-bare`, `ann-spi-word-miso-bare` | the digits alone: `9F` (the second shorter form) | the same two |
 | `ann-spi-word-incomplete` | the incomplete word | the bits read, the bits of a word, the value |
 | `ann-spi-error-clock-not-idle-low`, `-high` | the clock was not at its idle level (low, high) when the frame began | none |
 | `ann-spi-error-gap` | samples were lost here | none |

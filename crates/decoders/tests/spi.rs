@@ -65,14 +65,9 @@ fn two_frames_are_two_frames_and_the_second_does_not_continue_the_first() {
     let mut expected = expected_frame(&mode, &first);
     expected.extend(expected_frame(&mode, &second));
     assert_eq!(decoded.all, sorted(expected));
-    assert_eq!(
-        decoded
-            .lane()
-            .iter()
-            .filter(|a| a.style.shape == Shape::Whole)
-            .count(),
-        2
-    );
+    // Two dots on the enable line for each frame, and two data lines of four words.
+    assert_eq!(decoded.overlay(EN).len(), 4);
+    assert_eq!(decoded.lane().len(), 6);
 }
 
 #[test]
@@ -93,8 +88,8 @@ fn clock_pulses_while_the_enable_line_is_inactive_give_nothing() {
 #[test]
 fn only_one_data_line_shows_one_value() {
     for (mosi, miso, key) in [
-        (true, false, "ann-spi-word-mosi"),
-        (false, true, "ann-spi-word-miso"),
+        (true, false, "ann-spi-word-mosi-full"),
+        (false, true, "ann-spi-word-miso-full"),
     ] {
         let mode = Mode {
             mosi,
@@ -110,5 +105,53 @@ fn only_one_data_line_shows_one_value() {
         assert!(decoded.lane().iter().any(
             |a| matches!(&a.text, la_decoders::model::Text::Message { key: k, .. } if *k == key)
         ));
+    }
+}
+
+/// The expected blocks of frames read without an enable line: the same words as with one, each block
+/// reaching one pulse width before its first reading edge and after its last at most, so the pauses
+/// between the frames are not part of any word.
+fn without_enable(
+    mode: &Mode,
+    frames: &[common::spi::FrameInfo],
+) -> Vec<la_decoders::model::Annotation> {
+    let mut expected = Vec::new();
+    for frame in frames {
+        for word in &frame.words {
+            expected.extend(common::spi::word_blocks(mode, word));
+        }
+        expected.extend(
+            frame
+                .sampling
+                .iter()
+                .map(|(at, rising)| common::spi::arrow(*at, *rising)),
+        );
+    }
+    expected
+}
+
+#[test]
+fn without_an_enable_line_the_whole_capture_is_one_frame_and_the_words_follow_each_other() {
+    for (cpol, cpha) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mode = Mode {
+            cpol,
+            cpha,
+            enable: false,
+            ..Mode::default_mode()
+        };
+        let mut bus = Bus::new(mode);
+        bus.idle(48);
+        let first = bus.frame(&[0x9F, 0x01], &[0x00, 0xEF]);
+        bus.idle(64);
+        let second = bus.frame(&[0xC3], &[0x40]);
+        bus.idle(48);
+        let words = bus.words();
+        let decoded = decode(&words, &mode);
+        let expected = without_enable(&mode, &[first, second]);
+        assert_eq!(decoded.all, sorted(expected), "cpol {cpol} cpha {cpha}");
+        // There is no enable line, so no dot and no error.
+        assert!(decoded.overlay(EN).is_empty());
+        assert!(decoded.all.iter().all(|a| !a.error));
+        assert_eq!(decoded.refused, 0);
     }
 }

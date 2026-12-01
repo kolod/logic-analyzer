@@ -146,23 +146,34 @@ fn channels(shell: &mut Shell, id: u32, assign: &[(&str, Option<u8>)]) {
     }
 }
 
-/// The texts of the words in the lane, in order.
+/// The words in the lane, in order: the MOSI value and the MISO value of a word (those given) joined
+/// by a slash.
 fn words(results: &Results) -> Vec<String> {
-    let mut found: Vec<(u64, String)> = results
-        .lane
-        .window(0, u64::MAX)
-        .iter()
-        .filter_map(|e| match (&e.annotation.kind, &e.annotation.text) {
-            (la_decoders::model::Kind::Range { start, .. }, Text::Message { key, args })
-                if key.starts_with("ann-spi-word") =>
-            {
-                Some((*start, args.join("/")))
+    let mut found: std::collections::BTreeMap<u64, (Option<String>, Option<String>)> =
+        std::collections::BTreeMap::new();
+    for e in results.lane.window(0, u64::MAX).iter() {
+        if let (la_decoders::model::Kind::Range { start, .. }, Text::Message { key, args }) =
+            (&e.annotation.kind, &e.annotation.text)
+        {
+            let entry = found.entry(*start).or_default();
+            match *key {
+                "ann-spi-word-mosi-full" => entry.0 = args.first().cloned(),
+                "ann-spi-word-miso-full" => entry.1 = args.first().cloned(),
+                _ => {}
             }
-            _ => None,
+        }
+    }
+    found
+        .into_values()
+        .filter(|(mosi, miso)| mosi.is_some() || miso.is_some())
+        .map(|(mosi, miso)| {
+            [mosi, miso]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join("/")
         })
-        .collect();
-    found.sort();
-    found.into_iter().map(|(_, text)| text).collect()
+        .collect()
 }
 
 fn frame_bus() -> Vec<u32> {
@@ -197,7 +208,7 @@ fn the_spi_decoder_is_in_the_catalogue_and_reads_a_capture_of_a_bus() {
             ("mosi", false),
             ("miso", false),
             ("clk", true),
-            ("enable", true)
+            ("enable", false)
         ]
     );
 
@@ -232,16 +243,23 @@ fn the_spi_decoder_is_in_the_catalogue_and_reads_a_capture_of_a_bus() {
     assert_eq!(results.overlays[&CLK].len(), 32);
     assert_eq!(results.overlays[&EN].len(), 4);
 
-    // The frame plan has a lane named after the decoder, two rows: words above, frames below.
+    // The frame plan has a lane named after the decoder, two rows: the MOSI words above, the MISO
+    // words below.
     let plan = shell.frame_plan(ViewSize {
         pixels: 800,
         scale: 1.0,
     });
     assert_eq!(plan.lanes.len(), 1);
     assert_eq!(plan.lanes[0].name, "SPI");
+    // Its blocks are hexagons, with a point at each end.
+    assert_eq!(
+        plan.lanes[0].outline,
+        la_decoders::descriptor::BlockOutline::Hexagon
+    );
     let rows = &plan.lanes[0].plan.rows;
     assert_eq!(rows.len(), 2);
-    assert_eq!(rows[1].len(), 2);
+    assert_eq!(rows[0].len(), 4);
+    assert_eq!(rows[1].len(), 4);
     let overlay_channels: Vec<u8> = plan.overlays.iter().map(|o| o.channel).collect();
     assert!(overlay_channels.contains(&CLK) && overlay_channels.contains(&EN));
 }
@@ -482,4 +500,141 @@ fn the_generator_leaves_the_other_channels_to_the_random_signal() {
             .count();
         assert!(transitions > 10, "channel {channel}: {transitions}");
     }
+}
+
+#[test]
+fn the_shorter_forms_of_the_text_of_a_word_are_found_from_its_key() {
+    use la_decoders::model::Text;
+    use la_host::decoders::{annotation_text, annotation_text_fallbacks};
+    let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
+    let plain = |text: String| text.replace(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], "");
+    for (key, name) in [
+        ("ann-spi-word-mosi-full", "MOSI"),
+        ("ann-spi-word-miso-full", "MISO"),
+    ] {
+        let text = Text::Message {
+            key,
+            args: vec!["0x9F".to_owned(), "9F".to_owned()],
+        };
+        assert_eq!(
+            plain(annotation_text(&localizer, &text)),
+            format!("{name}: 0x9F")
+        );
+        let shorter: Vec<String> = annotation_text_fallbacks(&localizer, &text)
+            .into_iter()
+            .map(plain)
+            .collect();
+        assert_eq!(shorter, ["0x9F", "9F"]);
+    }
+    // A text with no shorter form, or a literal, has none.
+    let gap = Text::Message {
+        key: "ann-spi-error-gap",
+        args: Vec::new(),
+    };
+    assert!(annotation_text_fallbacks(&localizer, &gap).is_empty());
+    assert!(annotation_text_fallbacks(&localizer, &Text::Literal("x".into())).is_empty());
+}
+
+#[test]
+fn a_decoder_without_an_enable_line_reads_the_whole_capture_as_one_frame() {
+    let dir = TempDir::new("spi-host-free");
+    let mut shell = opened(&dir, &frame_bus());
+    done(
+        &mut shell,
+        Command::AddDecoder {
+            decoder: ID.to_owned(),
+        },
+    );
+    let id = shell.state().decoders.instances[0].id;
+    channels(
+        &mut shell,
+        id,
+        &[
+            ("mosi", Some(MOSI)),
+            ("miso", Some(MISO)),
+            ("clk", Some(CLK)),
+        ],
+    );
+    poll_until(&mut shell, "the pass", idle);
+    let view = shell.state().decoders.instance(id).unwrap().clone();
+    assert_eq!(view.state, InstanceState::Finished);
+    let results = shell.decoder_results(id).unwrap().clone();
+    // The same four words, and no dot on any enable line.
+    assert_eq!(
+        words(&results),
+        ["0x9F/0x00", "0x00/0xEF", "0x00/0x40", "0x05/0xAA"]
+    );
+    assert!(!results.overlays.contains_key(&EN));
+}
+
+#[test]
+fn two_decoders_on_one_bus_each_read_the_frames_sent_to_their_device() {
+    let dir = TempDir::new("spi-two-devices");
+    let mut shell = finished_shell(&dir, 0b1_1111, 2_000, 1);
+    // The same clock and data lines, an enable line each.
+    let mut ids = Vec::new();
+    for enable in [EN, EN + 1] {
+        done(
+            &mut shell,
+            Command::AddDecoder {
+                decoder: ID.to_owned(),
+            },
+        );
+        let id = shell.state().decoders.instances.last().unwrap().id;
+        channels(
+            &mut shell,
+            id,
+            &[
+                ("mosi", Some(MOSI)),
+                ("miso", Some(MISO)),
+                ("clk", Some(CLK)),
+                ("enable", Some(enable)),
+            ],
+        );
+        ids.push(id);
+    }
+    wait_all(&mut shell);
+    let setups: Vec<_> = ids
+        .iter()
+        .map(|id| shell.state().decoders.instance(*id).unwrap().setup.clone())
+        .collect();
+    let slot = la_decoders::generators::spi::Params::from_setup(&setups[0], SEED)
+        .unwrap()
+        .frame_length();
+    let length = slot * 40;
+    capture_again(&mut shell, SEED, length);
+    wait_all(&mut shell);
+    let mut shown_total = 0;
+    for (index, id) in ids.iter().enumerate() {
+        let shown = words(shell.decoder_results(*id).unwrap());
+        let wanted: Vec<String> =
+            la_decoders::generators::spi::expected_in(&setups, index, SEED, length)
+                .into_iter()
+                .filter_map(|item| {
+                    let event = la_decoders::decoders::spi::items::Event::from_item(&item)?;
+                    (event.tag == la_decoders::decoders::spi::items::WORD).then(|| {
+                        format!(
+                            "{}/{}",
+                            la_decoders::decoders::spi::hex(event.mosi, event.bits),
+                            la_decoders::decoders::spi::hex(event.miso, event.bits)
+                        )
+                    })
+                })
+                .collect();
+        assert_eq!(shown, wanted, "device {index}");
+        shown_total += shown.len();
+        assert!(!shown.is_empty(), "device {index} was never addressed");
+    }
+    // Each of the forty slots held a frame of one device, of up to three words.
+    assert!(shown_total >= 40, "{shown_total}");
+    // The enable lines are never active together.
+    let capture = shell.state().capture.as_ref().unwrap();
+    let transitions = |channel: u8| {
+        capture
+            .snapshot
+            .transitions(channel, 0, capture.snapshot.length())
+            .unwrap()
+            .count()
+    };
+    assert!(transitions(EN) > 2 && transitions(EN + 1) > 2);
 }

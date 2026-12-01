@@ -12,12 +12,12 @@ pub mod frame;
 pub mod items;
 mod text;
 
-pub use text::hex;
+pub use text::{WORD_KEYS, hex, hex_digits};
 
 use la_core::Error;
 
 use self::frame::{Lines, Machine, Settings, WORK_EDGES};
-use crate::descriptor::{Descriptor, Input, OptionKind, OptionSpec, Signal};
+use crate::descriptor::{BlockOutline, Descriptor, Input, OptionKind, OptionSpec, Signal};
 use crate::input::{Chunk, SignalReader};
 use crate::run::{DecodeError, End, Run, Sink};
 use crate::setup::{Setup, Value};
@@ -50,7 +50,7 @@ static SIGNALS: [Signal; 4] = [
     Signal {
         role: "enable",
         label: "decoder-spi-signal-enable",
-        required: true,
+        required: false,
         may_share: false,
     },
 ];
@@ -124,6 +124,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     generator: true,
     lane_rows: 2,
     needs_one_of: &["mosi", "miso"],
+    block_outline: BlockOutline::Hexagon,
 };
 
 /// The state of one pass.
@@ -162,8 +163,8 @@ pub fn settings(setup: &Setup) -> Result<Settings, Error> {
 ///
 /// # Errors
 ///
-/// `decoder.invalid_setup` if the setup lacks the clock, the enable line or both data lines, or an
-/// option is invalid (neither happens after validation).
+/// `decoder.invalid_setup` if the setup lacks the clock or both data lines, or an option is invalid
+/// (neither happens after validation).
 pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
     let channel = |role: &str| {
         setup
@@ -174,7 +175,7 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
     };
     let lines = Lines {
         clk: channel("clk")?,
-        enable: channel("enable")?,
+        enable: setup.channels.get("enable").copied(),
         mosi: setup.channels.contains_key("mosi"),
         miso: setup.channels.contains_key("miso"),
     };

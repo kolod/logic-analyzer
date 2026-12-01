@@ -41,7 +41,7 @@ fn the_descriptor_is_valid_and_registered() {
 fn the_signals_are_as_the_spec_says() {
     let required = |role: &str| DESCRIPTOR.signal(role).unwrap().required;
     assert!(required("clk"));
-    assert!(required("enable"));
+    assert!(!required("enable"));
     assert!(!required("mosi"));
     assert!(!required("miso"));
     assert_eq!(DESCRIPTOR.needs_one_of, &["mosi", "miso"]);
@@ -67,20 +67,22 @@ fn the_defaults_are_msb_first_eight_bits_mode_zero_and_active_low() {
 }
 
 #[test]
-fn a_setup_needs_the_clock_the_enable_line_and_one_data_line() {
+fn a_setup_needs_the_clock_and_one_data_line_and_the_enable_line_is_optional() {
     assert!(full().validate(&Registry::builtin(), &[], 8).is_ok());
     for role in ["mosi", "miso"] {
         let mut one = full();
         one.channels.remove(role);
         assert!(one.validate(&Registry::builtin(), &[], 8).is_ok(), "{role}");
     }
-    for role in ["clk", "enable"] {
-        let mut without = full();
-        without.channels.remove(role);
-        let (code, detail) = refusal(&without);
-        assert_eq!(code, error::INVALID_SETUP);
-        assert!(detail.contains(&format!("channels.{role}")), "{detail}");
-    }
+    // The enable line may be left out: the whole capture is then one frame.
+    let mut free = full();
+    free.channels.remove("enable");
+    assert!(free.validate(&Registry::builtin(), &[], 8).is_ok());
+    let mut without = full();
+    without.channels.remove("clk");
+    let (code, detail) = refusal(&without);
+    assert_eq!(code, error::INVALID_SETUP);
+    assert!(detail.contains("channels.clk"), "{detail}");
     let mut none = full();
     none.channels.remove("mosi");
     none.channels.remove("miso");

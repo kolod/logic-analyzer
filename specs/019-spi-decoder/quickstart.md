@@ -20,7 +20,7 @@ choice over at least a thousand seeds; the benchmark is within its limit of the 
 1. Start the application, choose the virtual device, enable at least four channels.
 2. In the Decoders panel add **SPI**. Assign Clock, Enable and MOSI and MISO to four channels. Leave the
    settings at their defaults and capture a few thousand samples.
-3. The lane shows frames in the lower band and words in the upper with the two values; the clock channel shows
+3. The lane shows the MOSI words in the upper row and the MISO words in the lower, each with its value; the clock channel shows
    a mark at each reading edge and the enable channel a dot at each frame start and end. (US1, SC-001)
 4. Change CPOL or CPHA: the decoder runs again and the words become wrong (the generator is not forgiving);
    set them back to the generator's mode and the words return. Change the bit order and the word size

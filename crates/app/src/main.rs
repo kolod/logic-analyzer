@@ -56,6 +56,8 @@ fn main() -> iced::Result {
         .theme(App::theme)
         .scale_factor(App::scale_factor)
         .font(fonts::JAPANESE)
+        // The arrows of the spin edit of a number option are glyphs of this font.
+        .font(fonts::SPIN_ARROWS)
         .subscription(App::subscription)
         .antialiasing(true)
         .window(window::Settings {

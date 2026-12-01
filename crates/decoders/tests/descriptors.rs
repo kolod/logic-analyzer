@@ -73,6 +73,7 @@ static LOW: Descriptor = Descriptor {
     generator: false,
     lane_rows: 3,
     needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 /// Reads `byte` items and produces `word` items.
@@ -88,6 +89,7 @@ static MIDDLE: Descriptor = Descriptor {
     generator: false,
     lane_rows: 3,
     needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 /// Reads `word` items and produces nothing.
@@ -103,6 +105,7 @@ static TOP: Descriptor = Descriptor {
     generator: false,
     lane_rows: 3,
     needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 fn registry() -> Registry {
@@ -530,6 +533,7 @@ const fn group(needs_one_of: &'static [&'static str]) -> Descriptor {
         generator: false,
         lane_rows: 3,
         needs_one_of,
+        block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     }
 }
 

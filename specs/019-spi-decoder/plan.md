@@ -7,17 +7,17 @@
 ## Summary
 
 A second real protocol decoder, SPI, added to the framework of feature 007 the way I2C was (008): by
-registration, with a generator for the virtual device. The decoder reads four roles (clock, enable, and
+registration, with a generator for the virtual device. The decoder reads four roles (the clock, which is required, the enable line, which is optional, and
 MOSI and MISO of which at least one), five options (bit order, bits per word 1 to 64, CPOL, CPHA, enable
-polarity), and draws a two-band lane (the words above, the frame below, as the I2C lane of 016), a mark on
+polarity), and draws a two-row lane (the MOSI words above, the MISO words below, in the two bands of the lane of 016), a mark on
 the clock at each reading edge and a dot on the enable line at the start and the end of a frame. It is an
 edge-driven state machine with a handful of counters, so it needs no calibration pass and keeps no history;
 a chunk is processed from where the last one stopped. The generator is a pure function of the sample
-position, as the I2C one is, and the round trip generate → decode → compare is tested over a thousand seeds
+position (for several decoders that share a clock channel, one bus in which the master selects the devices in turn, R14), as the I2C one is, and the round trip generate → decode → compare is tested over a thousand seeds
 and every combination of the settings.
 
-The only change to the framework contract is one optional descriptor field, `needs_one_of` (decoder API
-1.2 → 1.3): "at least one of these roles must be assigned", which the descriptor could not say and which the
+The only changes to the framework contract are two optional descriptor fields (decoder API 1.2 → 1.3):
+`block_outline` (how the blocks of a lane are drawn: the SPI words are hexagons) and `needs_one_of`: "at least one of these roles must be assigned", which the descriptor could not say and which the
 setup validation now checks, so that the Decoders panel refuses a setup without a data line at once. It is
 the only edit outside the new decoder, its generator, its message keys and its documents (11 existing
 descriptors get the empty value).
@@ -26,8 +26,9 @@ descriptors get the empty value).
 
 **Language/Version**: Rust, stable; MSRV 1.85 as recorded in the workspace (no new language features).
 
-**Primary Dependencies**: none new. Existing: `la-decoders`, `la-devices` (`SignalSource`), `la-storage`
-(through the reader), `la-core` (errors), `la-i18n` resources. Principle V is met by adding nothing.
+**Primary Dependencies**: one new, in `la-app` only: `iced_aw` 0.14.1 (feature `number_input`), see R15. Existing:
+`la-decoders`, `la-devices` (`SignalSource`), `la-storage` (through the reader), `la-core` (errors), `la-i18n`
+resources.
 
 **Storage**: none of its own. Setup in the `DECO` section and results in `DANN` of feature 007, unchanged
 (the options are stored by id, so no section version changes). Fixtures: text files of run-length waveforms
@@ -70,8 +71,9 @@ one generator, one item kind, five options, four roles, about 25 message keys in
   (`needs_one_of`, decoder API 1.3) is documented in `docs/decoder-api.md` and implemented in the same merge
   for every decoder and for the setup validation; decoding runs in the background and is cancellable by the
   framework; memory is bounded by the sink's limits.
-- [x] **V. Simplicity**: no dependency; the generator and the tests follow the I2C ones; the descriptor gets
-  one field rather than a new mechanism of setup rules.
+- [x] **V. Simplicity**: one new dependency of `la-app` only, `iced_aw` with its `number_input` feature, for the
+  spin edit of a number option (purpose, maintenance and licence in `research.md` R15); the generator and the
+  tests follow the I2C ones; the descriptor gets two fields rather than a new mechanism of setup rules.
 - [x] **VI. Observability**: the decoder's faults are logged by the framework with code and counts, never
   with signal data; a refused setup gives an actionable message naming the setting.
 - [x] **VII. Localization**: every name, label, choice, message and annotation text has a key in en, de, fr,

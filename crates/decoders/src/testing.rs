@@ -58,6 +58,7 @@ const fn descriptor(id: &'static str) -> Descriptor {
         generator: false,
         lane_rows: 3,
         needs_one_of: &[],
+        block_outline: crate::descriptor::BlockOutline::Rectangle,
     }
 }
 
