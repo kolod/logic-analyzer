@@ -12,6 +12,7 @@
 )]
 
 pub mod i2c;
+pub mod spi;
 
 use la_storage::{Capture, CaptureConfig, Limits};
 

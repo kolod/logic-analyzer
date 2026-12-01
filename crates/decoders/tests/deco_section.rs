@@ -163,6 +163,7 @@ static ALL_KINDS: Descriptor = Descriptor {
     outputs: &["byte"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 static READER: Descriptor = Descriptor {
     id: "test.reader",
@@ -175,6 +176,7 @@ static READER: Descriptor = Descriptor {
     outputs: &[],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 fn registry() -> Registry {

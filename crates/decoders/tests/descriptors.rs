@@ -72,6 +72,7 @@ static LOW: Descriptor = Descriptor {
     outputs: &["byte"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 /// Reads `byte` items and produces `word` items.
@@ -86,6 +87,7 @@ static MIDDLE: Descriptor = Descriptor {
     outputs: &["word"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 /// Reads `word` items and produces nothing.
@@ -100,6 +102,7 @@ static TOP: Descriptor = Descriptor {
     outputs: &["byte", "word"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 fn registry() -> Registry {
@@ -511,4 +514,59 @@ fn the_rows_of_a_lane_are_one_to_three() {
         }));
         assert_eq!(registry.register(d).is_ok(), ok, "{rows} rows");
     }
+}
+
+/// A descriptor with the roles `a` (not required), `b` (not required) and `c` (required).
+const fn group(needs_one_of: &'static [&'static str]) -> Descriptor {
+    Descriptor {
+        id: "test.group",
+        version: 1,
+        name: "decoder-test-name",
+        description: "decoder-test-description",
+        signals: &GROUP_SIGNALS,
+        options: &[],
+        input: Input::Signals,
+        outputs: &[],
+        generator: false,
+        lane_rows: 3,
+        needs_one_of,
+    }
+}
+
+static GROUP_SIGNALS: [Signal; 3] = [
+    signal("a", false, false),
+    signal("b", false, false),
+    signal("c", true, false),
+];
+
+#[test]
+fn needs_one_of_must_name_existing_optional_roles_once() {
+    let ok = group(&["a", "b"]);
+    assert!(ok.validate().is_ok());
+    assert!(group(&[]).validate().is_ok());
+    for bad in [&["nope"][..], &["c"], &["a", "a"]] {
+        assert!(group(bad).validate().is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn a_complete_setup_needs_one_of_the_roles_but_a_partial_one_does_not() {
+    let descriptor: &'static Descriptor = Box::leak(Box::new(group(&["a", "b"])));
+    let mut registry = Registry::new();
+    registry.register(descriptor).unwrap();
+    let mut setup = Setup::new(1, "test.group");
+    setup.channels.insert("c".into(), 2);
+    let error = setup.validate(&registry, &[], 8).unwrap_err();
+    assert_eq!(error.code(), error::INVALID_SETUP);
+    assert!(error.detail().contains("channels.a"), "{}", error.detail());
+    assert!(setup.validate_partial(&registry, &[], 8).is_ok());
+    for role in ["a", "b"] {
+        let mut one = setup.clone();
+        one.channels.insert(role.into(), 0);
+        assert!(one.validate(&registry, &[], 8).is_ok(), "{role}");
+    }
+    let mut both = setup.clone();
+    both.channels.insert("a".into(), 0);
+    both.channels.insert("b".into(), 1);
+    assert!(both.validate(&registry, &[], 8).is_ok());
 }

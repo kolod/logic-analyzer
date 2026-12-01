@@ -85,6 +85,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     outputs: &[ITEM],
     generator: true,
     lane_rows: 2,
+    needs_one_of: &[],
 };
 
 /// Finding the period: the part of the capture read so far, and the estimator.

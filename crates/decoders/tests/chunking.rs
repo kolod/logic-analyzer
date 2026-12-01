@@ -51,6 +51,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     outputs: &[],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 /// What the decoder was called with, in order.

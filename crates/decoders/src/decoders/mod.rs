@@ -2,3 +2,4 @@
 
 pub mod clocked_bits;
 pub mod i2c;
+pub mod spi;

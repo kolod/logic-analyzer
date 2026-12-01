@@ -187,6 +187,19 @@ impl Setup {
                 }
             }
         }
+        if complete
+            && !descriptor.needs_one_of.is_empty()
+            && !descriptor
+                .needs_one_of
+                .iter()
+                .any(|role| self.channels.contains_key(*role))
+        {
+            let first = descriptor.needs_one_of.first().copied().unwrap_or("");
+            return Err(refused(
+                &format!("channels.{first}"),
+                "a channel is required for at least one of the roles",
+            ));
+        }
         Ok(())
     }
 

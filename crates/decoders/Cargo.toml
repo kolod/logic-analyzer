@@ -35,5 +35,9 @@ harness = false
 name = "decode_i2c"
 harness = false
 
+[[bench]]
+name = "decode_spi"
+harness = false
+
 [lints]
 workspace = true

@@ -96,6 +96,9 @@ pub struct Descriptor {
     /// The rows of spans and marks of its lane, 1 to [`MAX_LANE_ROWS`] (decoder API 1.2); a decoder that
     /// draws blocks of the two bands says 2.
     pub lane_rows: u8,
+    /// Roles of which at least one must be assigned a channel in a complete setup (decoder API 1.3);
+    /// empty for a decoder with no such rule. Each must be a role that is not `required`.
+    pub needs_one_of: &'static [&'static str],
 }
 
 /// Whether `text` is a well-formed identifier: ASCII lowercase letters, digits, `.` and `_`, at
@@ -167,6 +170,18 @@ impl Descriptor {
         }
         if self.options.len() > MAX_OPTIONS {
             return Err(format!("more than {MAX_OPTIONS} options"));
+        }
+        for (index, role) in self.needs_one_of.iter().enumerate() {
+            match self.signal(role) {
+                None => return Err(format!("needs_one_of names an unknown role `{role}`")),
+                Some(signal) if signal.required => {
+                    return Err(format!("needs_one_of names the required role `{role}`"));
+                }
+                Some(_) => {}
+            }
+            if self.needs_one_of.iter().take(index).any(|r| r == role) {
+                return Err(format!("needs_one_of repeats the role `{role}`"));
+            }
         }
         if self.signals.iter().any(|s| !is_identifier(s.role)) {
             return Err("a signal role is not an identifier".to_owned());

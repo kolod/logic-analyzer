@@ -164,10 +164,11 @@ the frequency shows only as many digits as the duration really resolves.
 
 ## Decoders
 
-A decoder reads the signals of the capture on screen and says what they mean. There are two:
-**I2C**, which reads the two-wire bus (see "Decoding I2C" below), and the sample decoder **Clocked
-bits**, which samples a data channel on every edge of a clock channel and groups the bits into bytes.
-The rest of this chapter holds for both.
+A decoder reads the signals of the capture on screen and says what they mean. There are three:
+**I2C**, which reads the two-wire bus (see "Decoding I2C" below), **SPI**, which reads the four-wire
+bus (see "Decoding SPI" below), and the sample decoder **Clocked bits**, which samples a data channel
+on every edge of a clock channel and groups the bits into bytes. The rest of this chapter holds for all
+three.
 
 In the **Decoders** panel each decoder is shown by its name. The arrow to the left of the name folds
 its properties away (the state and the number of results stay) and unfolds them again; the bin at the
@@ -232,6 +233,34 @@ Choose **I2C** in the list, then choose the channels of **Data (SDA)** and **Clo
 - **Without hardware.** With the simulated device, I2C channels carry valid traffic with random
   addresses, directions and data; tick **Plant deliberate errors in the simulated signals** to get
   unacknowledged bytes and cut-short bytes too. The same seed gives the same traffic.
+
+### Decoding SPI
+
+Choose **SPI** in the list, then choose the channels of **Clock (SCLK)** and **Enable (chip select)**
+and of one or both data lines, **Data out (MOSI)** and **Data in (MISO)**. A data line you leave out is
+not read, and the words show only the one you gave.
+
+- **The lane** has two bands of blocks. The upper one shows the **words** of a frame side by side, each
+  with the value that went out on MOSI and the value that came in on MISO (`MOSI 0x9F, MISO 0x00`). The
+  lower band is one block for the whole **frame**, the time the enable line is active, green if all went
+  well and red if there was an error. A block shows its text only if all of it fits; zoom in and it
+  appears.
+- **On the signals** an arrow on the clock line marks every edge at which the data lines were read, and a
+  dot on the enable line marks where a frame begins and where it ends. Clock edges while the enable line
+  is inactive are ignored without any mark.
+- **The settings** are the ones the device you read has: **Bit order** (most or least significant bit
+  first), **Bits per word** (1 to 64, 8 by default), **Clock polarity (CPOL)** and **Clock phase (CPHA)**,
+  which together make the four SPI modes (the data is read at the rising edge in modes 0 and 3 and at the
+  falling edge in modes 1 and 2), and whether the **Enable line** is active low or high. If the words come
+  out wrong, the usual cause is the mode: try the others. Changing a setting decodes again; the old
+  results stay, marked outdated, until the new ones replace them.
+- **Errors**, in red: a frame that ends before the last word has all its bits (the bits read are
+  shown), and a clock that was not at its idle level when the frame began, which usually means a wrong
+  clock polarity. A frame that is not finished when the capture ends is drawn grey to the end; it is not an
+  error.
+- **Without hardware.** With the simulated device, SPI channels carry valid frames in the mode you set,
+  with random words; tick **Plant deliberate errors in the simulated signals** to get cut-short words and
+  a clock that is not idle. The same seed gives the same traffic.
 
 A decoder that fails never harms anything else: its block says what happened and what to do, the
 results it had found before the failure stay (marked incomplete), the other decoders and the capture

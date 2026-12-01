@@ -41,6 +41,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     outputs: &["held"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 /// What a test decoder says about its progress.

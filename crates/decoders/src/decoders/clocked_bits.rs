@@ -112,6 +112,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     outputs: &[BYTE_ITEM],
     generator: true,
     lane_rows: 3,
+    needs_one_of: &[],
 };
 
 /// The state of one pass.

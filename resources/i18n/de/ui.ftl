@@ -267,6 +267,38 @@ ann-i2c-error-data-nak = Daten { $value } nicht bestätigt
 ann-i2c-error-empty = Leere Übertragung: keine Adresse
 ann-i2c-error-gap = Hier gingen Abtastwerte verloren
 
+decoder-spi-name = SPI
+decoder-spi-description = Liest den SPI-Bus (Takt, Enable und eine oder zwei Datenleitungen): die Rahmen und Wörter jeder Übertragung mit dem Wert auf jeder Datenleitung.
+decoder-spi-signal-mosi = Datenausgang (MOSI, optional)
+decoder-spi-signal-miso = Dateneingang (MISO, optional)
+decoder-spi-signal-clk = Takt (SCLK)
+decoder-spi-signal-enable = Enable (Chip-Select)
+decoder-spi-option-order = Bitreihenfolge
+decoder-spi-option-bits = Bits pro Wort (1 bis 64)
+decoder-spi-option-cpol = Taktpolarität (CPOL)
+decoder-spi-option-cpha = Taktphase (CPHA)
+decoder-spi-option-enable-active = Enable-Leitung
+decoder-spi-choice-order-msb = Höchstwertiges Bit zuerst
+decoder-spi-choice-order-lsb = Niedrigstwertiges Bit zuerst
+decoder-spi-choice-cpol-0 = CPOL = 0: Takt im Ruhezustand niedrig
+decoder-spi-choice-cpol-1 = CPOL = 1: Takt im Ruhezustand hoch
+decoder-spi-choice-cpha-0 = CPHA = 0: Daten bei der ersten Taktflanke gelesen
+decoder-spi-choice-cpha-1 = CPHA = 1: Daten bei der zweiten Taktflanke gelesen
+decoder-spi-choice-enable-active-low = Aktiv niedrig
+decoder-spi-choice-enable-active-high = Aktiv hoch
+ann-spi-word-both = MOSI { $value }, MISO { $second }
+ann-spi-word-mosi = MOSI { $value }
+ann-spi-word-miso = MISO { $value }
+ann-spi-frame = Rahmen, Wörter: { $value }
+ann-spi-frame-incomplete = Unvollständiger Rahmen
+ann-spi-word-incomplete = Unvollständiges Wort: { $second } Bits ({ $value })
+ann-spi-error-clock-not-idle-low = Der Takt war nicht niedrig (sein Ruhepegel), als der Rahmen begann
+ann-spi-error-clock-not-idle-high = Der Takt war nicht hoch (sein Ruhepegel), als der Rahmen begann
+ann-spi-error-gap = Hier gingen Abtastwerte verloren
+ann-spi-enable-start = Rahmenanfang
+ann-spi-enable-end = Rahmenende
+ann-spi-clock-sample = Bit gelesen
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Decoder
 menu-decoders-add = Decoder hinzufügen

@@ -425,6 +425,50 @@ ann-i2c-error-empty = Empty transaction: no address
 # Annotation (error): positions of the capture were lost here.
 ann-i2c-error-gap = Samples lost here
 
+decoder-spi-name = SPI
+decoder-spi-description = Reads the SPI bus (clock, enable and one or two data lines): the frames and the words of every transfer, with the value on each data line.
+decoder-spi-signal-mosi = Data out (MOSI, optional)
+decoder-spi-signal-miso = Data in (MISO, optional)
+decoder-spi-signal-clk = Clock (SCLK)
+decoder-spi-signal-enable = Enable (chip select)
+decoder-spi-option-order = Bit order
+decoder-spi-option-bits = Bits per word (1 to 64)
+decoder-spi-option-cpol = Clock polarity (CPOL)
+decoder-spi-option-cpha = Clock phase (CPHA)
+decoder-spi-option-enable-active = Enable line
+decoder-spi-choice-order-msb = Most significant bit first
+decoder-spi-choice-order-lsb = Least significant bit first
+decoder-spi-choice-cpol-0 = CPOL = 0: the clock idles low
+decoder-spi-choice-cpol-1 = CPOL = 1: the clock idles high
+decoder-spi-choice-cpha-0 = CPHA = 0: data is read at the first clock edge
+decoder-spi-choice-cpha-1 = CPHA = 1: data is read at the second clock edge
+decoder-spi-choice-enable-active-low = Active low
+decoder-spi-choice-enable-active-high = Active high
+# Annotation: a word read on both data lines. $value is the MOSI value and $second the MISO value, such as 0x9F.
+ann-spi-word-both = MOSI { $value }, MISO { $second }
+# Annotation: a word read on the MOSI line only.
+ann-spi-word-mosi = MOSI { $value }
+# Annotation: a word read on the MISO line only.
+ann-spi-word-miso = MISO { $value }
+# Annotation: a frame, the time the enable line is active. $value is the number of words in it.
+ann-spi-frame = Frame, words: { $value }
+# Annotation: a frame that the capture ended inside.
+ann-spi-frame-incomplete = Incomplete frame
+# Annotation (error): a word cut short by the end of the frame. $second is the bits read and the bits of a word, such as 4/8; $value is what was read.
+ann-spi-word-incomplete = Incomplete word: { $second } bits ({ $value })
+# Annotation (error): the clock was not at its idle level (low) when the frame began.
+ann-spi-error-clock-not-idle-low = The clock was not low (its idle level) when the frame began
+# Annotation (error): the clock was not at its idle level (high) when the frame began.
+ann-spi-error-clock-not-idle-high = The clock was not high (its idle level) when the frame began
+# Annotation (error): positions of the capture were lost here.
+ann-spi-error-gap = Samples lost here
+# Overlay on the enable line: a frame begins.
+ann-spi-enable-start = Frame start
+# Overlay on the enable line: a frame ends.
+ann-spi-enable-end = Frame end
+# Overlay on the clock: the edge at which the data lines are read.
+ann-spi-clock-sample = Bit read
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Decoders
 menu-decoders-add = Add decoder

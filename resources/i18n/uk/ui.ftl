@@ -267,6 +267,38 @@ ann-i2c-error-data-nak = Дані { $value } не підтверджено
 ann-i2c-error-empty = Порожня транзакція: немає адреси
 ann-i2c-error-gap = Тут втрачено відліки
 
+decoder-spi-name = SPI
+decoder-spi-description = Читає шину SPI (такт, дозвіл і одна або дві лінії даних): кадри та слова кожної передачі зі значенням на кожній лінії даних.
+decoder-spi-signal-mosi = Вихід даних (MOSI, необов’язково)
+decoder-spi-signal-miso = Вхід даних (MISO, необов’язково)
+decoder-spi-signal-clk = Такт (SCLK)
+decoder-spi-signal-enable = Дозвіл (вибір мікросхеми)
+decoder-spi-option-order = Порядок бітів
+decoder-spi-option-bits = Бітів у слові (від 1 до 64)
+decoder-spi-option-cpol = Полярність такту (CPOL)
+decoder-spi-option-cpha = Фаза такту (CPHA)
+decoder-spi-option-enable-active = Лінія дозволу
+decoder-spi-choice-order-msb = Спершу старший біт
+decoder-spi-choice-order-lsb = Спершу молодший біт
+decoder-spi-choice-cpol-0 = CPOL = 0: у спокої такт низький
+decoder-spi-choice-cpol-1 = CPOL = 1: у спокої такт високий
+decoder-spi-choice-cpha-0 = CPHA = 0: дані читаються за першим фронтом такту
+decoder-spi-choice-cpha-1 = CPHA = 1: дані читаються за другим фронтом такту
+decoder-spi-choice-enable-active-low = Активний низький
+decoder-spi-choice-enable-active-high = Активний високий
+ann-spi-word-both = MOSI { $value }, MISO { $second }
+ann-spi-word-mosi = MOSI { $value }
+ann-spi-word-miso = MISO { $value }
+ann-spi-frame = Кадр, слів: { $value }
+ann-spi-frame-incomplete = Неповний кадр
+ann-spi-word-incomplete = Неповне слово: { $second } бітів ({ $value })
+ann-spi-error-clock-not-idle-low = Такт не був низьким (рівень спокою), коли почався кадр
+ann-spi-error-clock-not-idle-high = Такт не був високим (рівень спокою), коли почався кадр
+ann-spi-error-gap = Тут втрачено відліки
+ann-spi-enable-start = Початок кадру
+ann-spi-enable-end = Кінець кадру
+ann-spi-clock-sample = Біт прочитано
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Декодери
 menu-decoders-add = Додати декодер
