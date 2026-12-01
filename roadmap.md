@@ -90,6 +90,17 @@ What the feature covers, as asked by the owner; the specification decides the de
   verification step).
 - **Hardware verification**: a procedure for the owner, with the board, as for the other drivers.
 
+**Status (2026-12-01): on hold, a deeper analysis of the hardware is needed first.** The stages that need
+no board are done (the richer device abstraction, the protocol and firmware crates, the driver against
+recorded transport, chain settings and their UI, the offline preparation); the stages that need the
+board are not started. Before going on, the owner wants a more detailed analysis of what the hardware can
+do: the speed and memory of the RP2350B at 32 channels, the external memory, the transfer to the host,
+the USB identity and transport (`research.md` R13 is marked "to analyse later"), and the skew and the
+resolution of chained boards. What is known so far is in
+[specs/017-driver-rp2350b-32ch/research.md](specs/017-driver-rp2350b-32ch/research.md); until the
+analysis is done the open points of "Risks and open questions" below stay open and no further 017 work
+should be started.
+
 ## Risks and open questions
 
 - 003: native session format versus sigrok `.sr` from the start. A native format is
