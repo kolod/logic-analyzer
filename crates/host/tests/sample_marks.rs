@@ -16,7 +16,7 @@ use la_host::plan::{
     build_plan_for_marks,
 };
 use la_host::presentation::Colour;
-use la_host::sample_marks::{MIN_SPACING, SIGNAL_WIDTH, SampleMark, sample_marks};
+use la_host::sample_marks::{DOT_DIAMETER, MIN_SPACING, SIGNAL_WIDTH, SampleMark, sample_marks};
 use la_host::window::ViewWindow;
 
 fn channel(segments: Vec<Segment>) -> ChannelPlan {
@@ -72,7 +72,9 @@ const WIDE: f32 = 200.0;
 
 #[test]
 fn the_spacing_limit_is_four_dot_diameters() {
-    assert!((MIN_SPACING - 4.0 * 2.0 * SIGNAL_WIDTH).abs() < 1e-6);
+    assert!((DOT_DIAMETER - 3.0 * SIGNAL_WIDTH).abs() < 1e-6);
+    assert!((MIN_SPACING - 4.0 * DOT_DIAMETER).abs() < 1e-6);
+    assert!((MIN_SPACING - 12.0 * SIGNAL_WIDTH).abs() < 1e-4);
 }
 
 #[test]

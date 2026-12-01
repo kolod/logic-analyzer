@@ -25,6 +25,13 @@ Out of scope: changing how signals, decoder lanes or markers are drawn when the 
 points on decoder lanes; letting the user choose the colour, size or density threshold of the dots;
 exporting the marks.
 
+## Clarifications
+
+### Session 2026-12-01
+
+- Q: How wide is the dot? → A: Three line widths in diameter (it was two); the dot radius is 1.5 line widths.
+- Q: Does the density limit change with the dot? → A: Yes, it stays "four dot diameters", so it is now twelve line widths between neighbouring samples (it was eight); the rule is tied to the diameter, not to a fixed number of pixels.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See where the measurements were taken (Priority: P1)
@@ -121,7 +128,7 @@ disappears at once, and zooming in by one step brings every dot back.
   sessions together with the other view settings.
 - **FR-003**: When the layer is on and not hidden by FR-007, the system MUST draw a filled dot on the line
   of every visible digital signal at each place where a measurement was taken.
-- **FR-004**: The dot diameter MUST be twice the width of the signal line. The dot MUST be centred on the
+- **FR-004**: The dot diameter MUST be three times the width of the signal line. The dot MUST be centred on the
   signal line and have the colour of that signal.
 - **FR-005**: The system MUST NOT draw a dot at a sample at which the signal changes level, that is,
   where the level differs from the level at the previous sample: such a sample is the one at which the
@@ -130,7 +137,7 @@ disappears at once, and zooming in by one step brings every dot back.
 - **FR-006**: Dots MUST be drawn at the true sample places of the capture, i.e. at the time instants at
   which the instrument measured, not at positions interpolated by the display.
 - **FR-007**: The system MUST NOT draw any dot when the average distance between neighbouring sample
-  places in the current view is less than four dot diameters (eight signal line widths). The decision
+  places in the current view is less than four dot diameters (twelve signal line widths). The decision
   MUST be taken once per drawn view and apply to every signal in it: either all dots that FR-003 and
   FR-005 allow are drawn, or none.
 - **FR-008**: When the dots are hidden by FR-007, the checkbox MUST stay ticked, and the dots MUST appear

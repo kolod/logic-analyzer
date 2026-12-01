@@ -19,7 +19,7 @@ for every channel when the layer is hidden.
 
 Rules (each is a test):
 
-1. Hidden unless `area_width_px / window.length ≥ MIN_SPACING` where `MIN_SPACING = 8 × SIGNAL_WIDTH = 12.8`
+1. Hidden unless `area_width_px / window.length ≥ MIN_SPACING` where `MIN_SPACING = 4 × DOT_DIAMETER = 12 × SIGNAL_WIDTH = 19.2`
    (inclusive); also hidden for `window.length == 0` or `pixels == 0`.
 2. For a visible layer, a mark exists for sample *i* with `start ≤ i < min(start + length, capture_length)`
    when the column of *i* is in a `Level` or `Edge` segment of the channel and *i* is not an edge sample.
