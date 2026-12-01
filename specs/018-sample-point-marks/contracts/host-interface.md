@@ -21,7 +21,7 @@ sample_marks(plan: &FramePlan, area_width_px: f32) -> Vec<Vec<f64>>
 - Total: never panics, for any plan including `NoCapture`, `Empty` and `CannotDraw`.
 - Cost: O(D) for D marks returned, plus O(segments) once; independent of the capture length.
 
-The constants `SIGNAL_WIDTH` (1.6, stroke of a waveform) and `MIN_SPACING` (8 × `SIGNAL_WIDTH`) are shared
+The constants `SIGNAL_WIDTH` (1.6, stroke of a waveform), `DOT_DIAMETER` (3 × `SIGNAL_WIDTH`) and `MIN_SPACING` (3 × `DOT_DIAMETER` = 9 × `SIGNAL_WIDTH`) are shared
 by the function and the drawing.
 
 ## Menu

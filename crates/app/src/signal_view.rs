@@ -18,7 +18,7 @@ use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
 use la_host::markers::{End, Kind, Placement, Pointer, Resolved};
 use la_host::plan::{ChannelPlan, FramePlan, FrameState, LanePlan, LaneSlot, PlanShape, Segment};
 use la_host::presentation::{Colour, PALETTE_SIZE};
-use la_host::sample_marks::{SIGNAL_WIDTH, SampleMark, sample_marks};
+use la_host::sample_marks::{DOT_DIAMETER, SIGNAL_WIDTH, SampleMark, sample_marks};
 use la_host::{Command, EdgeDirection, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
 
@@ -787,7 +787,7 @@ fn physical_label(channel: u8) -> String {
 }
 
 /// The circles of the sample marks of one channel: centred on the line at the level of the sample,
-/// twice as wide as the line.
+/// three times as wide as the line.
 fn mark_circles(marks: &[SampleMark], scale: f32, y_high: f32, y_low: f32) -> Vec<(Point, f32)> {
     marks
         .iter()
@@ -795,7 +795,7 @@ fn mark_circles(marks: &[SampleMark], scale: f32, y_high: f32, y_low: f32) -> Ve
             let y = if mark.high { y_high } else { y_low };
             (
                 Point::new(GUTTER + mark.column as f32 * scale, y),
-                SIGNAL_WIDTH,
+                DOT_DIAMETER / 2.0,
             )
         })
         .collect()
@@ -2076,7 +2076,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sample_mark_is_a_circle_twice_as_wide_as_the_line_on_the_level_of_its_sample() {
+    fn a_sample_mark_is_a_circle_three_times_as_wide_as_the_line_on_the_level_of_its_sample() {
         let marks = [
             SampleMark {
                 column: 10.0,
@@ -2091,12 +2091,12 @@ mod tests {
         assert_eq!(
             circles,
             vec![
-                (Point::new(GUTTER + 20.0, 5.0), SIGNAL_WIDTH),
-                (Point::new(GUTTER + 40.0, 25.0), SIGNAL_WIDTH),
+                (Point::new(GUTTER + 20.0, 5.0), DOT_DIAMETER / 2.0),
+                (Point::new(GUTTER + 40.0, 25.0), DOT_DIAMETER / 2.0),
             ]
         );
-        // The diameter is twice the width of the line.
-        assert!((circles[0].1 * 2.0 - 2.0 * SIGNAL_WIDTH).abs() < f32::EPSILON);
+        // The diameter is three times the width of the line.
+        assert!((circles[0].1 * 2.0 - 3.0 * SIGNAL_WIDTH).abs() < 1e-6);
         assert!(mark_circles(&[], 2.0, 5.0, 25.0).is_empty());
     }
 

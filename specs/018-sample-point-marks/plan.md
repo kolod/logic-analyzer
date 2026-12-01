@@ -36,7 +36,7 @@ drawing; a Criterion bench next to `frame_plan`.
 `resources/i18n`.
 
 **Performance Goals**: with the layer on and shown, cost per frame is O(D) in the dots drawn,
-D ≤ W / 12.8 per channel (W = view width in logical pixels), on top of the unchanged plan; with the layer
+D ≤ W / 14.4 per channel (W = view width in logical pixels), on top of the unchanged plan; with the layer
 off or hidden, one comparison.
 
 **Constraints**: no panic on any plan (saturating arithmetic); no change to the plan builder or its
@@ -103,7 +103,7 @@ crates/host/src/
 ├── benches/sample_marks.rs  # NEW
 └── tests/ (settings.rs, sample_marks.rs, commands)
 crates/app/src/
-├── signal_view.rs        # draw dots after the waveform of each channel; SIGNAL_WIDTH const (1.6)
+├── signal_view.rs        # draw dots after the waveform of each channel; SIGNAL_WIDTH (1.6) and DOT_DIAMETER (3 × SIGNAL_WIDTH) consts
 └── app.rs                # menu item with a tick; message and handler for the toggle
 resources/i18n/{en,de,fr,es,ja,uk}/ui.ftl   # menu-view-sample-marks
 ```

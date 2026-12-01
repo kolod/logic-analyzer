@@ -25,6 +25,14 @@ Out of scope: changing how signals, decoder lanes or markers are drawn when the 
 points on decoder lanes; letting the user choose the colour, size or density threshold of the dots;
 exporting the marks.
 
+## Clarifications
+
+### Session 2026-12-01
+
+- Q: How wide is the dot? → A: Three line widths in diameter (it was two); the dot radius is 1.5 line widths.
+- Q: Does the density limit change with the dot? → A: It was tied to the diameter (four diameters), so with the dot of three line widths it became twelve line widths between neighbouring samples, and then the next answer lowered it; the rule is tied to the diameter, not to a fixed number of pixels.
+- Q: How close may the dots be before they are all hidden? → A: Three dot diameters (it was four): nine line widths between neighbouring samples.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - See where the measurements were taken (Priority: P1)
@@ -72,7 +80,7 @@ on an edge while the flat parts between edges still carry dots.
 
 ### User Story 3 - Marks vanish when they would crowd (Priority: P2)
 
-When the user zooms out so that dots would be closer than four dot diameters apart on average, **no**
+When the user zooms out so that dots would be closer than three dot diameters apart on average, **no**
 dots are drawn at all, on any signal, even if the checkbox is ticked. When the user zooms back in past
 that limit, **all** dots return. At no zoom level are some dots drawn and others skipped.
 
@@ -84,9 +92,9 @@ disappears at once, and zooming in by one step brings every dot back.
 
 **Acceptance Scenarios**:
 
-1. **Given** the marks are on and the average distance between dots is at least four dot diameters,
+1. **Given** the marks are on and the average distance between dots is at least three dot diameters,
    **When** the view is drawn, **Then** every eligible dot is drawn.
-2. **Given** the marks are on and the average distance between dots is below four dot diameters,
+2. **Given** the marks are on and the average distance between dots is below three dot diameters,
    **When** the view is drawn, **Then** no dot is drawn, on any signal.
 3. **Given** the view is zoomed out past the limit, **When** the checkbox is still ticked, **Then** it
    stays ticked (the layer is only hidden, not switched off) and the dots reappear on zooming in.
@@ -121,7 +129,7 @@ disappears at once, and zooming in by one step brings every dot back.
   sessions together with the other view settings.
 - **FR-003**: When the layer is on and not hidden by FR-007, the system MUST draw a filled dot on the line
   of every visible digital signal at each place where a measurement was taken.
-- **FR-004**: The dot diameter MUST be twice the width of the signal line. The dot MUST be centred on the
+- **FR-004**: The dot diameter MUST be three times the width of the signal line. The dot MUST be centred on the
   signal line and have the colour of that signal.
 - **FR-005**: The system MUST NOT draw a dot at a sample at which the signal changes level, that is,
   where the level differs from the level at the previous sample: such a sample is the one at which the
@@ -130,7 +138,7 @@ disappears at once, and zooming in by one step brings every dot back.
 - **FR-006**: Dots MUST be drawn at the true sample places of the capture, i.e. at the time instants at
   which the instrument measured, not at positions interpolated by the display.
 - **FR-007**: The system MUST NOT draw any dot when the average distance between neighbouring sample
-  places in the current view is less than four dot diameters (eight signal line widths). The decision
+  places in the current view is less than three dot diameters (nine signal line widths). The decision
   MUST be taken once per drawn view and apply to every signal in it: either all dots that FR-003 and
   FR-005 allow are drawn, or none.
 - **FR-008**: When the dots are hidden by FR-007, the checkbox MUST stay ticked, and the dots MUST appear

@@ -11,12 +11,15 @@
 
 use crate::plan::{FramePlan, FrameState, Segment};
 
-/// The width of the line of a signal in logical pixels. The dot is twice as wide.
+/// The width of the line of a signal in logical pixels.
 pub const SIGNAL_WIDTH: f32 = 1.6;
 
+/// The diameter of a dot: three line widths.
+pub const DOT_DIAMETER: f32 = 3.0 * SIGNAL_WIDTH;
+
 /// The least distance between neighbouring samples, in logical pixels, at which the dots are shown:
-/// four dot diameters, that is eight line widths.
-pub const MIN_SPACING: f32 = 8.0 * SIGNAL_WIDTH;
+/// three dot diameters, that is nine line widths.
+pub const MIN_SPACING: f32 = 3.0 * DOT_DIAMETER;
 
 /// The place of one measurement of one channel.
 #[derive(Debug, Clone, Copy, PartialEq)]
