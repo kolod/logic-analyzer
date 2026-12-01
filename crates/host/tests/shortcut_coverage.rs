@@ -61,6 +61,7 @@ fn table_commands() -> BTreeSet<String> {
             Action::PreviousMarker | Action::NextMarker => &["ScrollToMarker"],
             Action::RemoveSelectedMarker => &["RemoveMarker"],
             Action::ToggleSnap => &["SetSnap"],
+            Action::ToggleSampleMarks => &["SetShowSampleMarks"],
             Action::AddDecoder => &["AddDecoder"],
             Action::UiScaleUp | Action::UiScaleDown => &["SetUiScale"],
             // The dialogs reach the settings commands; see `SETTINGS_DIALOG`.

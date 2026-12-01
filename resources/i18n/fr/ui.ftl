@@ -197,6 +197,7 @@ notice-view-newer = Les réglages d’affichage de ce fichier viennent d’une v
 menu-file-settings = Paramètres…
 menu-view-scale-up = Interface plus grande
 menu-view-scale-down = Interface plus petite
+menu-view-sample-marks = Afficher les points de mesure
 menu-help-about = À propos
 settings-title = Paramètres
 settings-unsaved-title = Capture non enregistrée

@@ -205,3 +205,26 @@ fn the_choices_survive_a_capture_being_replaced() {
     shell.apply(Command::Decide(la_host::Decision::Discard));
     assert_eq!(shell.state().settings.theme, Theme::Light);
 }
+
+#[test]
+fn the_sample_marks_choice_is_applied_remembered_and_idempotent() {
+    let dir = TempDir::new("settings-sample-marks");
+    let mut shell = Shell::new(ShellConfig::for_tests(dir.path()));
+    assert!(!shell.state().settings.show_sample_marks);
+    assert_eq!(
+        Command::SetShowSampleMarks(true).name(),
+        "set_show_sample_marks"
+    );
+    for _ in 0..2 {
+        let Outcome::Done(changes) = shell.apply(Command::SetShowSampleMarks(true)) else {
+            panic!("the command is accepted");
+        };
+        assert!(changes.contains(la_host::Changes::SETTINGS));
+        assert!(shell.state().settings.show_sample_marks);
+    }
+    assert!(stored(&dir).show_sample_marks);
+    let again = Shell::new(ShellConfig::for_tests(dir.path()));
+    assert!(again.state().settings.show_sample_marks);
+    shell.apply(Command::SetShowSampleMarks(false));
+    assert!(!stored(&dir).show_sample_marks);
+}

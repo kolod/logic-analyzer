@@ -315,6 +315,8 @@ menu-file-settings = Settings…
 menu-view-scale-up = Larger interface
 # Make the whole interface smaller.
 menu-view-scale-down = Smaller interface
+# Show or hide dots at the places where the signals were measured.
+menu-view-sample-marks = Show sample marks
 # Open the about dialog.
 menu-help-about = About
 # Title of the settings dialog.

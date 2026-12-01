@@ -43,5 +43,9 @@ harness = false
 name = "markers"
 harness = false
 
+[[bench]]
+name = "sample_marks"
+harness = false
+
 [lints]
 workspace = true

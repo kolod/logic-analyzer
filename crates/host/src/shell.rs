@@ -28,7 +28,8 @@ use crate::markers::{
 };
 use crate::notices::{Notice, NoticeContent, NoticeId, NoticeList, Severity, notice_text};
 use crate::plan::{
-    ChannelView, FramePlan, MarkerPlan, PlanShape, build_plan, real_edge_after, real_edge_before,
+    ChannelView, FramePlan, MarkerPlan, PlanShape, build_plan_for_marks, real_edge_after,
+    real_edge_before,
 };
 use crate::presentation::Presentation;
 use crate::sessions::Operation;
@@ -358,7 +359,13 @@ impl Shell {
         } else {
             Vec::new()
         };
-        let mut plan = build_plan(capture.map(|c| &c.snapshot), &window, pixels, &channels);
+        let mut plan = build_plan_for_marks(
+            capture.map(|c| &c.snapshot),
+            &window,
+            pixels,
+            &channels,
+            self.state.settings.show_sample_marks,
+        );
         // Time counted from a marker: the ticks and their labels follow the origin.
         if let Some(capture) = capture.filter(|_| self.state.markers.origin != 0) {
             plan.axis = crate::axis::build_ticks(
@@ -931,6 +938,11 @@ impl Shell {
                 state.decoders.save_results = save;
                 let saved = self.persist_settings(state);
                 changed(Changes::SETTINGS | Changes::DECODERS | saved)
+            }
+            Command::SetShowSampleMarks(show) => {
+                state.settings.show_sample_marks = show;
+                let saved = self.persist_settings(state);
+                changed(Changes::SETTINGS | saved)
             }
             Command::SetDecoderMemoryLimit(bytes) => {
                 if !crate::settings::decoder_memory_limit_is_valid(bytes) {

@@ -18,6 +18,7 @@ use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
 use la_host::markers::{End, Kind, Placement, Pointer, Resolved};
 use la_host::plan::{ChannelPlan, FramePlan, FrameState, LanePlan, LaneSlot, PlanShape, Segment};
 use la_host::presentation::{Colour, PALETTE_SIZE};
+use la_host::sample_marks::{SIGNAL_WIDTH, SampleMark, sample_marks};
 use la_host::{Command, EdgeDirection, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
 
@@ -77,6 +78,8 @@ pub struct SignalView<'a> {
     /// The single marker a pair is being made from: a press on another single marker, in the
     /// view as in the panel, is the other half.
     pub joining: Option<u32>,
+    /// Whether dots mark the places where the signals were measured (spec 018).
+    pub sample_marks: bool,
 }
 
 /// A press in the legend strip that has not been released yet.
@@ -519,6 +522,13 @@ impl SignalView<'_> {
             );
         }
 
+        // The dots of the sample marks: one decision for every channel, taken by the host.
+        let marks = if self.sample_marks {
+            sample_marks(plan, area_width)
+        } else {
+            Vec::new()
+        };
+
         // Lanes of the channels.
         for (n, channel) in plan.channels.iter().enumerate() {
             let index = lane_of_channel.get(n).copied().unwrap_or(n);
@@ -546,8 +556,18 @@ impl SignalView<'_> {
                     top + WAVE_MARGIN,
                     top + lane - WAVE_MARGIN,
                 ),
-                Stroke::default().with_color(colour).with_width(1.6),
+                Stroke::default()
+                    .with_color(colour)
+                    .with_width(SIGNAL_WIDTH),
             );
+            for (centre, radius) in mark_circles(
+                marks.get(n).map_or(&[], Vec::as_slice),
+                scale,
+                top + WAVE_MARGIN,
+                top + lane - WAVE_MARGIN,
+            ) {
+                frame.fill(&Path::circle(centre, radius), colour);
+            }
         }
         let look = Look {
             variant: self.variant,
@@ -764,6 +784,21 @@ fn name_centre(top: f32, height: f32) -> f32 {
 /// inputs are marked on the devices. It is a mark, not a word, so it is not translated.
 fn physical_label(channel: u8) -> String {
     format!("D{channel}")
+}
+
+/// The circles of the sample marks of one channel: centred on the line at the level of the sample,
+/// twice as wide as the line.
+fn mark_circles(marks: &[SampleMark], scale: f32, y_high: f32, y_low: f32) -> Vec<(Point, f32)> {
+    marks
+        .iter()
+        .map(|mark| {
+            let y = if mark.high { y_high } else { y_low };
+            (
+                Point::new(GUTTER + mark.column as f32 * scale, y),
+                SIGNAL_WIDTH,
+            )
+        })
+        .collect()
 }
 
 /// The path of a waveform: levels as horizontal lines, single transitions as vertical lines at
@@ -1722,6 +1757,7 @@ mod tests {
             preview: None,
             drag_end: None,
             joining: None,
+            sample_marks: false,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         // The width is reported first, as the view does on its first event.
@@ -1858,6 +1894,7 @@ mod tests {
             preview: None,
             drag_end: None,
             joining: None,
+            sample_marks: false,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         let at = mouse::Cursor::Available(Point::new(400.0, 200.0));
@@ -1974,6 +2011,7 @@ mod tests {
             preview: None,
             drag_end: None,
             joining: None,
+            sample_marks: false,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         state.reported_width = bounds.width - GUTTER;
@@ -2033,7 +2071,33 @@ mod tests {
             preview: None,
             drag_end: None,
             joining: None,
+            sample_marks: false,
         }
+    }
+
+    #[test]
+    fn a_sample_mark_is_a_circle_twice_as_wide_as_the_line_on_the_level_of_its_sample() {
+        let marks = [
+            SampleMark {
+                column: 10.0,
+                high: true,
+            },
+            SampleMark {
+                column: 20.0,
+                high: false,
+            },
+        ];
+        let circles = mark_circles(&marks, 2.0, 5.0, 25.0);
+        assert_eq!(
+            circles,
+            vec![
+                (Point::new(GUTTER + 20.0, 5.0), SIGNAL_WIDTH),
+                (Point::new(GUTTER + 40.0, 25.0), SIGNAL_WIDTH),
+            ]
+        );
+        // The diameter is twice the width of the line.
+        assert!((circles[0].1 * 2.0 - 2.0 * SIGNAL_WIDTH).abs() < f32::EPSILON);
+        assert!(mark_circles(&[], 2.0, 5.0, 25.0).is_empty());
     }
 
     #[test]

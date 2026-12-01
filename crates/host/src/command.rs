@@ -468,6 +468,8 @@ pub enum Command {
     SetDecoderMemoryLimit(u64),
     /// Chooses whether the results of the decoders are saved with the session.
     SetSaveDecoderResults(bool),
+    /// Shows or hides the dots that mark the places where the signals were measured; remembered.
+    SetShowSampleMarks(bool),
     /// Selects an annotation.
     SelectAnnotation {
         /// The instance.
@@ -637,6 +639,7 @@ impl Command {
             Command::CancelDecoder(_) => "cancel_decoder",
             Command::SetDecoderMemoryLimit(_) => "set_decoder_memory_limit",
             Command::SetSaveDecoderResults(_) => "set_save_decoder_results",
+            Command::SetShowSampleMarks(_) => "set_show_sample_marks",
             Command::SelectAnnotation { .. } => "select_annotation",
             Command::GoToAnnotation(_) => "go_to_annotation",
             Command::ClearAnnotationSelection => "clear_annotation_selection",

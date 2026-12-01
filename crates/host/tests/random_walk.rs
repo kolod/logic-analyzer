@@ -726,6 +726,7 @@ fn random_action(rng: &mut Lcg, files: &Files, shell: &Shell) -> Command {
             _ => files.missing.clone(),
         }),
         59 if rng.below(8) == 0 => Command::ClearRecentFiles,
+        62 if rng.below(8) == 0 => Command::SetShowSampleMarks(rng.below(2) == 0),
         60..=61 => Command::SetChannelHeight {
             channel,
             height: [0, 1, 24, 100, 240, 241, u16::MAX][rng.below(7) as usize],

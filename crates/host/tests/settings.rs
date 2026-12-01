@@ -115,6 +115,7 @@ fn defaults_are_sensible() {
     );
     assert!(s.snap_markers);
     assert!(s.follow_latest);
+    assert!(!s.show_sample_marks);
     assert!(s.recent_files.is_empty());
     assert_eq!(s.window, None);
 }
@@ -136,6 +137,7 @@ fn settings_survive_a_round_trip() {
         memory_limit_bytes: 4 * 1024 * 1024 * 1024,
         snap_markers: false,
         follow_latest: false,
+        show_sample_marks: true,
         recent_files: vec!["/a.lasession".into(), "/b.lasession".into()],
         window: Some(WindowGeometry {
             x: 10,
@@ -282,4 +284,12 @@ fn a_failure_at_any_step_of_the_write_leaves_the_old_file_readable() {
             "no temporary file after step {failing_step}"
         );
     }
+}
+
+#[test]
+fn a_file_without_the_sample_marks_choice_loads_with_it_off() {
+    let loaded = load(br#"{"version":1}"#);
+    assert!(!loaded.settings.show_sample_marks);
+    let loaded = load(br#"{"version":1,"show_sample_marks":true}"#);
+    assert!(loaded.settings.show_sample_marks);
 }

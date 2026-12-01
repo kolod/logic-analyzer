@@ -67,6 +67,12 @@ a stretch with many changes is drawn as a hatched band and a stretch with no dat
 dimmed one; neither is ever drawn as a level. A single glitch stays visible at every zoom: if you
 see nothing there is nothing, and if you see a band, zoom in and the edges appear.
 
+**Sample marks.** With **View > Show sample marks** (off by default, remembered) a small dot sits on the
+line of every digital signal at each place where it was measured. The dot is twice as wide as the line.
+There is no dot at a change of level (the edge already shows where the measurement was), and none at all
+while the view is zoomed out so far that neighbouring samples are less than eight line widths apart: the
+dots are either all drawn or none, and the menu entry stays ticked.
+
 ## The panel at the right edge
 
 A strip of icons is always at the right edge: **Capture**, **Decoders** and **Markers** at the top, and a cog at the bottom that opens the **Settings**. Click

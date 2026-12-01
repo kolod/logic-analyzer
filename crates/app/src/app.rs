@@ -481,9 +481,9 @@ pub struct App {
     variant: Variant,
     system_mode: theme::Mode,
     plan: la_host::plan::FramePlan,
-    plan_key: (u64, u64, u64, u64, u64, u32, bool),
+    plan_key: (u64, u64, u64, u64, u64, u32, bool, bool),
     cache: canvas::Cache,
-    cache_key: (u64, Variant, la_i18n::Language),
+    cache_key: (u64, Variant, la_i18n::Language, bool),
     open_menu: Option<usize>,
     /// The entry of the open menu (its index in the table) whose submenu is open.
     open_submenu: Option<usize>,
@@ -604,9 +604,9 @@ impl App {
             table,
             variant,
             system_mode: theme::Mode::Dark,
-            plan_key: (0, 0, 0, 0, 0, 0, false),
+            plan_key: (0, 0, 0, 0, 0, 0, false, false),
             cache: canvas::Cache::new(),
-            cache_key: (0, variant, la_i18n::Language::En),
+            cache_key: (0, variant, la_i18n::Language::En, false),
             open_menu: None,
             open_submenu: None,
             rate_text: String::new(),
@@ -950,6 +950,8 @@ impl App {
             state.versions.decoders,
             state.view_size.pixels,
             state.auto_fit,
+            // The plan carries what the sample marks need only while they are shown.
+            state.settings.show_sample_marks,
         );
         if key != self.plan_key {
             self.plan_key = key;
@@ -962,6 +964,7 @@ impl App {
             state.versions.theme,
             self.variant,
             self.shell.localizer().language(),
+            state.settings.show_sample_marks,
         );
         if cache_key != self.cache_key {
             self.cache_key = cache_key;
@@ -1247,6 +1250,10 @@ impl App {
                 match action {
                     Some(Action::Command(command)) => self.run(command),
                     Some(Action::ToggleFollowLatest) => self.update(Message::ToggleFollow),
+                    Some(Action::ToggleSampleMarks) => {
+                        let show = !self.shell.state().settings.show_sample_marks;
+                        self.run(Command::SetShowSampleMarks(show))
+                    }
                     Some(Action::ShowLog) => self.update(Message::ShowLog),
                     Some(Action::OpenFile) => self.update(Message::OpenFile),
                     Some(Action::Settings) => self.update(Message::OpenSettings),
@@ -1922,6 +1929,15 @@ impl App {
             if matches!(entry.action, Action::AddDecoder) {
                 label.push_str("  ▸");
             }
+            if matches!(entry.action, Action::ToggleSampleMarks) {
+                // A tick when on; a blank as wide as it when off, so the text does not jump.
+                let tick = if self.shell.state().settings.show_sample_marks {
+                    "✓ "
+                } else {
+                    "   "
+                };
+                label.insert_str(0, tick);
+            }
             let mut item = button(text(label))
                 .style(button::text)
                 .padding([4, 12])
@@ -1932,6 +1948,10 @@ impl App {
                         item = item.on_press(Message::Run(command.clone()));
                     }
                     Action::ToggleFollowLatest => item = item.on_press(Message::ToggleFollow),
+                    Action::ToggleSampleMarks => {
+                        let show = !self.shell.state().settings.show_sample_marks;
+                        item = item.on_press(Message::Run(Command::SetShowSampleMarks(show)));
+                    }
                     Action::ShowLog => item = item.on_press(Message::ShowLog),
                     Action::OpenFile => item = item.on_press(Message::OpenFile),
                     Action::Settings => item = item.on_press(Message::OpenSettings),
@@ -3217,6 +3237,7 @@ impl App {
             preview: self.placement_preview,
             drag_end: self.shell.state().drag,
             joining: self.marker_joining,
+            sample_marks: self.shell.state().settings.show_sample_marks,
         })
         .width(Fill)
         .height(Fill);
@@ -5812,6 +5833,22 @@ mod tests {
             zoom.action,
             Action::Command(Command::ZoomStep(la_host::ZoomDirection::In))
         );
+    }
+
+    #[test]
+    fn the_sample_marks_entry_is_in_the_view_menu_and_sets_the_choice() {
+        let dir = std::env::temp_dir().join(format!("la-app-marks-{}", std::process::id()));
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        let entry = app
+            .table
+            .iter()
+            .find(|e| e.action == Action::ToggleSampleMarks)
+            .unwrap();
+        assert_eq!(entry.menu, ["menu-view", "menu-view-sample-marks"]);
+        assert!(!app.shell.state().settings.show_sample_marks);
+        let _ = app.update(Message::Run(Command::SetShowSampleMarks(true)));
+        assert!(app.shell.state().settings.show_sample_marks);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
