@@ -70,7 +70,7 @@ see nothing there is nothing, and if you see a band, zoom in and the edges appea
 **Sample marks.** With **View > Show sample marks** (off by default, remembered) a small dot sits on the
 line of every digital signal at each place where it was measured. The dot is three times as wide as the line.
 There is no dot at a change of level (the edge already shows where the measurement was), and none at all
-while the view is zoomed out so far that neighbouring samples are less than twelve line widths apart: the
+while the view is zoomed out so far that neighbouring samples are less than nine line widths apart: the
 dots are either all drawn or none, and the menu entry stays ticked.
 
 ## The panel at the right edge

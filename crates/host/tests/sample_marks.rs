@@ -71,10 +71,10 @@ fn every_ten(count: u32) -> Vec<f64> {
 const WIDE: f32 = 200.0;
 
 #[test]
-fn the_spacing_limit_is_four_dot_diameters() {
+fn the_spacing_limit_is_three_dot_diameters() {
     assert!((DOT_DIAMETER - 3.0 * SIGNAL_WIDTH).abs() < 1e-6);
-    assert!((MIN_SPACING - 4.0 * DOT_DIAMETER).abs() < 1e-6);
-    assert!((MIN_SPACING - 12.0 * SIGNAL_WIDTH).abs() < 1e-4);
+    assert!((MIN_SPACING - 3.0 * DOT_DIAMETER).abs() < 1e-6);
+    assert!((MIN_SPACING - 9.0 * SIGNAL_WIDTH).abs() < 1e-4);
 }
 
 #[test]
@@ -250,20 +250,21 @@ fn dense_gap_and_beyond_columns_have_no_dots() {
 
 #[test]
 fn the_limit_is_inclusive_and_the_decision_is_the_same_for_every_channel() {
+    // Sixteen samples, a power of two, so that the division by the length is exact.
     let p = plan(
         0,
-        10,
-        100,
-        100,
+        16,
+        160,
+        160,
         vec![
-            channel(vec![level(0, 100, true)]),
-            channel(vec![level(0, 100, false)]),
+            channel(vec![level(0, 160, true)]),
+            channel(vec![level(0, 160, false)]),
         ],
     );
-    let at = MIN_SPACING * 10.0;
+    let at = MIN_SPACING * 16.0;
     let shown = sample_marks(&p, at);
-    assert_eq!(shown[0].len(), 10);
-    assert_eq!(shown[1].len(), 10);
+    assert_eq!(shown[0].len(), 16);
+    assert_eq!(shown[1].len(), 16);
     let hidden = sample_marks(&p, at - 0.01);
     assert!(hidden.iter().all(Vec::is_empty));
 }

@@ -36,7 +36,7 @@ drawing; a Criterion bench next to `frame_plan`.
 `resources/i18n`.
 
 **Performance Goals**: with the layer on and shown, cost per frame is O(D) in the dots drawn,
-D ≤ W / 19.2 per channel (W = view width in logical pixels), on top of the unchanged plan; with the layer
+D ≤ W / 14.4 per channel (W = view width in logical pixels), on top of the unchanged plan; with the layer
 off or hidden, one comparison.
 
 **Constraints**: no panic on any plan (saturating arithmetic); no change to the plan builder or its

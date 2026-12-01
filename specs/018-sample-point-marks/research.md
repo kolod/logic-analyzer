@@ -22,7 +22,7 @@
   sample index. Columns in `Dense`, `Gap` and `Beyond` segments get no dots.
 - **Rationale**: no second pass over storage, so the layer cannot change the O(log N + W…) cost class
   (Constitution VIII), and it can be unit-tested with hand-built plans. Because the layer is only shown
-  when samples are ≥ 19.2 px apart (R3), a column holds at most one sample and at most one edge, so a
+  when samples are ≥ 14.4 px apart (R3), a column holds at most one sample and at most one edge, so a
   `Level` run never hides an edge inside it.
 - **Alternatives**: ask the snapshot for the level at every sample (a storage lookup per dot, extra
   coupling of the UI to storage); extend `Segment` with sample indices (changes the plan type used by
@@ -32,7 +32,7 @@
 
 - **Decision**: the capture is sampled at one rate, so the average distance between neighbouring samples is
   the same everywhere: `area_width_px / window.length`. The layer is shown iff that distance ≥ 4 × dot
-  diameter = 4 × 3 × signal line width = 12 × 1.6 = 19.2 logical px (the dot was two line widths and the limit 12.8 px until the clarification of 2026-12-01). The test is made once per frame, before any
+  diameter = 3 × 3 × signal line width = 9 × 1.6 = 14.4 logical px (the dot was two line widths and the limit four diameters, 12.8 px, until the clarifications of 2026-12-01). The test is made once per frame, before any
   channel is looked at.
 - **Rationale**: directly from FR-007; a single scalar comparison, so it cannot yield "some dots drawn and
   some skipped" at any zoom level and it costs nothing when zoomed out. The boundary is inclusive

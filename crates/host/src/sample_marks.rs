@@ -18,8 +18,8 @@ pub const SIGNAL_WIDTH: f32 = 1.6;
 pub const DOT_DIAMETER: f32 = 3.0 * SIGNAL_WIDTH;
 
 /// The least distance between neighbouring samples, in logical pixels, at which the dots are shown:
-/// four dot diameters, that is twelve line widths.
-pub const MIN_SPACING: f32 = 4.0 * DOT_DIAMETER;
+/// three dot diameters, that is nine line widths.
+pub const MIN_SPACING: f32 = 3.0 * DOT_DIAMETER;
 
 /// The place of one measurement of one channel.
 #[derive(Debug, Clone, Copy, PartialEq)]

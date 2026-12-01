@@ -72,7 +72,7 @@ the spacing rule, a zoomed-out view would draw a dot per sample).
 
 ## Phase 5: User Story 3 - Marks vanish when they would crowd (P2)
 
-**Goal**: below 19.2 logical px per sample, no dots anywhere; at or above it, all.
+**Goal**: below 14.4 logical px per sample, no dots anywhere; at or above it, all.
 
 **Independent Test**: step the zoom; one step makes all dots vanish at once, one step back restores them all; the tick stays.
 
