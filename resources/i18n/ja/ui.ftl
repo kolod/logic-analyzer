@@ -267,6 +267,39 @@ ann-i2c-error-data-nak = データ { $value } に応答がありません
 ann-i2c-error-empty = 空のトランザクション：アドレスがありません
 ann-i2c-error-gap = ここでサンプルが失われました
 
+decoder-spi-name = SPI
+decoder-spi-description = SPIバス(クロック、イネーブル、1本または2本のデータ線)を読み取ります。各転送のフレームとワード、各データ線の値を表示します。
+decoder-spi-signal-mosi = データ出力(MOSI、省略可)
+decoder-spi-signal-miso = データ入力(MISO、省略可)
+decoder-spi-signal-clk = クロック(SCLK)
+decoder-spi-signal-enable = イネーブル(チップセレクト、省略可)
+decoder-spi-option-order = ビット順
+decoder-spi-option-bits = ワードあたりのビット数(1〜64)
+decoder-spi-option-cpol = クロック極性(CPOL)
+decoder-spi-option-cpha = クロック位相(CPHA)
+decoder-spi-option-enable-active = イネーブル線
+decoder-spi-choice-order-msb = 最上位ビットが先
+decoder-spi-choice-order-lsb = 最下位ビットが先
+decoder-spi-choice-cpol-0 = CPOL = 0:クロックのアイドルはロー
+decoder-spi-choice-cpol-1 = CPOL = 1:クロックのアイドルはハイ
+decoder-spi-choice-cpha-0 = CPHA = 0:最初のクロックエッジでデータを読む
+decoder-spi-choice-cpha-1 = CPHA = 1:2番目のクロックエッジでデータを読む
+decoder-spi-choice-enable-active-low = アクティブロー
+decoder-spi-choice-enable-active-high = アクティブハイ
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
+ann-spi-word-incomplete = 不完全なワード:{ $second } ビット({ $value })
+ann-spi-error-clock-not-idle-low = フレーム開始時にクロックがロー(アイドルレベル)ではありませんでした
+ann-spi-error-clock-not-idle-high = フレーム開始時にクロックがハイ(アイドルレベル)ではありませんでした
+ann-spi-error-gap = ここでサンプルが失われました
+ann-spi-enable-start = フレーム開始
+ann-spi-enable-end = フレーム終了
+ann-spi-clock-sample = ビット読み取り
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = デコーダー
 menu-decoders-add = デコーダーを追加

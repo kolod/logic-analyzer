@@ -24,6 +24,7 @@ la-decoders = { path = "../decoders" }
 la-i18n = { path = "../i18n" }
 rfd = "0.18.0"
 tracing = "0.1.44"
+iced_aw = { version = "0.14.1", default-features = false, features = ["number_input"] }
 
 [dev-dependencies]
 iced_test = "0.14.0"

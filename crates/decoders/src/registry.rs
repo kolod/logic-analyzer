@@ -18,11 +18,17 @@ pub type Create = fn(&Setup) -> Result<Box<dyn Run>, Error>;
 /// Makes the claim of a generator for a setup (`None` when the setup cannot be generated yet).
 pub type MakeClaim = fn(&Setup) -> Option<Claim>;
 
+/// Makes the claims of the generator of a decoder for all the setups of that decoder at once, for a
+/// decoder whose instances can share channels and so must be generated together (the devices of one
+/// SPI bus).
+pub type MakeGroupClaims = fn(&[Setup]) -> Vec<Claim>;
+
 /// The decoders the application knows.
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
     entries: Vec<(&'static Descriptor, Option<Create>)>,
     generators: Vec<(&'static str, MakeClaim)>,
+    group_generators: Vec<(&'static str, MakeGroupClaims)>,
 }
 
 impl Registry {
@@ -49,6 +55,12 @@ impl Registry {
         ) {
             tracing::error!(code = e.code(), "a built-in decoder was not registered");
         }
+        if let Err(e) = registry.register_decoder(
+            &crate::decoders::spi::DESCRIPTOR,
+            crate::decoders::spi::create,
+        ) {
+            tracing::error!(code = e.code(), "a built-in decoder was not registered");
+        }
         registry.generators.push((
             crate::decoders::clocked_bits::ID,
             crate::generators::clocked_bits::claim,
@@ -57,6 +69,9 @@ impl Registry {
             .generators
             .push((crate::decoders::i2c::ID, crate::generators::i2c::claim));
         registry
+            .group_generators
+            .push((crate::decoders::spi::ID, crate::generators::spi::claims));
+        registry
     }
 
     /// Registers the generator of a decoder.
@@ -64,11 +79,18 @@ impl Registry {
         self.generators.push((id, make));
     }
 
+    /// Registers the generator of a decoder that makes its claims for all the setups of the decoder at
+    /// once (see [`MakeGroupClaims`]).
+    pub fn register_group_generator(&mut self, id: &'static str, make: MakeGroupClaims) {
+        self.group_generators.push((id, make));
+    }
+
     /// The claims of the generators of these setups (a setup whose decoder has no generator, or
-    /// that is not complete, gives none).
+    /// that is not complete, gives none). The setups of a decoder that makes its claims as a group
+    /// are given to it together.
     #[must_use]
     pub fn claims(&self, setups: &[Setup]) -> Vec<Claim> {
-        setups
+        let mut claims: Vec<Claim> = setups
             .iter()
             .filter_map(|setup| {
                 let (_, make) = self
@@ -77,7 +99,18 @@ impl Registry {
                     .find(|(id, _)| *id == setup.decoder)?;
                 make(setup)
             })
-            .collect()
+            .collect();
+        for (id, make) in &self.group_generators {
+            let group: Vec<Setup> = setups
+                .iter()
+                .filter(|setup| setup.decoder == *id)
+                .cloned()
+                .collect();
+            if !group.is_empty() {
+                claims.extend(make(&group));
+            }
+        }
+        claims
     }
 
     /// Adds a decoder with the function that creates its passes.

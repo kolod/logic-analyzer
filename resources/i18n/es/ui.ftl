@@ -267,6 +267,39 @@ ann-i2c-error-data-nak = Datos { $value } sin confirmar
 ann-i2c-error-empty = Transacción vacía: sin dirección
 ann-i2c-error-gap = Aquí se perdieron muestras
 
+decoder-spi-name = SPI
+decoder-spi-description = Lee el bus SPI (reloj, habilitación y una o dos líneas de datos): las tramas y las palabras de cada transferencia, con el valor de cada línea de datos.
+decoder-spi-signal-mosi = Salida de datos (MOSI, opcional)
+decoder-spi-signal-miso = Entrada de datos (MISO, opcional)
+decoder-spi-signal-clk = Reloj (SCLK)
+decoder-spi-signal-enable = Habilitación (selección de chip, opcional)
+decoder-spi-option-order = Orden de los bits
+decoder-spi-option-bits = Bits por palabra (1 a 64)
+decoder-spi-option-cpol = Polaridad del reloj (CPOL)
+decoder-spi-option-cpha = Fase del reloj (CPHA)
+decoder-spi-option-enable-active = Línea de habilitación
+decoder-spi-choice-order-msb = Bit más significativo primero
+decoder-spi-choice-order-lsb = Bit menos significativo primero
+decoder-spi-choice-cpol-0 = CPOL = 0: el reloj en reposo está bajo
+decoder-spi-choice-cpol-1 = CPOL = 1: el reloj en reposo está alto
+decoder-spi-choice-cpha-0 = CPHA = 0: datos leídos en el primer flanco del reloj
+decoder-spi-choice-cpha-1 = CPHA = 1: datos leídos en el segundo flanco del reloj
+decoder-spi-choice-enable-active-low = Activa en nivel bajo
+decoder-spi-choice-enable-active-high = Activa en nivel alto
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
+ann-spi-word-incomplete = Palabra incompleta: { $second } bits ({ $value })
+ann-spi-error-clock-not-idle-low = El reloj no estaba bajo (su nivel de reposo) al empezar la trama
+ann-spi-error-clock-not-idle-high = El reloj no estaba alto (su nivel de reposo) al empezar la trama
+ann-spi-error-gap = Aquí se perdieron muestras
+ann-spi-enable-start = Inicio de trama
+ann-spi-enable-end = Fin de trama
+ann-spi-clock-sample = Bit leído
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Decodificadores
 menu-decoders-add = Añadir decodificador

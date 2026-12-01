@@ -27,6 +27,13 @@ impl Key {
         Key(Cow::Borrowed(id))
     }
 
+    /// A key built at run time, for a message whose key is made from another (the shorter forms of the
+    /// text of a block). A key that is not a valid identifier simply finds no message.
+    #[must_use]
+    pub fn owned(id: String) -> Key {
+        Key(Cow::Owned(id))
+    }
+
     /// The key of the message that describes the error with this stable code:
     /// `session.damaged` is `error-session-damaged`.
     #[must_use]

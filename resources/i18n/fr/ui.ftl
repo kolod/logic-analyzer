@@ -267,6 +267,39 @@ ann-i2c-error-data-nak = Données { $value } non acquittées
 ann-i2c-error-empty = Transaction vide : aucune adresse
 ann-i2c-error-gap = Des échantillons ont été perdus ici
 
+decoder-spi-name = SPI
+decoder-spi-description = Lit le bus SPI (horloge, validation et une ou deux lignes de données) : les trames et les mots de chaque transfert, avec la valeur de chaque ligne de données.
+decoder-spi-signal-mosi = Sortie de données (MOSI, facultatif)
+decoder-spi-signal-miso = Entrée de données (MISO, facultatif)
+decoder-spi-signal-clk = Horloge (SCLK)
+decoder-spi-signal-enable = Validation (sélection de puce, facultatif)
+decoder-spi-option-order = Ordre des bits
+decoder-spi-option-bits = Bits par mot (1 à 64)
+decoder-spi-option-cpol = Polarité de l’horloge (CPOL)
+decoder-spi-option-cpha = Phase de l’horloge (CPHA)
+decoder-spi-option-enable-active = Ligne de validation
+decoder-spi-choice-order-msb = Bit de poids fort en premier
+decoder-spi-choice-order-lsb = Bit de poids faible en premier
+decoder-spi-choice-cpol-0 = CPOL = 0 : l’horloge est basse au repos
+decoder-spi-choice-cpol-1 = CPOL = 1 : l’horloge est haute au repos
+decoder-spi-choice-cpha-0 = CPHA = 0 : données lues au premier front d’horloge
+decoder-spi-choice-cpha-1 = CPHA = 1 : données lues au second front d’horloge
+decoder-spi-choice-enable-active-low = Actif au niveau bas
+decoder-spi-choice-enable-active-high = Actif au niveau haut
+ann-spi-word-mosi-full = MOSI: { $value }
+ann-spi-word-mosi = { $value }
+ann-spi-word-mosi-bare = { $second }
+ann-spi-word-miso-full = MISO: { $value }
+ann-spi-word-miso = { $value }
+ann-spi-word-miso-bare = { $second }
+ann-spi-word-incomplete = Mot incomplet : { $second } bits ({ $value })
+ann-spi-error-clock-not-idle-low = L’horloge n’était pas basse (son niveau de repos) au début de la trame
+ann-spi-error-clock-not-idle-high = L’horloge n’était pas haute (son niveau de repos) au début de la trame
+ann-spi-error-gap = Des échantillons ont été perdus ici
+ann-spi-enable-start = Début de trame
+ann-spi-enable-end = Fin de trame
+ann-spi-clock-sample = Bit lu
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Décodeurs
 menu-decoders-add = Ajouter un décodeur

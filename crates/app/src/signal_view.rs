@@ -2156,6 +2156,7 @@ mod tests {
             height: 0,
             slot: None,
             rows: 3,
+            outline: la_decoders::descriptor::BlockOutline::Rectangle,
         });
         let (cache, localizer) = (Cache::new(), Localizer::new(la_i18n::Language::En));
         let view = view_of(&plan, &cache, &localizer);
@@ -2399,6 +2400,7 @@ mod tests {
             height: 0,
             slot: Some(1),
             rows: 2,
+            outline: la_decoders::descriptor::BlockOutline::Rectangle,
         });
         plan
     }

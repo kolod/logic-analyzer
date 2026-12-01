@@ -163,6 +163,8 @@ static ALL_KINDS: Descriptor = Descriptor {
     outputs: &["byte"],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 static READER: Descriptor = Descriptor {
     id: "test.reader",
@@ -175,6 +177,8 @@ static READER: Descriptor = Descriptor {
     outputs: &[],
     generator: false,
     lane_rows: 3,
+    needs_one_of: &[],
+    block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
 };
 
 fn registry() -> Registry {

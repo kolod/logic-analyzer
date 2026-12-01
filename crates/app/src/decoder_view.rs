@@ -9,9 +9,10 @@
 use iced::alignment::Vertical;
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Size, Theme};
+use la_decoders::descriptor::BlockOutline;
 use la_decoders::lanes::{Cell, DenseCell, MarkCell, Plan, SpanCell};
 use la_decoders::model::{Shape, Style, Target};
-use la_host::decoders::{AnnotationRef, annotation_text, annotation_text_short};
+use la_host::decoders::{AnnotationRef, annotation_text, annotation_text_fallbacks};
 use la_host::plan::FramePlan;
 use la_i18n::Localizer;
 
@@ -243,6 +244,8 @@ struct Placement {
     signal: Option<Color>,
     /// The left edge of the cell after it, which it must not reach into.
     right_limit: Option<f32>,
+    /// How a block of a band is outlined (a span that is not a block is always a bar).
+    outline: BlockOutline,
 }
 
 fn draw_span(
@@ -257,6 +260,7 @@ fn draw_span(
     let Placement {
         signal,
         right_limit,
+        ..
     } = placement;
     let x0 = GUTTER + cell.x0 as f32 * scale;
     // A span never reaches into the cell after it in its row: the later cell wins, this one is
@@ -291,6 +295,62 @@ fn draw_span(
 
 /// A block of a band (`Part`, `Whole`): a solid rectangle in the colour of its style, whatever the error
 /// flag says (an error has a heavier outline), with its text if all of it fits.
+/// How deep the point at each end of a hexagon is, for a block of this height and width: the angle of
+/// the point is 120 degrees, so it is as deep as half the height over the tangent of 60 degrees (about
+/// 0.29 of the height), and at most half the width of a block narrower than that.
+fn hexagon_point(width: f32, height: f32) -> f32 {
+    (height / 2.0 / HEXAGON_HALF_ANGLE_TAN).min(width / 2.0)
+}
+
+/// The tangent of half the angle of the point of a hexagon (120 degrees, so half of it is 60).
+const HEXAGON_HALF_ANGLE_TAN: f32 = 1.732_050_8;
+
+/// The points of the outline of a block: a rectangle, or a hexagon with a point at each end whose angle
+/// is 120 degrees.
+fn block_path(outline: BlockOutline, x0: f32, top: f32, width: f32, height: f32) -> Path {
+    match outline {
+        BlockOutline::Rectangle => Path::rectangle(Point::new(x0, top), Size::new(width, height)),
+        BlockOutline::Hexagon => {
+            let point = hexagon_point(width, height);
+            let (x1, mid, bottom) = (x0 + width, top + height / 2.0, top + height);
+            Path::new(|b| {
+                b.move_to(Point::new(x0, mid));
+                b.line_to(Point::new(x0 + point, top));
+                b.line_to(Point::new(x1 - point, top));
+                b.line_to(Point::new(x1, mid));
+                b.line_to(Point::new(x1 - point, bottom));
+                b.line_to(Point::new(x0 + point, bottom));
+                b.close();
+            })
+        }
+    }
+}
+
+/// The text of a block that fits in `room` pixels: the full one, else the shorter forms of it, the
+/// longest first (`MOSI: 0x9F`, then `0x9F`, then `9F`); `None` if not even the shortest fits.
+#[must_use]
+pub fn fitting_text(
+    localizer: &la_i18n::Localizer,
+    text: &la_decoders::model::Text,
+    room: f32,
+) -> Option<String> {
+    let full = annotation_text(localizer, text);
+    block_label(&full, room).or_else(|| {
+        annotation_text_fallbacks(localizer, text)
+            .iter()
+            .find_map(|short| block_label(short, room))
+    })
+}
+
+/// The room a text has in a block: the whole width of a rectangle, and that less the two points of a
+/// hexagon (the text sits in the straight middle).
+fn text_room(outline: BlockOutline, width: f32, height: f32) -> f32 {
+    match outline {
+        BlockOutline::Rectangle => width,
+        BlockOutline::Hexagon => (width - 2.0 * hexagon_point(width, height)).max(0.0),
+    }
+}
+
 fn draw_block(
     frame: &mut Frame,
     cell: &SpanCell,
@@ -300,7 +360,11 @@ fn draw_block(
     placement: Placement,
     look: &Look<'_>,
 ) {
-    let Placement { right_limit, .. } = placement;
+    let Placement {
+        right_limit,
+        outline,
+        ..
+    } = placement;
     let x0 = GUTTER + cell.x0 as f32 * scale;
     let x1 = GUTTER + cell.x1 as f32 * scale;
     let x1 = right_limit.map_or(x1, |limit| x1.min(limit.max(x0)));
@@ -310,10 +374,10 @@ fn draw_block(
         .style
         .colour
         .map_or(text_colour, |index| look.variant.annotation(index));
-    frame.fill_rectangle(Point::new(x0, top), Size::new(width, height), fill);
-    let outline = Path::rectangle(Point::new(x0, top), Size::new(width, height));
+    let path = block_path(outline, x0, top, width, height);
+    frame.fill(&path, fill);
     frame.stroke(
-        &outline,
+        &path,
         Stroke::default()
             .with_color(Color {
                 a: if cell.error { 1.0 } else { 0.35 },
@@ -321,12 +385,8 @@ fn draw_block(
             })
             .with_width(if cell.error { 2.0 } else { 1.0 }),
     );
-    let full = annotation_text(look.localizer, &cell.text);
-    let label = block_label(&full, width).or_else(|| {
-        annotation_text_short(look.localizer, &cell.text)
-            .and_then(|short| block_label(&short, width))
-    });
-    if let Some(content) = label {
+    let room = text_room(outline, width, height);
+    if let Some(content) = fitting_text(look.localizer, &cell.text, room) {
         frame.fill_text(Text {
             content,
             position: Point::new(x0 + width / 2.0, top + height / 2.0),
@@ -428,6 +488,7 @@ pub fn draw_lanes(
                         Placement {
                             signal: None,
                             right_limit,
+                            outline: decoder.outline,
                         },
                         look,
                     ),
@@ -440,6 +501,7 @@ pub fn draw_lanes(
                         Placement {
                             signal: None,
                             right_limit,
+                            outline: BlockOutline::Rectangle,
                         },
                         look,
                     ),
@@ -516,6 +578,7 @@ pub fn draw_overlays(
                     Placement {
                         signal,
                         right_limit: None,
+                        outline: BlockOutline::Rectangle,
                     },
                     look,
                 ),
@@ -672,6 +735,69 @@ pub fn hit_test(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn spi_word(key: &'static str) -> la_decoders::model::Text {
+        la_decoders::model::Text::Message {
+            key,
+            args: vec!["0x9F".to_owned(), "9F".to_owned()],
+        }
+    }
+
+    /// The width of a block that has room for `characters` characters.
+    fn room_for(characters: usize) -> f32 {
+        characters as f32 * CHAR_WIDTH + 2.0 * BLOCK_PADDING
+    }
+
+    #[test]
+    fn a_word_block_shows_the_longest_form_of_its_text_that_fits() {
+        let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
+        for (key, name) in [
+            ("ann-spi-word-mosi-full", "MOSI"),
+            ("ann-spi-word-miso-full", "MISO"),
+        ] {
+            let text = spi_word(key);
+            let shown = |room: f32| {
+                fitting_text(&localizer, &text, room)
+                    .map(|t| t.replace(['\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}'], ""))
+            };
+            // `MOSI: 0x9F` has 10 characters, `0x9F` 4, `9F` 2.
+            assert_eq!(
+                shown(room_for(10)).as_deref(),
+                Some(format!("{name}: 0x9F").as_str())
+            );
+            assert_eq!(shown(room_for(9)).as_deref(), Some("0x9F"));
+            assert_eq!(shown(room_for(4)).as_deref(), Some("0x9F"));
+            assert_eq!(shown(room_for(3)).as_deref(), Some("9F"));
+            assert_eq!(shown(room_for(2)).as_deref(), Some("9F"));
+            // Not even the digits fit: no text at all, never a cut one.
+            assert_eq!(shown(room_for(1)), None);
+        }
+    }
+
+    #[test]
+    fn a_text_without_shorter_forms_is_shown_whole_or_not_at_all() {
+        let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
+        let text = la_decoders::model::Text::Message {
+            key: "ann-spi-error-gap",
+            args: Vec::new(),
+        };
+        assert!(fitting_text(&localizer, &text, 400.0).is_some());
+        assert_eq!(fitting_text(&localizer, &text, 20.0), None);
+    }
+
+    #[test]
+    fn a_hexagon_has_points_of_120_degrees_and_leaves_the_text_less_room_than_a_rectangle() {
+        // A block 100 pixels wide and 20 high: the points are 20 / 2 / tan(60 degrees) deep, 5.77 pixels.
+        let point = 10.0 / 3.0_f32.sqrt();
+        assert!((hexagon_point(100.0, 20.0) - point).abs() < 1e-3);
+        assert!((text_room(BlockOutline::Rectangle, 100.0, 20.0) - 100.0).abs() < f32::EPSILON);
+        assert!(
+            (text_room(BlockOutline::Hexagon, 100.0, 20.0) - (100.0 - 2.0 * point)).abs() < 1e-3
+        );
+        // A block narrower than its two points has no room, and the room is never negative.
+        assert!(text_room(BlockOutline::Hexagon, 5.0, 20.0).abs() < f32::EPSILON);
+        assert!(text_room(BlockOutline::Hexagon, 0.0, 20.0).abs() < f32::EPSILON);
+    }
 
     #[test]
     fn a_text_that_fits_is_drawn_whole() {
