@@ -262,6 +262,11 @@ fn four_stuck_workers_reach_the_refusal_threshold() {
     testing::hold_stuck_decoders();
     let capture = capture();
     let reader = capture.reader();
+    // A worker of an earlier test may still be on its way out: count from when none is.
+    let settling = Instant::now();
+    while stuck_workers() > 0 && settling.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let base = stuck_workers();
     let deadlines = Deadlines {
         chunk: Duration::from_millis(100),
