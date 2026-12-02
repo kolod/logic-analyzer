@@ -8,6 +8,9 @@
   "decode_throughput": {
     "microseconds_per_million_samples": 1857.0
   },
+  "decode_uart": {
+    "microseconds_per_million_samples": 9152.0
+  },
   "store_insert": {
     "in_order_ns": 262.0,
     "nearly_ns": 331.0,

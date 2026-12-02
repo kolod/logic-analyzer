@@ -472,6 +472,62 @@ ann-spi-enable-end = Frame end
 # Overlay on the clock: the edge at which the data lines are read.
 ann-spi-clock-sample = Bit read
 
+decoder-uart-name = UART
+decoder-uart-description = Reads a serial line (one wire, no clock): the frames of start bit, data, parity and stop bits at the baud rate you give, with the byte of each.
+decoder-uart-signal-line = Line
+decoder-uart-option-baud = Baud rate
+decoder-uart-option-data-bits = Data bits (5 to 9)
+decoder-uart-option-parity = Parity
+decoder-uart-option-stop-bits = Stop bits
+decoder-uart-option-order = Bit order
+decoder-uart-option-invert = Signal inverted
+decoder-uart-option-mode = Mode
+decoder-uart-choice-parity-none = None
+decoder-uart-choice-parity-even = Even
+decoder-uart-choice-parity-odd = Odd
+decoder-uart-choice-parity-mark = Mark (always 1)
+decoder-uart-choice-parity-space = Space (always 0)
+decoder-uart-choice-stop-1 = 1 stop bit
+decoder-uart-choice-stop-1-5 = 1.5 stop bits
+decoder-uart-choice-stop-2 = 2 stop bits
+decoder-uart-choice-order-lsb = Least significant bit first
+decoder-uart-choice-order-msb = Most significant bit first
+decoder-uart-choice-mode-normal = Normal
+decoder-uart-choice-mode-address-msb0 = Address when the most significant bit is 0
+decoder-uart-choice-mode-address-msb1 = Address when the most significant bit is 1
+# Annotation: a frame (byte) whose value is a printable character, longest form: $value is the value with its 0x, such as 0x48; $third the quoted character, 'H'. The shorter forms of the same block are the key without -full and the key with -bare ($second, the digits alone) and are used when this one does not fit.
+ann-uart-char-full = { $value } { $third }
+ann-uart-char = { $value }
+ann-uart-char-bare = { $second }
+# Annotation: a frame (byte) that has no printable character, longest form: $value with its 0x; shorter forms as for the character.
+ann-uart-byte-full = { $value }
+ann-uart-byte = { $value }
+ann-uart-byte-bare = { $second }
+# Annotation: an address frame of a link that marks addresses, longest form: $value is the address with its 0x; the high bit that marks it is not part of it.
+ann-uart-address-full = Address { $value }
+ann-uart-address = { $value }
+ann-uart-address-bare = { $second }
+# Annotation: a data frame of a link that marks addresses, longest form.
+ann-uart-data-full = Data { $value }
+ann-uart-data = { $value }
+ann-uart-data-bare = { $second }
+# Annotation (error): the line was held at the start level for a whole frame or more.
+ann-uart-break = Break
+# Annotation: a frame that the capture ended inside, or that lost samples.
+ann-uart-incomplete = Incomplete frame
+# Annotation (error): the parity bit did not match the data.
+ann-uart-error-parity = Parity error
+# Annotation (error): the stop bit was not at the stop level, usually a wrong baud rate or setup.
+ann-uart-error-framing = Framing error
+# Annotation (error): the baud rate leaves fewer than three samples to a bit at the sample rate of the capture, so nothing is read.
+ann-uart-error-baud-too-high = The baud rate is too high for the sample rate of the capture
+# Annotation (error): positions of the capture were lost here.
+ann-uart-error-gap = Samples lost here
+# Overlay on the line: a frame begins (the edge of the start bit).
+ann-uart-start = Start
+# Overlay on the line: the instant at which a bit is read, the middle of the bit.
+ann-uart-bit-read = Bit read
+
 ### Decoders: menu, panel and the selected annotation
 menu-decoders = Decoders
 menu-decoders-add = Add decoder

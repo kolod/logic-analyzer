@@ -268,6 +268,38 @@ follow one another across the pauses of the clock, so a glitch of the clock shif
   and the word size of that decoder, and each decoder shows only the frames sent to its device. Tick **Plant deliberate errors in the simulated
   signals** to get cut-short words and a clock that is not idle. The same seed gives the same traffic.
 
+### Decoding UART
+
+Choose **UART** in the list, then choose the channel of the **Line**: the one wire that carries the
+serial data (there is no clock; the decoder counts time from the baud rate you give). The capture must be
+sampled at three times the baud rate at least, and ten times is better: at a lower rate the decoder says so
+and reads nothing.
+
+- **The lane** has one row of hexagonal blocks, one for each **frame**, with the byte read from it: its
+  value in hexadecimal and, when it is printable, the character (`0x48 'H'`). When the text does not fit,
+  the character is left out, then the `0x`, and when even that does not fit the block has no text; zoom in
+  and it appears. A frame is read only when the line has been idle for a bit time before its start edge,
+  so the decoder does not take the middle of a frame for the start of another.
+- **On the signal** a dot marks the start edge of every frame and an arrow marks each instant a bit was
+  read (the middle of every bit, the start bit included).
+- **The settings** are the ones the device you read has: **Baud rate** (1 to 100,000,000; 9600 by
+  default), **Data bits** (5 to 9, 8 by default), **Parity** (none, even, odd, mark or space), **Stop bits**
+  (1, 1.5 or 2), **Bit order** (least or most significant bit first), **Signal inverted** (for a line that
+  idles low, as RS-232 levels do) and the **Mode**. In the two **address** modes the top data bit is a flag
+  that tells an address from data (`Address 0x05`, `Data 0x41`; the flag is not part of the value shown),
+  as in 9-bit multiprocessor links; the normal mode shows every bit as data. If the bytes come out wrong,
+  the usual cause is the baud rate, the number of data bits or the polarity. Changing a setting decodes
+  again; the old results stay, marked outdated, until the new ones replace them.
+- **Errors**, in red: a **parity error** (the value is still shown, with a mark at the parity bit), a
+  **framing error** (the stop bit was not at the idle level; a mark at the stop bit), and a **break**
+  (the line held at the start level for the whole frame and its stop time, which is no byte). A frame
+  that is not finished when the capture ends or where samples were lost is drawn grey, as incomplete; it is
+  not an error.
+- **Without hardware.** With the simulated device, a UART channel carries valid frames, one to three
+  at a time with pauses between, with random bytes and the settings you gave. Tick **Plant deliberate errors in the simulated
+  signals** to get wrong parity bits, wrong stop bits and breaks. The same seed gives the same traffic. If
+  two UART decoders share a channel they read the same signal, made from the first one's settings.
+
 A decoder that fails never harms anything else: its block says what happened and what to do, the
 results it had found before the failure stay (marked incomplete), the other decoders and the capture
 are untouched, and it runs again by itself when you change a channel or an option. **Cancel** stops a running pass. A decoder that does

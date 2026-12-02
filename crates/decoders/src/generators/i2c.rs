@@ -528,7 +528,7 @@ pub fn claim(setup: &Setup) -> Option<Claim> {
     let setup = setup.clone();
     Some(Claim {
         channels: claimed_channels(&setup),
-        make: Arc::new(move |seed| {
+        make: Arc::new(move |seed, _sample_rate_hz| {
             source(&setup, seed).map(|s| Box::new(s) as Box<dyn SignalSource>)
         }),
     })

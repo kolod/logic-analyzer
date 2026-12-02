@@ -61,6 +61,12 @@ impl Registry {
         ) {
             tracing::error!(code = e.code(), "a built-in decoder was not registered");
         }
+        if let Err(e) = registry.register_decoder(
+            &crate::decoders::uart::DESCRIPTOR,
+            crate::decoders::uart::create,
+        ) {
+            tracing::error!(code = e.code(), "a built-in decoder was not registered");
+        }
         registry.generators.push((
             crate::decoders::clocked_bits::ID,
             crate::generators::clocked_bits::claim,
@@ -71,6 +77,9 @@ impl Registry {
         registry
             .group_generators
             .push((crate::decoders::spi::ID, crate::generators::spi::claims));
+        registry
+            .group_generators
+            .push((crate::decoders::uart::ID, crate::generators::uart::claims));
         registry
     }
 

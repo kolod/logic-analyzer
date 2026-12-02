@@ -427,7 +427,7 @@ pub fn claims(setups: &[Setup]) -> Vec<Claim> {
             let channels = Bus::new(&members.iter().collect::<Vec<_>>(), clk, 0)?.channel_mask();
             Some(Claim {
                 channels,
-                make: Arc::new(move |seed| {
+                make: Arc::new(move |seed, _sample_rate_hz| {
                     bus_source(&members, clk, seed).map(|s| Box::new(s) as Box<dyn SignalSource>)
                 }),
             })

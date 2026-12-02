@@ -44,6 +44,7 @@ fn every_message_of_every_language_formats_without_a_problem() {
             .trusted("value", "1")
             .trusted("first", "1")
             .trusted("second", "2")
+            .trusted("third", "3")
             .trusted("used", "1")
             .trusted("limit", "2")
             .uint("min", 1)
