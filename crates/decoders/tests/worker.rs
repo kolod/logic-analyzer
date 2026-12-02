@@ -57,7 +57,7 @@ fn spec(run: Box<dyn Run>, capture: &la_storage::Capture, chunk: ChunkLimits) ->
         budget: Budget::new(1 << 30),
         deadlines: la_decoders::run::Deadlines::default(),
         output: la_decoders::stack::ItemStream::new(),
-        input: None,
+        inputs: Vec::new(),
     }
 }
 

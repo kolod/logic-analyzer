@@ -1,6 +1,6 @@
 # Decoder API
 
-Version: 1.3
+Version: 1.4
 
 This is the authoritative description of the contract between the decoder framework (`la-decoders`)
 and a decoder (constitution Principle IX). Its constant `la_decoders::DECODER_API_VERSION` and the
@@ -71,7 +71,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `name`, `description` | static message keys |
 | `signals` | at most 16 `Signal { role, label, required, may_share }`; roles are identifiers, unique |
 | `options` | at most 16 `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean` |
-| `input` | `Input::Signals` (reads channels) or `Input::Items(kind)` (reads the output of another instance; has no signals) |
+| `input` | `Input::Signals` (reads channels), `Input::Items(kind)` (reads the output of another instance; has no signals) or `Input::ItemRoles { kind, roles }` (1.4: reads the output of up to four instances, one for each named role `InputRole { role, label }`; has no signals; see "Decoders that read several decoders") |
 | `outputs` | the item kinds it produces |
 | `generator` | whether a generator exists for it |
 | `lane_rows` | the rows of spans and marks of its lane, 1 to 3 (1.2); 3 packs its annotations as before, 2 is for a decoder that draws blocks of the two bands |
@@ -124,11 +124,11 @@ fits.
 
 An **annotation** has a kind (`Range { start, end }` with `start <= end`, `Point { at }` or
 `Edge { at, rising }`), a target (`Lane` or an overlay on `Channel(c)`), a style (an optional colour 0 to 7
-and a shape), a text (`Message { key, args }` with at most 4 arguments of at most 64 bytes, or `Literal` of at
+and a shape), a text (`Message { key, args }` with at most 4 arguments of at most 256 bytes, or `Literal` of at
 most 256 bytes) and an error flag. A mark on a signal (an overlay) is drawn centred in the lane of its
 channel; the arrow of an edge is always in the colour of that signal, and any other mark is too unless
 the decoder names a colour, so a decoder need not know about the colours the user chose. An **item** has a kind the decoder declared, a span, a payload (an
-integer, at most 64 bytes of bytes or text) and an error flag; the `end` of items never decreases.
+integer, at most 264 bytes of bytes or text) and an error flag; the `end` of items never decreases.
 
 Everything written is sanitized (control, bidirectional and invisible characters removed) and validated
 against the capture (positions inside it, ordered ranges, an existing channel, a style from the fixed
@@ -207,6 +207,30 @@ rate cannot show the signal (a baud rate too high for it). A generator that does
 it. `generators::uart` is the reference: its signal is a pure function of the position, the seed and the
 rate.
 
+## Decoders that read several decoders (1.4)
+
+A decoder with `Input::ItemRoles { kind, roles }` reads the items of kind `kind` of one instance for each of its
+roles (the Modbus RTU decoder reads the UART decoder of the master as `tx` and that of the slave as `rx`). Each
+role is optional and at least one must be given for a setup to be complete.
+
+- **The setup** keeps them in `Setup::inputs` (role to instance); `Setup::below()` lists the instances an
+  instance reads, whatever its input, and the stack rules (a chain is at most four deep along its longest branch,
+  no cycle, a decoder that others read is removed only after asking) use it. `source` stays `Capture` and unused.
+  The same instance may be given for two roles; the host then passes it once, and the decoder sees one input.
+- **The merged input** (`stack::ItemInput`): the streams are merged by `(end, start, role index)`; an item is
+  given only when its end is at or below the lowest watermark of the streams that are still going (a stream that
+  has ended and been read to the end holds no one back). `process_items` gets an `ItemChunk` with the items,
+  `from` (the index of the role of each item, all 0 for one input), the watermark `covered` and the
+  `sample_rate_hz` of the capture. A decoder that holds work back says so in `final_through`, which is honoured
+  for items as it is for signals.
+- **The section `DECO`** is written as version 1 unless an instance has inputs; then a record has flag bit 1 and
+  an inputs block, and the payload is version 2. A version 1 reader sees version 2 as newer.
+- **The generator** of such a decoder is registered with `Registry::register_stacked_generator`: it is given the
+  setup and all the setups, and its claim takes the place of the claims of the generators of the instances it
+  reads where they cover the same channels.
+- **Items** may now carry a payload of up to 264 bytes, and a message argument may be up to 256 bytes (a list of
+  values; the lane shows the longest form of a text that fits its block).
+
 ## Registering a decoder
 
 Registering a descriptor (and its `create` and generator) in the registry (`registry::Registry`) is all
@@ -232,7 +256,7 @@ depend on how many annotations the store holds.
 
 ## Versioning
 
-`DECODER_API_VERSION` is `1.3` (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor fields `needs_one_of` and `block_outline`). Adding an optional capability that existing decoders can ignore is a
+`DECODER_API_VERSION` is `1.4` (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor fields `needs_one_of` and `block_outline`; 1.4 added `Input::ItemRoles`, several item inputs of one decoder). Adding an optional capability that existing decoders can ignore is a
 minor version; changing the meaning of a call, a chunk guarantee or a limit is a major version and
 requires every built-in decoder to be updated in the same merge. Each decoder has its own `version`
 (the descriptor field) for its saved options.

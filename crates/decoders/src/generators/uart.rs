@@ -90,11 +90,99 @@ pub struct Params {
 
 /// One frame of a burst as it is sent.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-struct FrameSpec {
+pub struct FrameSpec {
     /// The data bits as sent, with the address flag where the mode has one.
-    value: u16,
-    bad_parity: bool,
-    bad_stop: bool,
+    pub value: u16,
+    /// Send the parity bit wrong.
+    pub bad_parity: bool,
+    /// Send the stop bit at the start level.
+    pub bad_stop: bool,
+}
+
+/// Draws UART frames of chosen bytes on a line: the one definition of what a frame looks like, shared by
+/// the generator of this decoder and the generators of the decoders above it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Framer {
+    /// The settings of the line.
+    pub settings: Settings,
+    /// The sample rate in hertz.
+    pub rate: u64,
+}
+
+impl Framer {
+    /// A framer for these settings at this sample rate.
+    #[must_use]
+    pub fn new(settings: Settings, rate: u64) -> Self {
+        Self { settings, rate }
+    }
+
+    /// The half bits of a frame.
+    #[must_use]
+    pub fn halves(&self) -> u64 {
+        self.settings.frame_halves()
+    }
+
+    /// The samples that `halves` half bits take, rounded down.
+    #[must_use]
+    pub fn samples_down(&self, halves: u64) -> u64 {
+        (u128::from(halves) * u128::from(self.rate) / (2 * u128::from(self.settings.baud).max(1)))
+            as u64
+    }
+
+    /// The samples that `halves` half bits take, rounded up.
+    #[must_use]
+    pub fn samples_up(&self, halves: u64) -> u64 {
+        (u128::from(halves) * u128::from(self.rate))
+            .div_ceil(2 * u128::from(self.settings.baud).max(1)) as u64
+    }
+
+    /// The half bit that the sample `offset` samples after the origin lies in.
+    #[must_use]
+    pub fn half_at(&self, offset: u64) -> u64 {
+        (u128::from(offset) * 2 * u128::from(self.settings.baud) / u128::from(self.rate.max(1)))
+            as u64
+    }
+
+    /// The logical level (idle is `true`) of a run of frames laid end to end from the half bit
+    /// `first_half`, at the half bit `half`; idle outside them.
+    #[must_use]
+    pub fn level(&self, frames: &[FrameSpec], first_half: u64, half: u64) -> bool {
+        let h = self.halves().max(1);
+        let c = self.settings;
+        if half < first_half {
+            return true;
+        }
+        let rel = half - first_half;
+        let Some(spec) = usize::try_from(rel / h).ok().and_then(|j| frames.get(j)) else {
+            return true;
+        };
+        let hf = rel % h;
+        let data_end = 2 + 2 * u64::from(c.data_bits);
+        let parity_end = data_end + if c.parity == Parity::None { 0 } else { 2 };
+        if hf < 2 {
+            return false;
+        }
+        if hf < data_end {
+            let i = (hf - 2) / 2;
+            let place = if c.msb_first {
+                u64::from(c.data_bits) - 1 - i
+            } else {
+                i
+            };
+            return spec.value >> place & 1 == 1;
+        }
+        if hf < parity_end {
+            let ones = spec.value.count_ones();
+            let parity = match c.parity {
+                Parity::Even => ones % 2 == 1,
+                Parity::Odd => ones % 2 == 0,
+                Parity::Mark => true,
+                Parity::Space | Parity::None => false,
+            };
+            return parity != spec.bad_parity;
+        }
+        !spec.bad_stop
+    }
 }
 
 /// What a slot holds.
@@ -213,46 +301,12 @@ impl Params {
 
     /// The logical level of the line (idle is 1) at the half bit `half` of a slot.
     fn logical(&self, slot: &Slot, half: u64) -> bool {
-        let h = self.halves();
-        let c = self.settings;
         if slot.is_break {
+            let h = self.halves();
             return !(half >= slot.start && half < slot.start + h + BREAK_EXTRA_HALVES);
         }
-        if half < slot.start {
-            return true;
-        }
-        let rel = half - slot.start;
-        let j = (rel / h) as usize;
-        if j >= slot.count {
-            return true;
-        }
-        let spec = slot.frames[j];
-        let hf = rel % h;
-        let data_end = 2 + 2 * u64::from(c.data_bits);
-        let parity_end = data_end + if c.parity == Parity::None { 0 } else { 2 };
-        if hf < 2 {
-            return false;
-        }
-        if hf < data_end {
-            let i = (hf - 2) / 2;
-            let place = if c.msb_first {
-                u64::from(c.data_bits) - 1 - i
-            } else {
-                i
-            };
-            return spec.value >> place & 1 == 1;
-        }
-        if hf < parity_end {
-            let ones = spec.value.count_ones();
-            let parity = match c.parity {
-                Parity::Even => ones % 2 == 1,
-                Parity::Odd => ones % 2 == 0,
-                Parity::Mark => true,
-                Parity::Space | Parity::None => false,
-            };
-            return parity != spec.bad_parity;
-        }
-        !spec.bad_stop
+        let count = slot.count.min(slot.frames.len());
+        Framer::new(self.settings, self.rate).level(&slot.frames[..count], slot.start, half)
     }
 
     /// The sample at `position` as a word with a bit for the channel.

@@ -49,8 +49,11 @@ pub struct Setup {
     pub decoder: String,
     /// The instance name (empty means the localized default of the decoder).
     pub name: String,
-    /// Where it reads from.
+    /// Where it reads from (a decoder with a single item input; `Capture` for the others).
     pub source: Source,
+    /// The instances a decoder with several item inputs reads, by role (decoder API 1.4); empty for
+    /// every other decoder.
+    pub inputs: BTreeMap<String, InstanceId>,
     /// The channel of each signal role; a role without an entry has no channel.
     pub channels: BTreeMap<String, u8>,
     /// The value of each option; a missing option takes its default.
@@ -70,11 +73,28 @@ impl Setup {
             decoder: decoder.into(),
             name: String::new(),
             source: Source::Capture,
+            inputs: BTreeMap::new(),
             channels: BTreeMap::new(),
             options: BTreeMap::new(),
             lane_visible: true,
             generator: BTreeMap::new(),
         }
+    }
+
+    /// The instances this one reads: the `source` instance, or the distinct instances of `inputs` in
+    /// role order; empty for a decoder that reads the capture.
+    #[must_use]
+    pub fn below(&self) -> Vec<InstanceId> {
+        let mut found: Vec<InstanceId> = Vec::new();
+        if let Source::Instance(id) = self.source {
+            found.push(id);
+        }
+        for id in self.inputs.values() {
+            if !found.contains(id) {
+                found.push(*id);
+            }
+        }
+        found
     }
 
     /// The value of an option: the chosen one, or the default of the descriptor.
@@ -149,7 +169,7 @@ impl Setup {
         }
         self.validate_channels(descriptor, channels, complete)?;
         self.validate_options(descriptor)?;
-        self.validate_source(registry, descriptor, &others)
+        self.validate_source(registry, descriptor, &others, complete)
     }
 
     fn validate_channels(
@@ -232,56 +252,120 @@ impl Setup {
         registry: &Registry,
         descriptor: &Descriptor,
         others: &[&Setup],
+        complete: bool,
     ) -> Result<(), Error> {
         let find = |id: InstanceId| others.iter().copied().find(|o| o.instance == id);
+        let produces = |lower: &Setup, kind: &str| {
+            registry
+                .get(&lower.decoder)
+                .is_some_and(|d| d.outputs.contains(&kind))
+        };
         match (descriptor.input, self.source) {
-            (Input::Signals, Source::Capture) => Ok(()),
-            (Input::Signals, Source::Instance(_)) => Err(error::stack_incompatible(
-                "source: this decoder reads channels, not another decoder",
-            )),
-            (Input::Items(_), Source::Capture) => Err(error::stack_incompatible(
-                "source: this decoder reads another decoder, not channels",
-            )),
+            (Input::Signals, Source::Capture) => return self.no_inputs(),
+            (Input::Signals, Source::Instance(_)) => {
+                return Err(error::stack_incompatible(
+                    "source: this decoder reads channels, not another decoder",
+                ));
+            }
+            (Input::Items(_), Source::Capture) => {
+                return Err(error::stack_incompatible(
+                    "source: this decoder reads another decoder, not channels",
+                ));
+            }
             (Input::Items(kind), Source::Instance(first)) => {
+                self.no_inputs()?;
                 if first == self.instance {
                     return Err(error::stack_cycle("source: an instance cannot read itself"));
                 }
                 let Some(lower) = find(first) else {
                     return Err(refused("source", "the instance does not exist"));
                 };
-                let produces = registry
-                    .get(&lower.decoder)
-                    .is_some_and(|d| d.outputs.contains(&kind));
-                if !produces {
+                if !produces(lower, kind) {
                     return Err(error::stack_incompatible(format!(
                         "source: instance {first} does not produce `{kind}`"
                     )));
                 }
-                // Walk down the chain: reaching this instance again is a cycle.
-                let mut below = 1_usize;
-                let mut current = lower;
-                while let Source::Instance(next) = current.source {
-                    if next == self.instance {
-                        return Err(error::stack_cycle("source: the choice closes a cycle"));
+            }
+            (Input::ItemRoles { .. }, Source::Instance(_)) => {
+                return Err(error::stack_incompatible(
+                    "source: this decoder reads its inputs, not a single source",
+                ));
+            }
+            (Input::ItemRoles { kind, roles }, Source::Capture) => {
+                for (role, id) in &self.inputs {
+                    let setting = format!("inputs.{role}");
+                    if !descriptor.has_input_role(role) {
+                        return Err(refused(&setting, "unknown input"));
                     }
-                    let Some(next_setup) = find(next) else { break };
-                    below = below.saturating_add(1);
-                    if below > others.len() {
-                        return Err(error::stack_cycle("source: the chain loops"));
+                    if *id == self.instance {
+                        return Err(error::stack_cycle(format!(
+                            "{setting}: an instance cannot read itself"
+                        )));
                     }
-                    current = next_setup;
+                    let Some(lower) = find(*id) else {
+                        return Err(refused(&setting, "the instance does not exist"));
+                    };
+                    if !produces(lower, kind) {
+                        return Err(error::stack_incompatible(format!(
+                            "{setting}: instance {id} does not produce `{kind}`"
+                        )));
+                    }
                 }
-                let above = height_above(self.instance, others, 0);
-                let total = below.saturating_add(1).saturating_add(above);
-                if total > MAX_STACK_DEPTH {
-                    return Err(error::stack_too_deep(format!(
-                        "source: the chain would have {total} instances, at most {MAX_STACK_DEPTH}"
-                    )));
+                if complete && self.inputs.is_empty() {
+                    let first = roles.first().map_or("", |r| r.role);
+                    return Err(refused(
+                        &format!("inputs.{first}"),
+                        "an input is required for at least one of the roles",
+                    ));
                 }
-                Ok(())
             }
         }
+        // Walk down every branch: reaching this instance again is a cycle; the longest chain, with
+        // the ones stacked above this instance, is at most `MAX_STACK_DEPTH` deep.
+        let below = height_below(self.instance, self, &find, others.len(), 0)?;
+        let above = height_above(self.instance, others, 0);
+        let total = below.saturating_add(1).saturating_add(above);
+        if total > MAX_STACK_DEPTH {
+            return Err(error::stack_too_deep(format!(
+                "source: the chain would have {total} instances, at most {MAX_STACK_DEPTH}"
+            )));
+        }
+        Ok(())
     }
+
+    fn no_inputs(&self) -> Result<(), Error> {
+        if self.inputs.is_empty() {
+            Ok(())
+        } else {
+            Err(error::stack_incompatible(
+                "inputs: this decoder has no input roles",
+            ))
+        }
+    }
+}
+
+/// How many instances lie below `setup` along the longest branch (0 when it reads none); reaching
+/// `start` again is a cycle.
+fn height_below<'a>(
+    start: InstanceId,
+    setup: &Setup,
+    find: &dyn Fn(InstanceId) -> Option<&'a Setup>,
+    limit: usize,
+    depth: usize,
+) -> Result<usize, Error> {
+    let mut longest = 0;
+    for id in setup.below() {
+        if id == start {
+            return Err(error::stack_cycle("source: the choice closes a cycle"));
+        }
+        if depth > limit {
+            return Err(error::stack_cycle("source: the chain loops"));
+        }
+        let Some(lower) = find(id) else { continue };
+        let height = height_below(start, lower, find, limit, depth.saturating_add(1))?;
+        longest = longest.max(height.saturating_add(1));
+    }
+    Ok(longest)
 }
 
 /// How many instances are stacked above `id` along the longest chain (0 when none).
@@ -291,7 +375,7 @@ fn height_above(id: InstanceId, others: &[&Setup], depth: usize) -> usize {
     }
     others
         .iter()
-        .filter(|o| o.source == Source::Instance(id))
+        .filter(|o| o.below().contains(&id))
         .map(|o| height_above(o.instance, others, depth.saturating_add(1)).saturating_add(1))
         .max()
         .unwrap_or(0)

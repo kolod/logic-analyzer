@@ -476,7 +476,7 @@ fn a_newer_version_gives_an_information_notice_and_is_kept() {
     let path = dir.path().join("a.lasession");
     save(&mut shell, &path);
     let newer = dir.path().join("newer.lasession");
-    let payload = vec![2, 1, 2, 3, 4];
+    let payload = vec![3, 1, 2, 3, 4];
     rewrite(&path, &newer, vec![("DECO", payload.clone())]);
     let mut reopened = open(&dir, &newer);
     assert!(reopened.state().decoders.instances.is_empty());

@@ -89,7 +89,7 @@ fn stacked(setup: &Setup, words: Vec<u32>) -> (Vec<Item>, Vec<(u64, u64, String)
     );
     run_item_pass(
         &mut upper,
-        &stream,
+        &mut la_decoders::stack::ItemInput::new(vec![(0, stream.clone())]),
         &capture.reader(),
         &AtomicBool::new(false),
         &mut || false,

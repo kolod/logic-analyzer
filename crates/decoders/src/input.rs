@@ -52,8 +52,13 @@ pub struct Chunk {
 pub struct ItemChunk {
     /// The items of the kind it reads whose end lies in the chunk, in order.
     pub items: Vec<Item>,
+    /// For each item, the index of the input role it came from (all 0 for a decoder with one
+    /// input); the same length as `items`.
+    pub from: Vec<u8>,
     /// The position up to which the source has finished (its watermark).
     pub covered: u64,
+    /// The sample rate of the capture in hertz.
+    pub sample_rate_hz: u64,
 }
 
 /// Read-only access to the channels assigned to the roles of one instance.

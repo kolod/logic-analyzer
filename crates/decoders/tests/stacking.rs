@@ -39,7 +39,7 @@ fn job(
     setup: Setup,
     reader: &CaptureReader,
     output: ItemStream,
-    input: Option<ItemStream>,
+    inputs: Vec<(u8, ItemStream)>,
 ) -> Job {
     let run = testing::registry().create(&setup).unwrap();
     Job::spawn(JobSpec {
@@ -52,7 +52,7 @@ fn job(
         budget: Budget::new(1 << 30),
         deadlines: Deadlines::default(),
         output,
-        input,
+        inputs,
     })
 }
 
@@ -95,14 +95,14 @@ fn the_upper_decoder_sees_exactly_the_items_of_the_lower_one() {
         testing::setup(&LOWER_BYTES, 1),
         &reader,
         stream.clone(),
-        None,
+        Vec::new(),
     );
     let mut upper = job(
         &UPPER_WORDS,
         testing::setup_above(&UPPER_WORDS, 2, 1),
         &reader,
         ItemStream::new(),
-        Some(stream.clone()),
+        vec![(0, stream.clone())],
     );
     let lower_end = wait(&mut lower);
     let upper_end = wait(&mut upper);
@@ -129,14 +129,14 @@ fn a_fault_below_marks_the_upper_results_incomplete_and_does_not_fail_it() {
         testing::setup(&RETURNS_ERROR, 1),
         &reader,
         stream.clone(),
-        None,
+        Vec::new(),
     );
     let mut upper = job(
         &UPPER_WORDS,
         testing::setup_above(&UPPER_WORDS, 2, 1),
         &reader,
         ItemStream::new(),
-        Some(stream.clone()),
+        vec![(0, stream.clone())],
     );
     assert_eq!(wait(&mut lower).outcome.unwrap_err().code(), error::FAILED);
     let end = wait(&mut upper);
@@ -154,14 +154,14 @@ fn the_upper_decoder_follows_the_watermark_of_a_growing_capture() {
         testing::setup(&LOWER_BYTES, 1),
         &reader,
         stream.clone(),
-        None,
+        Vec::new(),
     );
     let mut upper = job(
         &UPPER_WORDS,
         testing::setup_above(&UPPER_WORDS, 2, 1),
         &reader,
         ItemStream::new(),
-        Some(stream.clone()),
+        vec![(0, stream.clone())],
     );
     std::thread::sleep(Duration::from_millis(100));
     assert!(!upper.is_finished(), "it waits for the capture to end");
@@ -192,14 +192,14 @@ fn a_cancelled_upper_pass_keeps_what_it_has() {
         testing::setup(&LOWER_BYTES, 1),
         &reader,
         stream.clone(),
-        None,
+        Vec::new(),
     );
     let mut upper = job(
         &UPPER_WORDS,
         testing::setup_above(&UPPER_WORDS, 2, 1),
         &reader,
         ItemStream::new(),
-        Some(stream),
+        vec![(0, stream)],
     );
     std::thread::sleep(Duration::from_millis(150));
     upper.cancel();
@@ -270,4 +270,23 @@ fn the_stack_order_puts_every_instance_after_its_source() {
     assert_eq!(dependants(&setups, 5), vec![3, 9]);
     assert_eq!(dependants(&setups, 3), vec![9]);
     assert!(dependants(&setups, 9).is_empty());
+}
+
+#[test]
+fn a_decoder_with_two_inputs_is_ordered_after_both_and_depends_on_both() {
+    use la_decoders::testing::TWO_ROLES;
+    let setups = vec![
+        testing::setup_roles(&TWO_ROLES, 3, &[("a", 1), ("b", 2)]),
+        testing::setup(&LOWER_BYTES, 1),
+        testing::setup(&LOWER_BYTES, 2),
+        testing::setup_above(&UPPER_WORDS, 4, 1),
+    ];
+    let order = stack_order(&setups);
+    let at = |id: u32| order.iter().position(|o| *o == id).unwrap();
+    assert!(at(1) < at(3) && at(2) < at(3) && at(1) < at(4));
+    let mut of_one = dependants(&setups, 1);
+    of_one.sort_unstable();
+    assert_eq!(of_one, vec![3, 4]);
+    assert_eq!(dependants(&setups, 2), vec![3]);
+    assert!(dependants(&setups, 3).is_empty());
 }

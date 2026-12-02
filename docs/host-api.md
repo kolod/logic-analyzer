@@ -1,6 +1,6 @@
 # Host API
 
-Version: 2.6
+Version: 2.7
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -141,6 +141,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
 | | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances are stacked on it the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything above it, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched |
+| | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
 | | `RunDecoder(id)` | starts a new pass of an instance that is not running (finished, cancelled, failed) |
 | | `CancelDecoder(id)` | stops the running pass within a second; what it found is kept and marked incomplete; a decoder that does not stop in time is abandoned (`decoder.not_responding`) |
@@ -346,7 +347,7 @@ enabled channels (`ConfigEdit::Channels`, `ConfigDraft::enabled_channels`) are a
 instead of a 32-bit mask, `Presentation::visible_mask` returns one, and the `VIEW` and `LAYT` sections
 accept up to 160 channels (a file of 32 channels or fewer is written exactly as before). 2.3 adds the settings of a richer capture device: the trigger kinds `Pattern` and `FastPattern`, the edits
 `ConfigEdit::Pattern`, `PreTrigger` and `Bursts`, the fields `pattern`, `pre_trigger_samples` and `bursts` of
-`ConfigDraft` and `Setting::Bursts`. 2.6 adds `SetShowSampleMarks`, `Settings::show_sample_marks` and `la_host::sample_marks`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
+`ConfigDraft` and `Setting::Bursts`. 2.7 adds `SetDecoderInput`, `CatalogueEntry::inputs` and `Shell::decoder_inputs` (decoders with several item inputs). 2.6 adds `SetShowSampleMarks`, `Settings::show_sample_marks` and `la_host::sample_marks`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
 the entries of the Capture menu for them. The only shell in
 the repository was changed in the same merge. Additions of commands or `State` fields that existing shells can ignore
 are minor versions. Removing or changing the meaning of a command, a state field or an invariant is

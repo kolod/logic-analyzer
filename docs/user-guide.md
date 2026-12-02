@@ -300,6 +300,43 @@ and reads nothing.
   signals** to get wrong parity bits, wrong stop bits and breaks. The same seed gives the same traffic. If
   two UART decoders share a channel they read the same signal, made from the first one's settings.
 
+### Decoding Modbus RTU
+
+**Modbus RTU** reads the conversation between a master (a PLC, a gateway, a PC) and its slaves, and it reads it
+from **UART decoders**, not from channels: first add a **UART** decoder for each line you recorded (with the baud
+rate, parity and stop bits of the link: 8 data bits), then add **Modbus RTU** and choose, in its block, the
+**Master line (TX decoder)** and the **Slave line (RX decoder)**. Give both for a link with a line for each
+direction. On a two-wire RS-485 bus, where requests and answers share the wires, give the one UART decoder as
+TX and leave RX at "none": requests and answers come one after the other on that line and are told apart by
+the protocol (an answer has the slave and the function of the request before it and the layout of an answer).
+At least one of the two is needed; without one the decoder says what to choose and does not run.
+
+- **The lane** has one row of hexagonal blocks, one for each **message**, with the slave, the function in words
+  and what it asks or gives: `17: Read Holding Registers, 3 from 107`, `17: 3 registers: 0xAE41 0x5652 0x4340`.
+  Requests are blue and answers green, an **exception** is orange (`17: Function 0x03 failed: Illegal Data
+  Address`), a message that was cut is grey, and anything wrong is red. When the text does not fit, the function
+  alone is shown (`Read Holding Registers`), then `17 · F03`, and then nothing; zoom in and it appears.
+  Functions 1, 2, 3, 4, 5, 6, 15, 16, 22, 23 and 43 are read in their request and their answer; any other
+  function shows its number and the length of its data, and is not an error.
+- **Messages** are the bytes between two silences. The silence is three and a half characters (the character
+  time of the UART decoder), or 1.75 ms when a character takes less than 0.4 ms (above 19200 baud), as the
+  protocol says; set **Silence between messages** to a number of microseconds to use that instead (0 is
+  automatic). A message has at least four bytes and at most 256; its last two bytes are the **check value** (CRC-16).
+- **The settings**: **Silence between messages**, **Verify the check value** (on: a wrong one is an error; off:
+  it is shown as it is) and **Register display** (hexadecimal or decimal).
+- **Errors**, in red, each with a mark where it is: a wrong check value (the value found and the one expected), a
+  message that is too short or too long, a byte with a parity or framing error on the line, a UART break,
+  an answer that does not fit its request (or that came with no request, or the inputs the wrong way round), a
+  frame that is not 8 bits wide, and a request that got **no answer** (marked where the answer should have
+  begun; a request to slave 0, a broadcast, never expects one). A message cut by the end of the capture, by lost
+  samples or by an incomplete UART frame is grey, not an error.
+- **Without hardware.** With the simulated device, the channels of the UART decoders under a Modbus decoder carry
+  valid conversations: a request of a function in common use on the master's line, the answer on the slave's
+  (or both on one line), with correct check values and silences, with random addresses and values, and now and
+  then an exception or a broadcast. Tick **Plant deliberate errors in the simulated signals** to get wrong check
+  values, answers cut short and requests with no answer. The same seed gives the same traffic.
+- **Removing** a UART decoder that a Modbus decoder reads asks first, because the Modbus decoder goes with it.
+
 A decoder that fails never harms anything else: its block says what happened and what to do, the
 results it had found before the failure stay (marked incomplete), the other decoders and the capture
 are untouched, and it runs again by itself when you change a channel or an option. **Cancel** stops a running pass. A decoder that does

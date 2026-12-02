@@ -9,7 +9,7 @@ use la_core::Error;
 use la_decoders::persist::dann::{self, Block};
 use la_decoders::persist::deco::{self, Record};
 use la_decoders::persist::{Rejection, block_of};
-use la_decoders::setup::{Setup, Source};
+use la_decoders::setup::Setup;
 use la_decoders::stack::stack_order;
 use la_session::{Section, SectionTag};
 
@@ -174,9 +174,12 @@ impl Shell {
         let mut all_ids: Vec<u32> = Vec::new();
         for (position, record) in records.into_iter().enumerate() {
             all_ids.push(record.id);
-            let usable = record.parsed.filter(|parsed| match parsed.setup.source {
-                Source::Capture => true,
-                Source::Instance(below) => created.contains(&below),
+            let usable = record.parsed.filter(|parsed| {
+                parsed
+                    .setup
+                    .below()
+                    .iter()
+                    .all(|below| created.contains(below))
             });
             let Some(parsed) = usable else {
                 if !unknown_reported {

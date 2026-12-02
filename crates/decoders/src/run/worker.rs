@@ -17,7 +17,7 @@ use super::{ChunkLimits, Outcome, Pass, Results, Run, Sink, run_item_pass, run_p
 use crate::descriptor::Descriptor;
 use crate::input::SnapshotSource;
 use crate::setup::Setup;
-use crate::stack::ItemStream;
+use crate::stack::{ItemInput, ItemStream};
 use crate::store::{Budget, Limits};
 
 /// How often the worker publishes results while it runs.
@@ -89,8 +89,9 @@ pub struct JobSpec {
     pub deadlines: Deadlines,
     /// Where the items of this pass go (the instances stacked on this one read them).
     pub output: ItemStream,
-    /// The items of the instance below, for a decoder that reads items.
-    pub input: Option<ItemStream>,
+    /// The streams of the instances below, with the index of the input role each one is read as, for
+    /// a decoder that reads items (empty for a decoder that reads signals).
+    pub inputs: Vec<(u8, ItemStream)>,
 }
 
 /// How a pass ended.
@@ -289,7 +290,7 @@ fn work(spec: JobSpec, shared: Arc<Shared>) -> JobEnd {
         budget,
         deadlines: _,
         output,
-        input,
+        inputs,
     } = spec;
     let mut pass = Pass::new(
         descriptor,
@@ -327,16 +328,16 @@ fn work(spec: JobSpec, shared: Arc<Shared>) -> JobEnd {
             std::thread::sleep(rest);
             last_chunk = Instant::now();
         };
-        match &input {
-            Some(stream) => run_item_pass(
+        match inputs {
+            streams if !streams.is_empty() => run_item_pass(
                 &mut pass,
-                stream,
+                &mut ItemInput::new(streams),
                 capture.as_ref(),
                 &shared.cancel,
                 &mut wait,
                 &mut on_chunk,
             ),
-            None => run_pass(
+            _ => run_pass(
                 &mut pass,
                 capture.as_ref(),
                 &chunk_limits,

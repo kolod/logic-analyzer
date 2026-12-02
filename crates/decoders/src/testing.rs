@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use la_core::Error;
 
-use crate::descriptor::{Descriptor, Input, Signal};
+use crate::descriptor::{Descriptor, Input, InputRole, Signal};
 use crate::input::{Chunk, ItemChunk, SignalReader};
 use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target, Text};
 use crate::registry::Registry;
@@ -68,6 +68,27 @@ pub static LOWER_BYTES: Descriptor = Descriptor {
     outputs: &["byte"],
     ..descriptor("test.lower_bytes")
 };
+/// Reads `byte` items of up to two instances (roles `a` and `b`), annotates each with the role it came
+/// from and its number, and emits a `byte` item with the role in its payload: the decoder with two
+/// item inputs of the stacking tests.
+pub static TWO_ROLES: Descriptor = Descriptor {
+    signals: &[],
+    input: Input::ItemRoles {
+        kind: "byte",
+        roles: &[
+            InputRole {
+                role: "a",
+                label: "decoder-test-input-a",
+            },
+            InputRole {
+                role: "b",
+                label: "decoder-test-input-b",
+            },
+        ],
+    },
+    outputs: &["byte"],
+    ..descriptor("test.two_roles")
+};
 /// Reads `byte` items and annotates them in pairs, producing a `word` item for each pair: the upper
 /// decoder of the stacking tests. A byte left over at the end is an error mark.
 pub static UPPER_WORDS: Descriptor = Descriptor {
@@ -84,6 +105,15 @@ pub static I2C_READER: Descriptor = Descriptor {
     input: Input::Items("i2c"),
     outputs: &[],
     ..descriptor("test.i2c_reader")
+};
+/// Reads the `modbus` items of the Modbus RTU decoder and annotates every one with its payload as
+/// hexadecimal text (a trailing `!` marks an item with the error flag): the upper decoder of the Modbus
+/// stacking tests.
+pub static MODBUS_READER: Descriptor = Descriptor {
+    signals: &[],
+    input: Input::Items("modbus"),
+    outputs: &[],
+    ..descriptor("test.modbus_reader")
 };
 /// Counts chunks and emits a range for each: the healthy neighbour of the faulty ones.
 pub static HEALTHY: Descriptor = descriptor("test.healthy");
@@ -107,7 +137,9 @@ enum Kind0 {
     Healthy,
     Lower,
     Upper,
+    Roles,
     I2cReader,
+    ModbusReader,
     Slow,
     ReturnsError,
     Panics,
@@ -154,7 +186,7 @@ impl Run for Fixture {
             end: chunk.end,
         };
         match self.kind {
-            Kind0::Upper | Kind0::I2cReader => {}
+            Kind0::Upper | Kind0::Roles | Kind0::I2cReader | Kind0::ModbusReader => {}
             Kind0::Lower => {
                 sink.emit(Item {
                     kind: "byte",
@@ -255,7 +287,32 @@ impl Run for Fixture {
     }
 
     fn process_items(&mut self, chunk: &ItemChunk, sink: &mut Sink) -> Result<(), DecodeError> {
-        if self.kind == Kind0::I2cReader {
+        if self.kind == Kind0::Roles {
+            for (i, item) in chunk.items.iter().enumerate() {
+                let from = chunk.from.get(i).copied().unwrap_or(0);
+                let number = match item.payload {
+                    Payload::Integer(n) => n,
+                    _ => 0,
+                };
+                sink.annotate(annotation(
+                    Kind::Range {
+                        start: item.start,
+                        end: item.end,
+                    },
+                    Target::Lane,
+                    Text::Literal(format!("{from}:{number}")),
+                ))?;
+                sink.emit(Item {
+                    kind: "byte",
+                    start: item.start,
+                    end: item.end,
+                    payload: Payload::Integer(u64::from(from)),
+                    error: false,
+                })?;
+            }
+            return Ok(());
+        }
+        if matches!(self.kind, Kind0::I2cReader | Kind0::ModbusReader) {
             for item in &chunk.items {
                 let mut text = String::new();
                 if let Payload::Bytes(bytes) = &item.payload {
@@ -336,7 +393,9 @@ create!(create_healthy, Kind0::Healthy);
 create!(create_slow, Kind0::Slow);
 create!(create_lower, Kind0::Lower);
 create!(create_upper, Kind0::Upper);
+create!(create_roles, Kind0::Roles);
 create!(create_i2c_reader, Kind0::I2cReader);
+create!(create_modbus_reader, Kind0::ModbusReader);
 create!(create_returns_error, Kind0::ReturnsError);
 create!(create_panics, Kind0::Panics);
 create!(create_never_returns, Kind0::NeverReturns);
@@ -352,7 +411,9 @@ pub fn fixtures() -> Vec<(&'static Descriptor, crate::registry::Create)> {
         (&SLOW, create_slow),
         (&LOWER_BYTES, create_lower),
         (&UPPER_WORDS, create_upper),
+        (&TWO_ROLES, create_roles),
         (&I2C_READER, create_i2c_reader),
+        (&MODBUS_READER, create_modbus_reader),
         (&RETURNS_ERROR, create_returns_error),
         (&PANICS, create_panics),
         (&NEVER_RETURNS, create_never_returns),
@@ -377,6 +438,16 @@ pub fn registry() -> Registry {
 pub fn setup(descriptor: &Descriptor, instance: u32) -> Setup {
     let mut setup = Setup::new(instance, descriptor.id);
     setup.channels.insert("clock".into(), 0);
+    setup
+}
+
+/// The setup of an instance of a decoder with item roles: each `(role, instance)` of `inputs` is read.
+#[must_use]
+pub fn setup_roles(descriptor: &Descriptor, instance: u32, inputs: &[(&str, u32)]) -> Setup {
+    let mut setup = Setup::new(instance, descriptor.id);
+    for (role, below) in inputs {
+        setup.inputs.insert((*role).to_owned(), *below);
+    }
     setup
 }
 

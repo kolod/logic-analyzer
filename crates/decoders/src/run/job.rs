@@ -12,7 +12,7 @@ use crate::error;
 use crate::input::{Chunk, ItemChunk, SignalReader, SnapshotSource};
 use crate::model::Bounds;
 use crate::setup::Setup;
-use crate::stack::ItemStream;
+use crate::stack::ItemInput;
 use crate::store::Full;
 
 /// The default most edges in one chunk.
@@ -240,29 +240,29 @@ const ITEMS_PER_CHUNK: usize = 4_096;
 /// `decoder.failed` if the decoder returned an error.
 pub fn run_item_pass(
     pass: &mut Pass,
-    stream: &ItemStream,
+    input: &mut ItemInput,
     capture: &dyn SnapshotSource,
     cancel: &AtomicBool,
     wait: &mut dyn FnMut() -> bool,
     on_chunk: &mut dyn FnMut(u64, &mut Sink),
 ) -> Result<Outcome, Error> {
-    let mut next = 0_usize;
     loop {
         let snapshot = capture.snapshot();
         if cancel.load(Ordering::Acquire) {
             pass.finish(&snapshot, End::Cut)?;
             return Ok(Outcome::Cancelled);
         }
-        let read = stream.read(next, ITEMS_PER_CHUNK);
+        let read = input.read(ITEMS_PER_CHUNK);
         if !read.items.is_empty() || read.covered > pass.position {
             pass.sink.set_bounds(Bounds {
                 length: snapshot.length(),
                 channels: snapshot.channels(),
             });
-            let count = read.items.len();
             let chunk = ItemChunk {
                 items: read.items,
+                from: read.from,
                 covered: read.covered,
+                sample_rate_hz: snapshot.sample_rate_hz(),
             };
             let result = pass.run.process_items(&chunk, &mut pass.sink);
             if let Some(full) = pass.sink.full() {
@@ -277,10 +277,16 @@ pub fn run_item_pass(
                     pass.descriptor.id, pass.position, e.detail
                 )));
             }
-            next = next.saturating_add(count);
             pass.position = pass.position.max(chunk.covered);
             pass.chunks = pass.chunks.saturating_add(1);
-            pass.sink.set_coverage(pass.position, false);
+            // A decoder that holds work back says how far its output is final (decoder API 1.1).
+            let covered = pass
+                .run
+                .final_through()
+                .map_or(pass.position, |through| through.min(pass.position))
+                .max(pass.reported);
+            pass.reported = covered;
+            pass.sink.set_coverage(covered, false);
             on_chunk(pass.position, &mut pass.sink);
             continue;
         }

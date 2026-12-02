@@ -311,7 +311,7 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
     let ok = |spec: &Spec<'_>| payload(1, &[spec.bytes()]);
     // The version and the framing.
     assert_eq!(rejected(&[0, 0]), "the version is not 1");
-    assert_eq!(rejected(&[2, 0]), "newer");
+    assert_eq!(rejected(&[3, 0]), "newer");
     assert_eq!(rejected(&[]), "payload ends");
     assert_eq!(rejected(&[1, 0x80, 0x00]), "varint is not canonical");
     let mut trailing = ok(&Spec::sample(1));
