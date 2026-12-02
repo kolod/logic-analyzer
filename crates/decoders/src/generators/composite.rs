@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use la_devices::{ChannelSet, RandomSource, SignalSource, SignalSourceFactory};
 
-/// Creates the source of one generator for the seed of the capture.
-pub type MakeSource = Arc<dyn Fn(u64) -> Option<Box<dyn SignalSource>> + Send + Sync>;
+/// Creates the source of one generator for the seed and the sample rate (in hertz) of the capture.
+pub type MakeSource = Arc<dyn Fn(u64, u64) -> Option<Box<dyn SignalSource>> + Send + Sync>;
 
 /// One generator: the channels it fills and how to make its source.
 #[derive(Clone)]
@@ -64,12 +64,7 @@ impl SignalSource for Composite {
 }
 
 impl SignalSourceFactory for CompositeFactory {
-    fn create(
-        &self,
-        enabled: ChannelSet,
-        _sample_rate_hz: u64,
-        seed: u64,
-    ) -> Box<dyn SignalSource> {
+    fn create(&self, enabled: ChannelSet, sample_rate_hz: u64, seed: u64) -> Box<dyn SignalSource> {
         let enabled_mask = enabled.to_u32();
         let claimed = self.claims.iter().fold(0, |mask, c| mask | c.channels);
         // Channels above 31 are never claimed by a generator: they stay random.
@@ -82,7 +77,7 @@ impl SignalSourceFactory for CompositeFactory {
         let parts = self
             .claims
             .iter()
-            .filter_map(|c| (c.make)(seed).map(|source| (c.channels, source)))
+            .filter_map(|c| (c.make)(seed, sample_rate_hz).map(|source| (c.channels, source)))
             .collect();
         Box::new(Composite {
             random: RandomSource::new(random_set, seed, self.mean_gap),

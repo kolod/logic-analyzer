@@ -200,6 +200,13 @@ a capture starts on a simulated device. The generator options of an instance are
 a generator reads them with the meaning "plant errors" and "about one unit of its own content in this
 many", and ignores any other key it does not know.
 
+A claim is made by a function of the capture seed and of the **sample rate** of the capture
+(`MakeSource`: `Fn(seed, sample_rate_hz) -> Option<Box<dyn SignalSource>>`): a generator for a protocol
+whose timing is in hertz, such as a UART, needs the rate to lay its bits out, and returns `None` when the
+rate cannot show the signal (a baud rate too high for it). A generator that does not need the rate ignores
+it. `generators::uart` is the reference: its signal is a pure function of the position, the seed and the
+rate.
+
 ## Registering a decoder
 
 Registering a descriptor (and its `create` and generator) in the registry (`registry::Registry`) is all
