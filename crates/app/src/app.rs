@@ -173,6 +173,8 @@ pub enum Message {
     RemoveMissingRecent,
     /// A source was chosen for a decoder instance (the capture, or another instance).
     DecoderSourcePicked(u32, Choice<Source>),
+    /// An input of a decoder with several item inputs was chosen: the instance, the role, the source.
+    DecoderInputPicked(u32, String, Choice<Option<u32>>),
     /// A decoder was chosen in the list of decoders to add.
     AddDecoderPicked(Choice<String>),
     /// A decoder instance was renamed in the panel.
@@ -1574,6 +1576,11 @@ impl App {
                 id,
                 source: choice.value,
             }),
+            Message::DecoderInputPicked(id, role, choice) => self.run(Command::SetDecoderInput {
+                id,
+                role,
+                source: choice.value,
+            }),
             Message::AddDecoderPicked(choice) => self.run(Command::AddDecoder {
                 decoder: choice.value,
             }),
@@ -2655,7 +2662,12 @@ impl App {
         // The lane is always shown, and a pass runs by itself whenever a channel or an option
         // changes: all that is left to offer is stopping one that runs.
         if !instance.ready {
-            block = block.push(text(self.t("decoder-needs-channels")).size(12));
+            let key = if entry.is_some_and(|e| !e.inputs.is_empty()) {
+                "decoder-needs-inputs"
+            } else {
+                "decoder-needs-channels"
+            };
+            block = block.push(text(self.t(key)).size(12));
         } else if instance.state == InstanceState::Running {
             block = block.push(
                 button(text(self.t("decoder-cancel")).size(12))
@@ -2701,6 +2713,47 @@ impl App {
                     self.t("decoder-source"),
                     pick_list(choices, selected, move |choice| {
                         Message::DecoderSourcePicked(id, choice)
+                    })
+                    .text_size(13)
+                    .width(Fill)
+                    .into(),
+                ));
+            }
+            for input in &entry.inputs {
+                let choices: Vec<Choice<Option<u32>>> = self
+                    .shell
+                    .decoder_inputs(id, &input.role)
+                    .into_iter()
+                    .map(|source| Choice {
+                        value: source,
+                        label: match source {
+                            None => self.t("decoder-input-none"),
+                            Some(other) => state
+                                .decoders
+                                .instance(other)
+                                .map(|i| {
+                                    if i.setup.name.is_empty() {
+                                        state
+                                            .decoders
+                                            .catalogue
+                                            .iter()
+                                            .find(|c| c.id == i.setup.decoder)
+                                            .map_or_else(String::new, |c| c.name.clone())
+                                    } else {
+                                        i.setup.name.clone()
+                                    }
+                                })
+                                .unwrap_or_default(),
+                        },
+                    })
+                    .collect();
+                let current = instance.setup.inputs.get(&input.role).copied();
+                let selected = choices.iter().find(|c| c.value == current).cloned();
+                let role = input.role.clone();
+                block = block.push(labelled(
+                    input.label.clone(),
+                    pick_list(choices, selected, move |choice| {
+                        Message::DecoderInputPicked(id, role.clone(), choice)
                     })
                     .text_size(13)
                     .width(Fill)
@@ -4642,13 +4695,13 @@ mod tests {
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-registered");
-        // The built-in decoders: the sample decoder, I2C, SPI and UART.
-        assert_eq!(app.shell.state().decoders.catalogue.len(), 4);
+        // The built-in decoders: the sample decoder, I2C, SPI, UART and Modbus RTU.
+        assert_eq!(app.shell.state().decoders.catalogue.len(), 5);
         app.shell
             .register_decoder(&ECHO, la_decoders::decoders::clocked_bits::create)
             .unwrap();
         let catalogue = &app.shell.state().decoders.catalogue;
-        assert_eq!(catalogue.len(), 5);
+        assert_eq!(catalogue.len(), 6);
         let echo = catalogue.iter().find(|c| c.id == "test.echo").unwrap();
         // The setup form is built from the descriptor: its signals and options.
         assert_eq!(echo.signals.len(), 2);
@@ -4731,7 +4784,7 @@ mod tests {
             .iter()
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
-        assert_eq!(names.len(), 4);
+        assert_eq!(names.len(), 5);
         assert!(names.iter().any(|(id, _)| id == "spi" || id == "uart"));
         for (id, _) in &names {
             let _ = app.update(Message::MenuToggled(menu));
@@ -5895,6 +5948,81 @@ mod tests {
                 default: 8
             })
         ));
+    }
+
+    #[test]
+    fn picking_an_input_of_a_decoder_with_two_inputs_sets_it_and_the_choices_are_the_uart_decoders()
+    {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-inputs");
+        for decoder in ["uart", "uart", "modbus"] {
+            let _ = app.update(Message::Run(Command::AddDecoder {
+                decoder: decoder.to_owned(),
+            }));
+        }
+        let ids: Vec<u32> = app
+            .shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        let (first, second, modbus) = (ids[0], ids[1], ids[2]);
+        // The decoder lists nothing and the two UART decoders as what its input could read.
+        let choices = app.shell.decoder_inputs(modbus, "tx");
+        assert_eq!(choices, vec![None, Some(first), Some(second)]);
+        // A UART decoder has no input to choose.
+        assert_eq!(app.shell.decoder_inputs(first, "tx"), vec![None]);
+        let inputs = |app: &App| {
+            app.shell
+                .state()
+                .decoders
+                .instance(modbus)
+                .unwrap()
+                .setup
+                .inputs
+                .clone()
+        };
+        let _ = app.update(Message::DecoderInputPicked(
+            modbus,
+            "tx".to_owned(),
+            Choice {
+                value: Some(first),
+                label: String::new(),
+            },
+        ));
+        let _ = app.update(Message::DecoderInputPicked(
+            modbus,
+            "rx".to_owned(),
+            Choice {
+                value: Some(second),
+                label: String::new(),
+            },
+        ));
+        assert_eq!(inputs(&app).get("tx"), Some(&first));
+        assert_eq!(inputs(&app).get("rx"), Some(&second));
+        // A role the decoder does not have is refused and changes nothing.
+        let _ = app.update(Message::DecoderInputPicked(
+            modbus,
+            "zzz".to_owned(),
+            Choice {
+                value: Some(first),
+                label: String::new(),
+            },
+        ));
+        assert_eq!(inputs(&app).len(), 2);
+        let _ = app.update(Message::DecoderInputPicked(
+            modbus,
+            "rx".to_owned(),
+            Choice {
+                value: None,
+                label: String::new(),
+            },
+        ));
+        assert_eq!(inputs(&app).len(), 1);
+        // The panel is drawn (the choosers and the line that says what is missing).
+        let _ = app.view();
     }
 
     #[test]

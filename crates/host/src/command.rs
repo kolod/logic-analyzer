@@ -460,6 +460,15 @@ pub enum Command {
         /// Where it reads from.
         source: Source,
     },
+    /// Sets, or clears with `None`, the instance that one input of a decoder with several item inputs reads.
+    SetDecoderInput {
+        /// The instance.
+        id: u32,
+        /// The input role (`tx`, `rx`).
+        role: String,
+        /// The instance it reads, or none.
+        source: Option<u32>,
+    },
     /// Starts a new pass of an instance that is not running.
     RunDecoder(u32),
     /// Stops the running pass of an instance within a second, keeping its results (incomplete).
@@ -564,6 +573,7 @@ impl Command {
                 | Command::ShowDecoderLane { .. }
                 | Command::RemoveDecoder(_)
                 | Command::StackDecoder { .. }
+                | Command::SetDecoderInput { .. }
                 | Command::RunDecoder(_)
                 | Command::Decide(Decision::Save | Decision::Discard)
         )
@@ -635,6 +645,7 @@ impl Command {
             Command::ShowDecoderLane { .. } => "show_decoder_lane",
             Command::RemoveDecoder(_) => "remove_decoder",
             Command::StackDecoder { .. } => "stack_decoder",
+            Command::SetDecoderInput { .. } => "set_decoder_input",
             Command::RunDecoder(_) => "run_decoder",
             Command::CancelDecoder(_) => "cancel_decoder",
             Command::SetDecoderMemoryLimit(_) => "set_decoder_memory_limit",

@@ -2,6 +2,9 @@
   "decode_i2c": {
     "microseconds_per_million_samples": 25798.0
   },
+  "decode_modbus": {
+    "microseconds_per_million_items": 264154.0
+  },
   "decode_spi": {
     "microseconds_per_million_samples": 20590.0
   },

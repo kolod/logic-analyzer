@@ -163,3 +163,78 @@ fn the_i2c_claim_fills_only_its_two_channels_and_an_incomplete_setup_gives_none(
     setup.channels.remove("sda");
     assert!(i2c::claim(&setup).is_none());
 }
+
+// ---------------------------------------------------------------------------------------------
+// A generator above others (decoder API 1.4, spec 021, research R14).
+// ---------------------------------------------------------------------------------------------
+
+mod stacked {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use la_decoders::generators::composite::Claim;
+    use la_decoders::registry::Registry;
+    use la_decoders::setup::Setup;
+
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn make(setup: &Setup, all: &[Setup]) -> Option<Claim> {
+        CALLS.fetch_add(all.len(), Ordering::SeqCst);
+        // Covers the channels of the instances it reads.
+        let mut channels = 0_u32;
+        for below in setup.below() {
+            let lower = all.iter().find(|s| s.instance == below)?;
+            for channel in lower.channels.values() {
+                channels |= 1 << channel;
+            }
+        }
+        Some(Claim {
+            channels,
+            make: Arc::new(|_, _| None),
+        })
+    }
+
+    fn lower(id: u32, clock: u8, data: u8) -> Setup {
+        let mut setup = Setup::new(id, "sample.clocked_bits");
+        setup.channels.insert("clock".into(), clock);
+        setup.channels.insert("data".into(), data);
+        setup
+    }
+
+    fn registry() -> Registry {
+        let mut registry = Registry::new();
+        registry.register_generator(
+            "sample.clocked_bits",
+            la_decoders::generators::clocked_bits::claim,
+        );
+        registry.register_stacked_generator("test.stacked", make);
+        registry
+    }
+
+    #[test]
+    fn the_stacked_claim_replaces_the_claims_that_cover_its_channels() {
+        let a = lower(1, 0, 1);
+        let b = lower(2, 4, 5);
+        let mut above = Setup::new(3, "test.stacked");
+        above.inputs.insert("a".into(), 1);
+        let all = vec![a, b, above];
+        let claims = registry().claims(&all);
+        let masks: Vec<u32> = claims.iter().map(|c| c.channels).collect();
+        // The decoder on channels 4 and 5 keeps its own claim; the one on 0 and 1 gave way.
+        assert_eq!(masks.len(), 2, "{masks:?}");
+        assert!(masks.contains(&0b11));
+        assert!(masks.contains(&0b11_0000));
+        assert!(CALLS.load(Ordering::SeqCst) >= 3, "it saw all the setups");
+        // The claim of the one on 0 and 1 is the stacked one (its source is none), not the generator's.
+        let stacked = claims.iter().find(|c| c.channels == 0b11).unwrap();
+        assert!((stacked.make)(1, 1_000_000).is_none());
+    }
+
+    #[test]
+    fn without_a_stacked_decoder_the_claims_are_as_before() {
+        let all = vec![lower(1, 0, 1), lower(2, 4, 5)];
+        let claims = registry().claims(&all);
+        assert_eq!(claims.len(), 2);
+        assert!(claims.iter().all(|c| (c.make)(1, 1_000_000).is_some()));
+    }
+}

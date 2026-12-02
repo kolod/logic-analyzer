@@ -14,8 +14,16 @@ use crate::registry::Registry;
 use crate::setup::{MAX_INSTANCES, MAX_NAME_CHARS, MAX_STACK_DEPTH, Setup, Source, Value};
 use crate::text::sanitize;
 
-/// The version of the payload this code reads and writes.
-pub const VERSION: u8 = 1;
+/// The newest version of the payload this code reads. Version 1 is written unless an instance has
+/// item inputs (decoder API 1.4): then a record may have flag bit 1 and an inputs block, and the
+/// payload is version 2.
+pub const VERSION: u8 = 2;
+/// The version that has no item inputs.
+const VERSION_1: u8 = 1;
+/// The flag of a record that has an inputs block.
+const FLAG_INPUTS: u8 = 2;
+/// The most item inputs of an instance.
+const MAX_INPUTS: u64 = 4;
 /// The longest saved instance name, in bytes.
 pub const MAX_NAME_BYTES: u64 = 256;
 /// The longest identifier.
@@ -118,7 +126,15 @@ pub fn encode_instance(setup: &Setup, decoder_version: u16) -> Vec<u8> {
         Source::Capture => 0,
         Source::Instance(id) => u64::from(id).saturating_add(1),
     });
-    w.u8(u8::from(setup.lane_visible));
+    let has_inputs = !setup.inputs.is_empty();
+    w.u8(u8::from(setup.lane_visible) | if has_inputs { FLAG_INPUTS } else { 0 });
+    if has_inputs {
+        w.varint(u64::try_from(setup.inputs.len()).unwrap_or(0));
+        for (role, instance) in &setup.inputs {
+            w.string(role);
+            w.varint(u64::from(*instance).saturating_add(1));
+        }
+    }
     w.varint(u64::try_from(setup.channels.len()).unwrap_or(0));
     for (role, channel) in &setup.channels {
         w.string(role);
@@ -143,12 +159,31 @@ pub fn encode_instance(setup: &Setup, decoder_version: u16) -> Vec<u8> {
 #[must_use]
 pub fn assemble(records: &[Vec<u8>]) -> Vec<u8> {
     let mut w = Writer::new();
-    w.u8(VERSION);
+    w.u8(if records.iter().any(|r| has_inputs_block(r)) {
+        VERSION
+    } else {
+        VERSION_1
+    });
     w.varint(u64::try_from(records.len()).unwrap_or(0));
     for record in records {
         w.record(record);
     }
     w.bytes
+}
+
+/// Whether the content of a record has the flag of an inputs block (a record that cannot be read as far
+/// as its flags byte has none).
+fn has_inputs_block(content: &[u8]) -> bool {
+    let mut r = Reader::new(content);
+    let flags = (|| {
+        r.varint()?;
+        r.string(1, MAX_ID_BYTES)?;
+        r.varint()?;
+        r.string(0, MAX_NAME_BYTES)?;
+        r.varint()?;
+        r.u8()
+    })();
+    flags.is_ok_and(|f| f & FLAG_INPUTS != 0)
 }
 
 /// Reads the payload.
@@ -163,17 +198,29 @@ pub fn decode(bytes: &[u8], context: &Context<'_>) -> Result<Vec<Record>, Reject
     if version > VERSION {
         return Err(Rejection::Newer);
     }
-    if version != VERSION {
+    if version != VERSION && version != VERSION_1 {
         return Err(Rejection::Invalid(Invalid("the version is not 1")));
     }
-    read_records(&mut reader, context).map_err(Rejection::Invalid)
+    let records = read_records(&mut reader, context, version).map_err(Rejection::Invalid)?;
+    // Version 2 is written only when an instance has item inputs, so a payload that says 2 and has none
+    // would not be written back as it was read.
+    if version == VERSION && !records.iter().any(|r| has_inputs_block(&r.raw)) {
+        return Err(Rejection::Invalid(Invalid(
+            "version 2 without an instance that has item inputs",
+        )));
+    }
+    Ok(records)
 }
 
-fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Record>, Invalid> {
+fn read_records(
+    reader: &mut Reader<'_>,
+    context: &Context<'_>,
+    version: u8,
+) -> Result<Vec<Record>, Invalid> {
     let count = reader.bounded(MAX_INSTANCES as u64)?;
     let mut records: Vec<Record> = Vec::new();
-    // For every record read so far, the instance it reads from, to check chains.
-    let mut sources: BTreeMap<u32, Source> = BTreeMap::new();
+    // For every record read so far, the instances it reads from, to check chains.
+    let mut sources: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     for _ in 0..count {
         let raw_reader = reader.record()?;
         let raw = raw_reader.rest().to_vec();
@@ -203,18 +250,47 @@ fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Re
                 Source::Instance(below)
             }
         };
-        let mut depth = 1_usize;
-        let mut current = source;
-        while let Source::Instance(below) = current {
-            depth = depth.saturating_add(1);
-            current = sources.get(&below).copied().unwrap_or(Source::Capture);
-        }
-        if depth > MAX_STACK_DEPTH {
-            return Err(Invalid("a chain is deeper than allowed"));
-        }
         let flags = r.u8()?;
-        if flags & !1 != 0 {
+        let allowed = if version >= VERSION {
+            1 | FLAG_INPUTS
+        } else {
+            1
+        };
+        if flags & !allowed != 0 {
             return Err(Invalid("a reserved bit is set"));
+        }
+        let mut inputs: BTreeMap<String, u32> = BTreeMap::new();
+        if flags & FLAG_INPUTS != 0 {
+            let count = r.bounded(MAX_INPUTS)?;
+            if count == 0 {
+                return Err(Invalid("an inputs block is empty"));
+            }
+            let mut previous: Option<String> = None;
+            for _ in 0..count {
+                let role = identifier(&mut r)?;
+                if previous.as_ref().is_some_and(|p| *p >= role) {
+                    return Err(Invalid("input roles are not in ascending order"));
+                }
+                let below = u32::try_from(r.varint()?.saturating_sub(1))
+                    .map_err(|_| Invalid("an input is beyond 32 bits"))?;
+                if !sources.contains_key(&below) {
+                    return Err(Invalid("an input is not an earlier record"));
+                }
+                previous = Some(role.clone());
+                inputs.insert(role, below);
+            }
+        }
+        let mut below_all: Vec<u32> = Vec::new();
+        if let Source::Instance(below) = source {
+            below_all.push(below);
+        }
+        for below in inputs.values() {
+            if !below_all.contains(below) {
+                below_all.push(*below);
+            }
+        }
+        if chain_depth(&below_all, &sources, 0) > MAX_STACK_DEPTH {
+            return Err(Invalid("a chain is deeper than allowed"));
         }
         let channel_count = r.bounded(MAX_ENTRIES)?;
         let mut channels: BTreeMap<String, u8> = BTreeMap::new();
@@ -263,7 +339,7 @@ fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Re
         if !generator_reader.is_empty() || !r.is_empty() {
             return Err(Invalid("bytes remain in a record"));
         }
-        sources.insert(id, source);
+        sources.insert(id, below_all);
         let known = context
             .registry
             .get(&decoder)
@@ -274,6 +350,12 @@ fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Re
                 let mut setup = Setup::new(id, &decoder);
                 setup.name = name.to_owned();
                 setup.source = source;
+                for role in inputs.keys() {
+                    if !descriptor.has_input_role(role) {
+                        return Err(Invalid("an input role is unknown to its decoder"));
+                    }
+                }
+                setup.inputs = inputs;
                 setup.lane_visible = flags & 1 != 0;
                 setup.generator = generator;
                 for role in channels.keys() {
@@ -307,4 +389,25 @@ fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Re
         return Err(Invalid("bytes remain after the last record"));
     }
     Ok(records)
+}
+
+/// The depth of a chain that starts with a record reading `below`: itself plus the longest chain below.
+fn chain_depth(below: &[u32], sources: &BTreeMap<u32, Vec<u32>>, depth: usize) -> usize {
+    if depth > MAX_INSTANCES {
+        return depth;
+    }
+    let longest = below
+        .iter()
+        .map(|id| {
+            sources.get(id).map_or(0, |lower| {
+                chain_depth(lower, sources, depth.saturating_add(1))
+            })
+        })
+        .max()
+        .unwrap_or(0);
+    if below.is_empty() {
+        1
+    } else {
+        longest.max(1).saturating_add(1)
+    }
 }

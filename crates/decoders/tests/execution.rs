@@ -46,7 +46,7 @@ fn spawn_sample(reader: la_storage::CaptureReader, chunk: ChunkLimits) -> Job {
         budget: Budget::new(1 << 30),
         deadlines: Deadlines::default(),
         output: la_decoders::stack::ItemStream::new(),
-        input: None,
+        inputs: Vec::new(),
     })
 }
 
@@ -136,7 +136,7 @@ fn cancel_takes_effect_within_a_second_even_for_a_slow_decoder_and_keeps_the_res
             budget: Budget::new(1 << 30),
             deadlines: Deadlines::default(),
             output: la_decoders::stack::ItemStream::new(),
-            input: None,
+            inputs: Vec::new(),
         })
     };
     let mut job = make();

@@ -931,6 +931,16 @@ impl Shell {
             Command::StackDecoder { id, source } => {
                 self.edit_decoder(state, id, |setup| setup.source = source)
             }
+            Command::SetDecoderInput { id, role, source } => {
+                self.edit_decoder(state, id, |setup| match source {
+                    Some(below) => {
+                        setup.inputs.insert(role, below);
+                    }
+                    None => {
+                        setup.inputs.remove(&role);
+                    }
+                })
+            }
             Command::RunDecoder(id) => self.run_decoder(state, id),
             Command::CancelDecoder(id) => self.cancel_decoder(state, id),
             Command::SetSaveDecoderResults(save) => {

@@ -16,9 +16,9 @@ pub const MAX_TEXT_BYTES: usize = 256;
 /// The most arguments a message annotation can carry.
 pub const MAX_ARGS: usize = 4;
 /// The longest argument of a message annotation, in bytes.
-pub const MAX_ARG_BYTES: usize = 64;
+pub const MAX_ARG_BYTES: usize = 256;
 /// The largest payload of an output item, in bytes.
-pub const MAX_PAYLOAD_BYTES: usize = 64;
+pub const MAX_PAYLOAD_BYTES: usize = 264;
 
 /// The shape an annotation is drawn with (a range ignores it and is drawn as a bar).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -67,7 +67,7 @@ fn the_block_shapes_and_the_rows_of_a_lane_are_in_the_document() {
     for name in ["Part", "Whole", "lane_rows"] {
         assert!(doc.contains(name), "`{name}` is not in the document");
     }
-    assert_eq!(la_decoders::DECODER_API_VERSION, "1.3");
+    assert_eq!(la_decoders::DECODER_API_VERSION, "1.4");
     assert!(
         doc.contains("1.2 added"),
         "the versioning paragraph does not say what 1.2 added"

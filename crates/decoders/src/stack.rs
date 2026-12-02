@@ -7,12 +7,13 @@
 //! the stream says whether it ended whole; if it did not, the upper results are marked incomplete
 //! (a fault below never makes the one above fail).
 
+use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use la_diagnostics::lock_recover;
 
 use crate::model::Item;
-use crate::setup::{InstanceId, Setup, Source};
+use crate::setup::{InstanceId, Setup};
 
 #[derive(Debug, Default)]
 struct Inner {
@@ -119,12 +120,10 @@ pub fn stack_order(setups: &[Setup]) -> Vec<InstanceId> {
     while !remaining.is_empty() {
         let before = remaining.len();
         remaining.retain(|setup| {
-            let ready = match setup.source {
-                Source::Capture => true,
-                Source::Instance(below) => {
-                    order.contains(&below) || !setups.iter().any(|s| s.instance == below)
-                }
-            };
+            let ready = setup
+                .below()
+                .iter()
+                .all(|below| order.contains(below) || !setups.iter().any(|s| s.instance == *below));
             if ready {
                 order.push(setup.instance);
             }
@@ -146,7 +145,7 @@ pub fn dependants(setups: &[Setup], id: InstanceId) -> Vec<InstanceId> {
     let mut frontier = vec![id];
     while let Some(current) = frontier.pop() {
         for setup in setups {
-            if setup.source == Source::Instance(current) && !found.contains(&setup.instance) {
+            if setup.below().contains(&current) && !found.contains(&setup.instance) {
                 found.push(setup.instance);
                 frontier.push(setup.instance);
             }
@@ -155,4 +154,151 @@ pub fn dependants(setups: &[Setup], id: InstanceId) -> Vec<InstanceId> {
     let order = stack_order(setups);
     found.sort_by_key(|i| order.iter().position(|o| o == i));
     found
+}
+
+/// What a merged read of several streams got.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InputRead {
+    /// The new items, in order of `(end, start, role index)`.
+    pub items: Vec<Item>,
+    /// For each item, the index given for the stream it came from.
+    pub from: Vec<u8>,
+    /// The watermark: everything before it is final in every stream (a stream that has ended no
+    /// longer holds it back).
+    pub covered: u64,
+    /// How the lower passes ended, once all of them have and nothing is held back any more:
+    /// `Some(true)` when all ended whole.
+    pub ended: Option<bool>,
+}
+
+#[derive(Debug)]
+struct Lane {
+    role: u8,
+    stream: ItemStream,
+    /// How many items of the stream have been taken into `pending`.
+    next: usize,
+    /// Items taken from the stream and not yet given out.
+    pending: VecDeque<Item>,
+    covered: u64,
+    ended: Option<bool>,
+    /// Every item the stream will ever give has been taken (it has ended and `read` came back short).
+    drained: bool,
+}
+
+/// The items of up to four streams merged into one ordered sequence (decoder API 1.4): the input of a
+/// decoder that reads several instances.
+///
+/// An item is given out only when its end is at or below the lowest watermark of the streams that
+/// are still going; a stream that has ended and been read to the end does not hold the others back.
+#[derive(Debug)]
+pub struct ItemInput {
+    lanes: Vec<Lane>,
+}
+
+/// How many items are taken from a stream in one go.
+const TAKE: usize = 4_096;
+
+impl ItemInput {
+    /// An input over `(role index, stream)` pairs.
+    #[must_use]
+    pub fn new(streams: Vec<(u8, ItemStream)>) -> Self {
+        Self {
+            lanes: streams
+                .into_iter()
+                .map(|(role, stream)| Lane {
+                    role,
+                    stream,
+                    next: 0,
+                    pending: VecDeque::new(),
+                    covered: 0,
+                    ended: None,
+                    drained: false,
+                })
+                .collect(),
+        }
+    }
+
+    /// Takes what the streams have and gives out up to `max` items that are final.
+    pub fn read(&mut self, max: usize) -> InputRead {
+        for lane in &mut self.lanes {
+            if lane.drained {
+                continue;
+            }
+            loop {
+                let read = lane.stream.read(lane.next, TAKE);
+                lane.covered = lane.covered.max(read.covered);
+                lane.ended = read.ended;
+                let count = read.items.len();
+                lane.next = lane.next.saturating_add(count);
+                lane.pending.extend(read.items);
+                if count < TAKE {
+                    // An ended stream gives every item, so a short read is the last.
+                    lane.drained = lane.ended.is_some();
+                    break;
+                }
+            }
+        }
+        // The lowest watermark of the streams that are still going.
+        let mut watermark: Option<u64> = None;
+        for lane in &self.lanes {
+            if !lane.drained {
+                watermark = Some(watermark.map_or(lane.covered, |w| w.min(lane.covered)));
+            }
+        }
+        let mut items = Vec::new();
+        let mut from = Vec::new();
+        while items.len() < max.max(1) {
+            let mut best: Option<usize> = None;
+            for (index, lane) in self.lanes.iter().enumerate() {
+                let Some(head) = lane.pending.front() else {
+                    continue;
+                };
+                if watermark.is_some_and(|w| head.end > w) {
+                    continue;
+                }
+                let better = best.is_none_or(|b| {
+                    let other = self.lanes.get(b).and_then(|l| l.pending.front());
+                    other.is_none_or(|o| {
+                        (head.end, head.start, lane.role)
+                            < (o.end, o.start, self.lanes.get(b).map_or(0, |l| l.role))
+                    })
+                });
+                if better {
+                    best = Some(index);
+                }
+            }
+            let Some(index) = best else { break };
+            let Some(lane) = self.lanes.get_mut(index) else {
+                break;
+            };
+            if let Some(item) = lane.pending.pop_front() {
+                items.push(item);
+                from.push(lane.role);
+            }
+        }
+        let held = self.lanes.iter().any(|l| !l.pending.is_empty());
+        let all_ended = self.lanes.iter().all(|l| l.drained);
+        let mut covered =
+            watermark.unwrap_or_else(|| self.lanes.iter().map(|l| l.covered).max().unwrap_or(0));
+        let truncated = self.lanes.iter().any(|l| {
+            l.pending
+                .front()
+                .is_some_and(|head| watermark.is_none_or(|w| head.end <= w))
+        });
+        if truncated {
+            // Truncated: the watermark does not run ahead of what was given out.
+            covered = covered.min(items.last().map_or(covered, |i| i.end));
+        } else if all_ended {
+            if let Some(last) = items.last() {
+                covered = covered.max(last.end);
+            }
+        }
+        let ended = (all_ended && !held).then(|| self.lanes.iter().all(|l| l.ended == Some(true)));
+        InputRead {
+            items,
+            from,
+            covered,
+            ended,
+        }
+    }
 }

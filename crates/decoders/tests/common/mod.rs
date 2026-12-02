@@ -12,6 +12,7 @@
 )]
 
 pub mod i2c;
+pub mod modbus;
 pub mod spi;
 pub mod uart;
 

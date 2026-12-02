@@ -11,7 +11,8 @@
 )]
 
 use la_decoders::descriptor::{
-    Descriptor, Input, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Signal, is_identifier,
+    Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Signal,
+    is_identifier,
 };
 use la_decoders::error;
 use la_decoders::registry::Registry;
@@ -573,4 +574,66 @@ fn a_complete_setup_needs_one_of_the_roles_but_a_partial_one_does_not() {
     both.channels.insert("a".into(), 0);
     both.channels.insert("b".into(), 1);
     assert!(both.validate(&registry, &[], 8).is_ok());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Several item inputs (decoder API 1.4).
+// ---------------------------------------------------------------------------------------------
+
+const fn role(role: &'static str) -> InputRole {
+    InputRole { role, label: "k" }
+}
+
+static TX_RX: [InputRole; 2] = [role("tx"), role("rx")];
+static TX_ONLY: [InputRole; 1] = [role("tx")];
+static UPPER_TX: [InputRole; 1] = [role("TX")];
+static FIVE: [InputRole; 5] = [role("a"), role("b"), role("c"), role("d"), role("e")];
+static TX_TWICE: [InputRole; 2] = [role("tx"), role("tx")];
+
+#[test]
+fn a_decoder_with_item_roles_validates_and_malformed_roles_are_refused() {
+    let base = Descriptor {
+        id: "test.roles",
+        input: Input::ItemRoles {
+            kind: "byte",
+            roles: &TX_RX,
+        },
+        signals: &[],
+        needs_one_of: &[],
+        ..LOW
+    };
+    assert_eq!(base.validate(), Ok(()));
+    assert!(base.has_input_role("tx") && !base.has_input_role("x"));
+    for input in [
+        Input::ItemRoles {
+            kind: "Bad Kind",
+            roles: &TX_ONLY,
+        },
+        Input::ItemRoles {
+            kind: "byte",
+            roles: &[],
+        },
+        Input::ItemRoles {
+            kind: "byte",
+            roles: &FIVE,
+        },
+        Input::ItemRoles {
+            kind: "byte",
+            roles: &TX_TWICE,
+        },
+        Input::ItemRoles {
+            kind: "byte",
+            roles: &UPPER_TX,
+        },
+    ] {
+        let d = Descriptor { input, ..base };
+        assert!(d.validate().is_err(), "{input:?}");
+    }
+    // Signals and item roles do not go together.
+    let with_signals = Descriptor {
+        signals: LOW.signals,
+        needs_one_of: &[],
+        ..base
+    };
+    assert!(with_signals.validate().is_err());
 }

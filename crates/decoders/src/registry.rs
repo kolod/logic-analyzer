@@ -23,12 +23,18 @@ pub type MakeClaim = fn(&Setup) -> Option<Claim>;
 /// SPI bus).
 pub type MakeGroupClaims = fn(&[Setup]) -> Vec<Claim>;
 
+/// Makes the claim of the generator of a decoder that reads other decoders: called for each setup of
+/// the decoder with all the setups of the capture. The claim covers the channels of the instances the
+/// setup reads, and takes the place of the claims of the generators of those instances.
+pub type MakeStackedClaim = fn(&Setup, &[Setup]) -> Option<Claim>;
+
 /// The decoders the application knows.
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
     entries: Vec<(&'static Descriptor, Option<Create>)>,
     generators: Vec<(&'static str, MakeClaim)>,
     group_generators: Vec<(&'static str, MakeGroupClaims)>,
+    stacked_generators: Vec<(&'static str, MakeStackedClaim)>,
 }
 
 impl Registry {
@@ -67,6 +73,12 @@ impl Registry {
         ) {
             tracing::error!(code = e.code(), "a built-in decoder was not registered");
         }
+        if let Err(e) = registry.register_decoder(
+            &crate::decoders::modbus::DESCRIPTOR,
+            crate::decoders::modbus::create,
+        ) {
+            tracing::error!(code = e.code(), "a built-in decoder was not registered");
+        }
         registry.generators.push((
             crate::decoders::clocked_bits::ID,
             crate::generators::clocked_bits::claim,
@@ -80,6 +92,10 @@ impl Registry {
         registry
             .group_generators
             .push((crate::decoders::uart::ID, crate::generators::uart::claims));
+        registry.register_stacked_generator(
+            crate::decoders::modbus::ID,
+            crate::generators::modbus::claim,
+        );
         registry
     }
 
@@ -92,6 +108,11 @@ impl Registry {
     /// once (see [`MakeGroupClaims`]).
     pub fn register_group_generator(&mut self, id: &'static str, make: MakeGroupClaims) {
         self.group_generators.push((id, make));
+    }
+
+    /// Registers the generator of a decoder that reads other decoders (see [`MakeStackedClaim`]).
+    pub fn register_stacked_generator(&mut self, id: &'static str, make: MakeStackedClaim) {
+        self.stacked_generators.push((id, make));
     }
 
     /// The claims of the generators of these setups (a setup whose decoder has no generator, or
@@ -118,6 +139,23 @@ impl Registry {
             if !group.is_empty() {
                 claims.extend(make(&group));
             }
+        }
+        // A generator above others makes the signal its lower instances read: their own claims give
+        // way where they cover the same channels.
+        let mut stacked: Vec<Claim> = Vec::new();
+        for (id, make) in &self.stacked_generators {
+            for setup in setups.iter().filter(|setup| setup.decoder == *id) {
+                if let Some(claim) = make(setup, setups) {
+                    if stacked.iter().all(|c| c.channels & claim.channels == 0) {
+                        stacked.push(claim);
+                    }
+                }
+            }
+        }
+        if !stacked.is_empty() {
+            let covered = stacked.iter().fold(0, |mask, c| mask | c.channels);
+            claims.retain(|c| c.channels & covered == 0);
+            claims.extend(stacked);
         }
         claims
     }

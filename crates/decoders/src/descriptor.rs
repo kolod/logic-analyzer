@@ -31,7 +31,28 @@ pub enum Input {
     Signals,
     /// The output items of this kind of another instance (stacking).
     Items(&'static str),
+    /// The output items of this kind of up to four other instances, one for each named role (decoder API
+    /// 1.4): a decoder that reads, say, the two directions of a link. Each role is optional, at
+    /// least one must be given in a complete setup.
+    ItemRoles {
+        /// The kind of item read.
+        kind: &'static str,
+        /// The roles, in the order they are shown.
+        roles: &'static [InputRole],
+    },
 }
+
+/// One item input of a decoder that reads several instances.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InputRole {
+    /// The role, unique in the decoder.
+    pub role: &'static str,
+    /// The message key of the label.
+    pub label: &'static str,
+}
+
+/// The most item inputs of one decoder.
+pub const MAX_ITEM_ROLES: usize = 4;
 
 /// One signal role of a decoder (a pin it needs, such as a clock or a data line).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -208,12 +229,32 @@ impl Descriptor {
         for option in self.options {
             option.validate()?;
         }
-        if let Input::Items(kind) = self.input {
-            if !is_identifier(kind) {
-                return Err("the input item kind is not an identifier".to_owned());
+        match self.input {
+            Input::Signals => {}
+            Input::Items(kind) => {
+                if !is_identifier(kind) {
+                    return Err("the input item kind is not an identifier".to_owned());
+                }
+                if !self.signals.is_empty() {
+                    return Err("a decoder that reads items has no signals".to_owned());
+                }
             }
-            if !self.signals.is_empty() {
-                return Err("a decoder that reads items has no signals".to_owned());
+            Input::ItemRoles { kind, roles } => {
+                if !is_identifier(kind) {
+                    return Err("the input item kind is not an identifier".to_owned());
+                }
+                if !self.signals.is_empty() {
+                    return Err("a decoder that reads items has no signals".to_owned());
+                }
+                if roles.is_empty() || roles.len() > MAX_ITEM_ROLES {
+                    return Err("the input roles are not one to four".to_owned());
+                }
+                if roles.iter().any(|r| !is_identifier(r.role)) {
+                    return Err("an input role is not an identifier".to_owned());
+                }
+                if !unique(roles.iter().map(|r| r.role)) {
+                    return Err("an input role is repeated".to_owned());
+                }
             }
         }
         if self.outputs.iter().any(|kind| !is_identifier(kind))
@@ -228,6 +269,12 @@ impl Descriptor {
     #[must_use]
     pub fn signal(&self, role: &str) -> Option<&'static Signal> {
         self.signals.iter().find(|s| s.role == role)
+    }
+
+    /// Whether `role` is one of the item input roles of this decoder.
+    #[must_use]
+    pub fn has_input_role(&self, role: &str) -> bool {
+        matches!(self.input, Input::ItemRoles { roles, .. } if roles.iter().any(|r| r.role == role))
     }
 
     /// The option spec with this id.

@@ -42,6 +42,15 @@ pub struct CatalogueSignal {
     pub required: bool,
 }
 
+/// One item input of a decoder that reads several instances, for the setup form.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueInput {
+    /// The role.
+    pub role: String,
+    /// The label in the current language.
+    pub label: String,
+}
+
 /// The type and rules of an option, for the setup form.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CatalogueOptionKind {
@@ -94,6 +103,8 @@ pub struct CatalogueEntry {
     pub options: Vec<CatalogueOption>,
     /// Whether it reads the output of another decoder instead of channels.
     pub reads_items: bool,
+    /// The item inputs of a decoder that reads several instances (empty for the others).
+    pub inputs: Vec<CatalogueInput>,
     /// Whether a generator exists for it.
     pub has_generator: bool,
 }
@@ -393,6 +404,16 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                 })
                 .collect(),
             reads_items: matches!(d.input, Input::Items(_)),
+            inputs: match d.input {
+                Input::ItemRoles { roles, .. } => roles
+                    .iter()
+                    .map(|r| CatalogueInput {
+                        role: r.role.to_owned(),
+                        label: text(r.label),
+                    })
+                    .collect(),
+                _ => Vec::new(),
+            },
             has_generator: d.generator,
         })
         .collect()
@@ -611,9 +632,40 @@ impl Shell {
         let source = self.decoder_source(state);
         // A decoder that reads items needs the stream of the instance below; without one (that
         // instance has not started) it waits, and is started when the one below starts.
-        let input = match instance.setup.source {
-            Source::Capture => Some(None),
-            Source::Instance(below) => self.decoders.streams.get(&below).cloned().map(Some),
+        let input: Option<Vec<(u8, ItemStream)>> = match descriptor.input {
+            Input::Signals => Some(Vec::new()),
+            Input::Items(_) => match instance.setup.source {
+                Source::Capture => Some(Vec::new()),
+                Source::Instance(below) => self
+                    .decoders
+                    .streams
+                    .get(&below)
+                    .cloned()
+                    .map(|stream| vec![(0, stream)]),
+            },
+            Input::ItemRoles { roles, .. } => {
+                // One stream for each distinct instance, read as the first role that names it; none
+                // may be missing (the instance below has not started) or this one waits.
+                let mut streams: Vec<(u8, ItemStream)> = Vec::new();
+                let mut taken: Vec<u32> = Vec::new();
+                let mut missing = false;
+                for (index, role) in roles.iter().enumerate() {
+                    let Some(below) = instance.setup.inputs.get(role.role) else {
+                        continue;
+                    };
+                    if taken.contains(below) {
+                        continue;
+                    }
+                    match self.decoders.streams.get(below) {
+                        Some(stream) => {
+                            taken.push(*below);
+                            streams.push((u8::try_from(index).unwrap_or(u8::MAX), stream.clone()));
+                        }
+                        None => missing = true,
+                    }
+                }
+                (!missing && !streams.is_empty()).then_some(streams)
+            }
         };
         let started = match (ready, source, input) {
             (true, Some(source), Some(input)) => Some((source, descriptor, input)),
@@ -656,7 +708,7 @@ impl Shell {
                         budget: Arc::clone(&self.decoders.budget),
                         deadlines: self.decoders.deadlines,
                         output,
-                        input,
+                        inputs: input,
                     });
                     self.decoders.jobs.insert(id, job);
                     view.state = InstanceState::Running;
@@ -678,7 +730,7 @@ impl Shell {
             .decoders
             .instances
             .iter()
-            .filter(|i| i.setup.source == Source::Instance(id))
+            .filter(|i| i.setup.below().contains(&id))
             .map(|i| i.id)
             .collect();
         for dependant in above {
@@ -718,7 +770,12 @@ impl Shell {
             .decoders
             .instances
             .iter()
-            .filter(|i| i.setup.source == Source::Capture)
+            .filter(|i| {
+                self.decoders
+                    .registry
+                    .get(&i.setup.decoder)
+                    .is_some_and(|d| matches!(d.input, Input::Signals))
+            })
             .map(|i| i.id)
             .collect();
         for id in ids {
@@ -842,6 +899,44 @@ impl Shell {
             .collect()
     }
 
+    /// What the input `role` of an instance could read: nothing, or an instance whose output fits and that
+    /// would not close a cycle or make the stack too deep.
+    #[must_use]
+    pub fn decoder_inputs(&self, id: u32, role: &str) -> Vec<Option<u32>> {
+        let state = &self.state;
+        let Some(instance) = state.decoders.instance(id) else {
+            return Vec::new();
+        };
+        let channels = Self::decoder_channels(state);
+        let others = Self::other_setups(state, id);
+        let mut candidates: Vec<Option<u32>> = vec![None];
+        candidates.extend(
+            state
+                .decoders
+                .instances
+                .iter()
+                .filter(|i| i.id != id)
+                .map(|i| Some(i.id)),
+        );
+        candidates
+            .into_iter()
+            .filter(|source| {
+                let mut setup = instance.setup.clone();
+                match source {
+                    Some(below) => {
+                        setup.inputs.insert(role.to_owned(), *below);
+                    }
+                    None => {
+                        setup.inputs.remove(role);
+                    }
+                }
+                setup
+                    .validate_partial(&self.decoders.registry, &others, channels)
+                    .is_ok()
+            })
+            .collect()
+    }
+
     /// Cancels the passes and removes the results of instances that are gone.
     pub(crate) fn sync_decoders(&mut self) {
         let ids: Vec<u32> = self.state.decoders.instances.iter().map(|i| i.id).collect();
@@ -917,9 +1012,17 @@ impl Shell {
         state.decoders.refusal = None;
         let changes_results = {
             let (a, b) = (&current.setup, &setup);
-            (a.channels.clone(), a.options.clone(), a.source)
-                != (b.channels.clone(), b.options.clone(), b.source)
-                || a.generator != b.generator
+            (
+                a.channels.clone(),
+                a.options.clone(),
+                a.source,
+                a.inputs.clone(),
+            ) != (
+                b.channels.clone(),
+                b.options.clone(),
+                b.source,
+                b.inputs.clone(),
+            ) || a.generator != b.generator
         };
         if let Some(slot) = state.decoders.instance_mut(id) {
             slot.setup = setup;

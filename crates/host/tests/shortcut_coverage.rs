@@ -82,7 +82,7 @@ const SETTINGS_DIALOG: [&str; 5] = [
 ];
 
 /// Controls of the side panels and the toolbar: reachable with Tab and the keyboard in them.
-const FOCUSABLE_CONTROLS: [&str; 35] = [
+const FOCUSABLE_CONTROLS: [&str; 36] = [
     "RefreshDevices",
     "SelectDevice",
     "DefineChain",
@@ -115,6 +115,7 @@ const FOCUSABLE_CONTROLS: [&str; 35] = [
     "RemoveDecoder",
     "RunDecoder",
     "StackDecoder",
+    "SetDecoderInput",
     "CancelDecoder",
     "SelectAnnotation",
     "ClearAnnotationSelection",
