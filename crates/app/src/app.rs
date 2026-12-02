@@ -184,8 +184,15 @@ pub enum Message {
     DecoderChannelPicked(u32, String, Choice<Option<u8>>),
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
-    /// The text of a number option of a decoder instance changed.
+    /// The number of a number option of a decoder instance changed (typed, or stepped): it is kept as a draft
+    /// and applied when the field is left or Enter is pressed (a step with the buttons or the wheel applies
+    /// at once, since the field is not focused then).
     DecoderOptionNumber(u32, String, i64),
+    /// Whether the field of a number option has the focus (the answer of the toolkit): when it has not, the
+    /// draft is applied.
+    DecoderNumberFocus(u32, String, bool),
+    /// Enter was pressed in the field of a number option: the draft is applied.
+    DecoderOptionCommit(u32, String),
     /// A switch option of a decoder instance was changed.
     DecoderOptionFlag(u32, String, bool),
     /// A generator option of a decoder instance changed (`errors` or `error_rate`).
@@ -521,6 +528,9 @@ pub struct App {
     /// The decoders whose properties are folded away.
     folded_decoders: std::collections::BTreeSet<u32>,
     option_texts: std::collections::BTreeMap<(u32, String), String>,
+    /// The numbers typed into number options and not yet applied (applied when the field loses the focus or
+    /// on Enter), by instance and option.
+    number_drafts: std::collections::BTreeMap<(u32, String), i64>,
     messages_open: bool,
     settings_open: bool,
     /// The box "Remember my choice" of the question about an unsaved capture is ticked.
@@ -542,6 +552,11 @@ struct ChannelEdit {
     top: f32,
     text: String,
     original: String,
+}
+
+/// The identity of the field of a number option of a decoder instance (to ask whether it has the focus).
+fn number_field_id(id: u32, option: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("decoder-{id}-number-{option}"))
 }
 
 /// The identity of the in-place editor, for focusing it.
@@ -632,6 +647,7 @@ impl App {
             zoom_animation: None,
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
+            number_drafts: std::collections::BTreeMap::new(),
             messages_open: false,
             settings_open: false,
             remember_choice: false,
@@ -1212,7 +1228,13 @@ impl App {
                     self.sync_texts();
                 }
                 self.sync_after_command();
-                Task::none()
+                // A number that was typed and not applied is applied once its field has lost the focus.
+                Task::batch(self.number_drafts.keys().map(|(id, option)| {
+                    let (id, option) = (*id, option.clone());
+                    iced::widget::operation::is_focused(number_field_id(id, &option)).map(
+                        move |focused| Message::DecoderNumberFocus(id, option.clone(), focused),
+                    )
+                }))
             }
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -1605,6 +1627,24 @@ impl App {
                 })
             }
             Message::DecoderOptionNumber(id, option, number) => {
+                // Kept as a draft: a pass that restarts at every digit takes the focus away. A step of
+                // the buttons or the wheel leaves the field unfocused and is applied at once.
+                self.number_drafts.insert((id, option.clone()), number);
+                let field = number_field_id(id, &option);
+                iced::widget::operation::is_focused(field)
+                    .map(move |focused| Message::DecoderNumberFocus(id, option.clone(), focused))
+            }
+            Message::DecoderNumberFocus(id, option, focused) => {
+                if focused {
+                    Task::none()
+                } else {
+                    self.update(Message::DecoderOptionCommit(id, option))
+                }
+            }
+            Message::DecoderOptionCommit(id, option) => {
+                let Some(number) = self.number_drafts.remove(&(id, option.clone())) else {
+                    return Task::none();
+                };
                 self.run(Command::SetDecoderOption {
                     id,
                     option,
@@ -2810,15 +2850,21 @@ impl App {
                         .into()
                     }
                     CatalogueOptionKind::Integer { min, max, default } => {
-                        let shown = match current {
-                            Some(Value::Integer(v)) => v,
-                            _ => *default,
-                        };
+                        let shown =
+                            match (self.number_drafts.get(&(id, option_id.clone())), current) {
+                                (Some(draft), _) => *draft,
+                                (None, Some(Value::Integer(v))) => v,
+                                _ => *default,
+                            };
+                        let submit = Message::DecoderOptionCommit(id, option_id.clone());
+                        let field = number_field_id(id, &option_id);
                         // A spin edit of the widget library: it keeps the number inside the range of the
                         // option, steps it by one with its buttons and with the mouse wheel.
                         NumberInput::new(&shown, *min..=*max, move |n| {
                             Message::DecoderOptionNumber(id, option_id.clone(), n)
                         })
+                        .id(field)
+                        .on_submit(submit)
                         .step(1)
                         .set_size(13)
                         .width(Fill)
@@ -5921,11 +5967,32 @@ mod tests {
                 .get("bits")
                 .cloned()
         };
+        // A number typed is a draft: nothing is applied (and no pass restarts) until the field is left
+        // or Enter is pressed.
+        let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 1));
         let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 12));
+        assert_eq!(bits(&app), None);
+        // While the field has the focus the draft stays.
+        let _ = app.update(Message::DecoderNumberFocus(id, "bits".to_owned(), true));
+        assert_eq!(bits(&app), None);
+        // Leaving the field applies it.
+        let _ = app.update(Message::DecoderNumberFocus(id, "bits".to_owned(), false));
         assert_eq!(bits(&app), Some(Value::Integer(12)));
+        // Enter applies it too.
+        let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 16));
+        assert_eq!(bits(&app), Some(Value::Integer(12)));
+        let _ = app.update(Message::DecoderOptionCommit(id, "bits".to_owned()));
+        assert_eq!(bits(&app), Some(Value::Integer(16)));
+        // Nothing to apply: nothing happens.
+        let _ = app.update(Message::DecoderOptionCommit(id, "bits".to_owned()));
+        assert_eq!(bits(&app), Some(Value::Integer(16)));
         // The widget never sends a number outside the range; if one came, the host refuses it.
         let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 65));
-        assert_eq!(bits(&app), Some(Value::Integer(12)));
+        let _ = app.update(Message::DecoderOptionCommit(id, "bits".to_owned()));
+        assert_eq!(bits(&app), Some(Value::Integer(16)));
+        // The panel shows the draft while there is one.
+        let _ = app.update(Message::DecoderOptionNumber(id, "bits".to_owned(), 7));
+        let _ = app.view();
         // The range the widget is given is the one of the option, from the catalogue.
         let entry = app
             .shell

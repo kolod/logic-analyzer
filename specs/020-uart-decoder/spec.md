@@ -48,6 +48,12 @@ break and idle detection beyond what is stated here; export of the decoded log (
 
 ## Clarifications
 
+### Session 2026-12-02
+
+- Q: When is a number typed into a number setting (baud rate, data bits) applied? → A: When the field loses the focus or
+  Enter is pressed, not at every digit; a step with the buttons or the wheel applies at once. (Applies to the number
+  settings of every decoder.)
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Read the bytes of a serial line (Priority: P1)
