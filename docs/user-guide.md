@@ -289,7 +289,9 @@ and reads nothing.
   that tells an address from data (`Address 0x05`, `Data 0x41`; the flag is not part of the value shown),
   as in 9-bit multiprocessor links; the normal mode shows every bit as data. If the bytes come out wrong,
   the usual cause is the baud rate, the number of data bits or the polarity. Changing a setting decodes
-  again; the old results stay, marked outdated, until the new ones replace them.
+  again; the old results stay, marked outdated, until the new ones replace them. A number you type (the baud
+  rate, the data bits) is applied when you press Enter or leave the field, not at every digit; a step with the
+  buttons or the mouse wheel is applied at once.
 - **Errors**, in red: a **parity error** (the value is still shown, with a mark at the parity bit), a
   **framing error** (the stop bit was not at the idle level; a mark at the stop bit), and a **break**
   (the line held at the start level for the whole frame and its stop time, which is no byte). A frame
