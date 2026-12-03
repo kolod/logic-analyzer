@@ -30,6 +30,14 @@ their own and the licence and copyright notices travel with them.
 The complete list, with exact versions and licences, comes from `cargo deny list` (the `deny` job
 of the CI keeps it within the licences the project allows).
 
+## Build tools
+
+| Tool | Used for | Licence |
+|------|----------|---------|
+| Inno Setup (6 or 7; the check script uses what is installed) | makes the Windows installer from `installer/logic-analyzer.iss` | the Inno Setup licence, which allows distributing the installers it makes; no code of it is in this repository |
+
+Every installer carries the small setup program that Inno Setup provides; the application itself is unchanged by it.
+
 ## Icons
 
 The application icon and the session-file icon (`crates/app/assets/icon/`) are original works of the project,

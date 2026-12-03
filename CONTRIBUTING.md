@@ -134,6 +134,11 @@ run builds everything, later runs are incremental.
 - `git push --no-verify` skips the hook altogether.
 - The Debian, MSRV and firmware jobs of CI are not run here; they are what is left for CI to find.
 
+A change that can affect the Windows package (a new resource or library, the icon, the version, `installer/`) is also
+checked with `pwsh scripts/check-installer.ps1`: it builds, packs, installs silently, starts the installed program and
+uninstalls in about a minute. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) (`winget install
+JRSoftware.InnoSetup`) and a Windows desktop session; see the README for its switches.
+
 ## 6. Dependencies
 
 Prefer the standard library. A new dependency needs a justification in the plan

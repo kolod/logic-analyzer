@@ -404,6 +404,13 @@ The settings, the window size and position and the list of recent files are stor
 `~/.config/logic-analyzer` on Debian). If that file is damaged the defaults are used and you are
 told.
 
+### Where things are after installing on Windows
+
+The installer puts only the program in `%LOCALAPPDATA%\Programs\Logic Analyzer` (`logic-analyzer.exe`, the licence and
+the uninstaller). The settings are in `%APPDATA%\logic-analyzer\config`, the log files in the folder that
+**Help → Show log location** opens, and your captures and session files wherever you saved them: all outside the program
+folder, so upgrading, repairing and uninstalling leave them as they are.
+
 ## When something goes wrong
 
 Every failure is shown in the red bar under the toolbar in your language, in plain words, with what
