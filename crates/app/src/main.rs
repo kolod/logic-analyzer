@@ -3,6 +3,11 @@
 //! A thin iced shell: it draws what the host API describes and turns input into host commands.
 //! No domain logic lives here (see `specs/006-ui-shell-signal-view`).
 
+// The release build is a program of the Windows GUI subsystem, so that starting it from a shortcut does not open a
+// console window (spec 022). A debug build keeps the console for the developer. Output that would go to the console
+// goes to the log (`LA_FRAME_STATS` and the other diagnostics are written there, never to the screen).
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod app;
 mod decoder_view;
 mod dialogs;

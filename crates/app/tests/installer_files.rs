@@ -260,3 +260,14 @@ fn a_newer_installation_stops_a_silent_older_installer() {
         "versions are compared number by number"
     );
 }
+
+#[test]
+fn the_release_executable_opens_no_console_window() {
+    // Started from a shortcut (the installer's), a program of the console subsystem opens a console of its own. The
+    // release build is a program of the windows subsystem; a debug build keeps the console for the developer.
+    let main = std::fs::read_to_string(root().join("crates/app/src/main.rs")).unwrap();
+    assert!(
+        main.contains(r#"#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]"#),
+        "main.rs must start with the windows_subsystem attribute"
+    );
+}
