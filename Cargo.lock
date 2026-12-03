@@ -1789,7 +1789,7 @@ dependencies = [
  "la-host",
  "la-i18n",
  "la-session",
- "read-fonts 0.35.0",
+ "read-fonts 0.41.0",
  "rfd",
  "tracing",
  "winresource",

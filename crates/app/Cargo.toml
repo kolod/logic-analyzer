@@ -28,7 +28,7 @@ iced_aw = { version = "0.14.1", default-features = false, features = ["number_in
 
 [dev-dependencies]
 iced_test = "0.14.0"
-read-fonts = "0.35.0"
+read-fonts = "0.41.0"
 la-host = { path = "../host", features = ["test-support"] }
 la-session = { path = "../session" }
 la-core = { path = "../core" }
