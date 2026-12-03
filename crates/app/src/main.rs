@@ -24,7 +24,28 @@ use la_host::settings::{RealSettingsFs, Settings};
 
 use crate::app::App;
 
+/// Asks the graphics layer for the presentation mode that shows the newest picture at the next refresh instead of
+/// queueing pictures (`mailbox`). Measured with `scripts/frame-trace` on Windows: the picture of a drag was about
+/// 100 ms behind the pointer with the mode the toolkit chose for "no vsync" (it behaves like a queue), and about
+/// 20 ms behind with `mailbox`. Only on Windows, where that was measured: a mode a graphics driver does not offer
+/// is an error, so elsewhere the toolkit's own choice stays. A value the user has set (`ICED_PRESENT_MODE`) is
+/// never replaced.
+fn prefer_newest_picture() {
+    if cfg!(windows) && std::env::var_os("ICED_PRESENT_MODE").is_none() {
+        #[allow(
+            unsafe_code,
+            reason = "changing the environment is unsafe while other threads read it; this runs first in main, before any thread of ours exists"
+        )]
+        // SAFETY: called once at the very start of `main`, before the logger, the shell or the toolkit start a
+        // thread, so nothing can read the environment at the same time.
+        unsafe {
+            std::env::set_var("ICED_PRESENT_MODE", "mailbox");
+        }
+    }
+}
+
 fn main() -> iced::Result {
+    prefer_newest_picture();
     let _log = init_logging(LogConfig::default());
     install_panic_hook();
     // Where the window was last time (the settings are read again by the shell afterwards).
@@ -48,8 +69,9 @@ fn main() -> iced::Result {
     iced::application(App::new, App::update, App::view)
         // Without waiting for the display's refresh the hover line follows the pointer closely; the
         // frames are drawn only when something changes, so this costs no power at rest.
+        // `LA_VSYNC=1` waits for the display instead: even frames, for comparing how smooth a drag is.
         .settings(iced::Settings {
-            vsync: false,
+            vsync: std::env::var("LA_VSYNC").is_ok_and(|v| v == "1"),
             ..iced::Settings::default()
         })
         .title(App::title)
@@ -59,7 +81,7 @@ fn main() -> iced::Result {
         // The arrows of the spin edit of a number option are glyphs of this font.
         .font(fonts::SPIN_ARROWS)
         .subscription(App::subscription)
-        .antialiasing(true)
+        .antialiasing(std::env::var("LA_AA").map_or(true, |v| v != "0"))
         .window(window::Settings {
             size,
             position,

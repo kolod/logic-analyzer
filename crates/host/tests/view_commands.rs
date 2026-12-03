@@ -273,3 +273,65 @@ fn a_huge_window_size_and_a_new_short_capture_keep_the_stored_window_valid() {
         state.window
     );
 }
+
+#[test]
+fn dragging_from_the_press_keeps_the_sample_under_the_pointer_at_any_zoom() {
+    let dir = TempDir::new("view-drag");
+    let mut shell = finished_shell(&dir, 0b11, 100_000, 1);
+    // The view is 800 pixels wide. Zoom in to 80 samples (a tenth of a sample to a pixel): a drag of
+    // one pixel is less than a sample, and the old way of moving by the pixels since the last move
+    // rounded every step to nothing.
+    done(
+        &mut shell,
+        Command::ZoomToRange {
+            start: 50_000,
+            end: 50_080,
+        },
+    );
+    let (start, length) = window(&shell);
+    assert_eq!(length, 80);
+    // The whole distance from the press: 400 pixels is 40 samples, and the sample under the pointer at
+    // the press is under it still.
+    done(&mut shell, Command::PanFrom { start, pixels: 400 });
+    assert_eq!(window(&shell), (start + 40, 80));
+    // The same press again from any other pointer place gives a place that depends only on the distance.
+    done(&mut shell, Command::PanFrom { start, pixels: 3 });
+    assert_eq!(
+        window(&shell).0,
+        start,
+        "0.3 of a sample is rounded to the nearest sample"
+    );
+    done(&mut shell, Command::PanFrom { start, pixels: 6 });
+    assert_eq!(window(&shell).0, start + 1, "0.6 of a sample");
+    done(&mut shell, Command::PanFrom { start, pixels: -6 });
+    assert_eq!(window(&shell).0, start - 1);
+    // Many small moves end where one big one does: no error builds up.
+    for pixels in 1..=400 {
+        done(&mut shell, Command::PanFrom { start, pixels });
+    }
+    assert_eq!(window(&shell), (start + 40, 80));
+    // At a zoom of many samples to a pixel the same holds.
+    done(&mut shell, Command::FitAll);
+    done(&mut shell, Command::ZoomStep(ZoomDirection::In));
+    let (start, length) = window(&shell);
+    done(&mut shell, Command::PanFrom { start, pixels: 80 });
+    assert_eq!(window(&shell), (start + length / 10, length));
+    // The view stays inside the capture and following is off.
+    done(
+        &mut shell,
+        Command::PanFrom {
+            start,
+            pixels: 1_000_000,
+        },
+    );
+    assert_eq!(window(&shell).0, 100_000 - length);
+    done(
+        &mut shell,
+        Command::PanFrom {
+            start,
+            pixels: -1_000_000,
+        },
+    );
+    assert_eq!(window(&shell).0, 0);
+    assert!(!shell.state().follow_latest && !shell.state().auto_fit);
+}

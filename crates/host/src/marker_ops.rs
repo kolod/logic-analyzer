@@ -228,6 +228,7 @@ pub(crate) fn changes_window_by_hand(command: &Command) -> bool {
             | Command::ZoomStep(_)
             | Command::Pan { .. }
             | Command::PanStep(_)
+            | Command::PanFrom { .. }
             | Command::FitAll
             | Command::GoToStart
             | Command::GoToEnd

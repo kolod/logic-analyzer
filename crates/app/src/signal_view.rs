@@ -54,6 +54,8 @@ const SCROLL_STEP: f32 = 30.0;
 const EDGE_BUTTON: f32 = 24.0;
 /// The distance of that button from the end of the waveform area.
 const EDGE_MARGIN: f32 = 4.0;
+/// The side of a square of the strip that `LA_FRAME_TRACE` draws, in logical pixels.
+const TRACE_CELL: f32 = 6.0;
 /// How near to an end the pointer must be for the button to show.
 const EDGE_ZONE: f32 = EDGE_BUTTON + EDGE_MARGIN;
 
@@ -162,6 +164,21 @@ fn hover_label_rect(pointer: Point, size: Size, label: Size) -> Rectangle {
     Rectangle::new(Point::new(x, y.max(AXIS_HEIGHT + 2.0)), label)
 }
 
+/// How many pixels the sample that was grabbed when the button went down is from the pointer, in the picture
+/// of the window `start`/`length` over `pixels` columns: `origin` is the pointer's x and the first visible sample
+/// at the press. Zero when the picture follows the pointer.
+fn grab_offset(start: u64, length: u64, pixels: u32, origin: (f32, u64), pointer_x: f32) -> f32 {
+    if pixels == 0 || length == 0 {
+        return 0.0;
+    }
+    let (origin_x, origin_start) = origin;
+    let per_pixel = length as f64 / f64::from(pixels);
+    // The grabbed sample, and where the picture now has it.
+    let grabbed = origin_start as f64 + f64::from(origin_x) * per_pixel;
+    let now_at = (grabbed - start as f64) / per_pixel;
+    (f64::from(pointer_x) - now_at) as f32
+}
+
 /// What the canvas remembers between events.
 #[derive(Debug, Default)]
 pub struct ViewState {
@@ -171,6 +188,12 @@ pub struct ViewState {
     modifiers: iced::keyboard::Modifiers,
     /// The x position where a drag last was, while the left button is down.
     drag_from: Option<f32>,
+    /// Where the left button went down on the signals: the pointer's x and the first visible sample then. A
+    /// drag pans by the whole distance from here, so the time under the pointer does not drift.
+    drag_origin: Option<(f32, u64)>,
+    /// The distance from the press that was last sent: a move that does not change it (a fraction of a
+    /// pixel) sends nothing, so slow movement does not queue work that changes nothing.
+    drag_pixels: Option<i64>,
     /// The view has been moved sideways since the button went down: the pointer is a hand.
     panning: bool,
     /// The marker end being dragged.
@@ -1022,6 +1045,8 @@ impl canvas::Program<Message> for SignalView<'_> {
                 }
                 state.drag_marker = self.marker_hit(position, scale);
                 state.drag_from = Some(position.x);
+                state.drag_origin = Some((position.x, self.plan.window.start));
+                state.drag_pixels = None;
                 match state.drag_marker {
                     // A press on a marker selects it and starts a drag of that end.
                     Some((id, _)) => Some(
@@ -1126,19 +1151,34 @@ impl canvas::Program<Message> for SignalView<'_> {
                         .and_capture(),
                     );
                 }
-                let moved = (from - position.x) as i64;
-                if moved == 0 {
+                if (from - position.x).abs() < f32::EPSILON {
                     return None;
                 }
+                crate::frame_log::pointer_moved();
                 state.drag_from = Some(position.x);
                 state.panning = true;
+                // The whole distance from where the button went down, from the window then: the sample that
+                // was under the pointer stays under it, and a zoom of less than a sample to a pixel works.
+                let (origin_x, origin_start) = *state
+                    .drag_origin
+                    .get_or_insert((from, self.plan.window.start));
+                let pixels = (origin_x - position.x).round() as i64;
+                if state.drag_pixels == Some(pixels) {
+                    return Some(canvas::Action::capture());
+                }
+                state.drag_pixels = Some(pixels);
                 Some(
-                    canvas::Action::publish(Message::Run(Command::Pan { pixels: moved }))
-                        .and_capture(),
+                    canvas::Action::publish(Message::Run(Command::PanFrom {
+                        start: origin_start,
+                        pixels,
+                    }))
+                    .and_capture(),
                 )
             }
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
                 state.drag_from = None;
+                state.drag_origin = None;
+                state.drag_pixels = None;
                 state.panning = false;
                 if state.drag_marker.take().is_some() {
                     return Some(
@@ -1208,6 +1248,7 @@ impl canvas::Program<Message> for SignalView<'_> {
         cursor: mouse::Cursor,
     ) -> Vec<Geometry> {
         crate::frame_log::frame_started();
+        let traced = crate::frame_log::trace_frame_started();
         let whole = Instant::now();
         let size = bounds.size();
         // While a lane is carried the others make room, so the layer is drawn afresh at their
@@ -1258,8 +1299,45 @@ impl canvas::Program<Message> for SignalView<'_> {
                 self.draw_edge_button(&mut overlay, theme, direction, rectangle);
             }
         }
+        let grabbed =
+            state
+                .drag_origin
+                .filter(|_| state.panning)
+                .map(|(origin_x, origin_start)| {
+                    let per_pixel = self.plan.window.length as f32 / self.plan.pixels.max(1) as f32;
+                    origin_x + (origin_start as f32 - self.plan.window.start as f32) / per_pixel
+                });
+        if let Some((frame, _)) = traced {
+            self.draw_trace_marks(&mut overlay, size, frame, grabbed);
+        }
         let geometry = vec![waveforms, overlay.into_geometry()];
         crate::frame_log::record(crate::frame_log::Stage::Overlay, whole.elapsed());
+        if let Some((frame, start_us)) = traced {
+            crate::frame_log::trace_row(&crate::frame_log::TraceRow {
+                frame,
+                start_us,
+                end_us: crate::frame_log::trace_now(),
+                pointer_x: cursor.position_in(bounds).map_or(-1.0, |p| p.x),
+                grabbed_x: grabbed.unwrap_or(-1.0),
+                window_start: self.plan.window.start,
+                window_length: self.plan.window.length,
+                panning: state.panning,
+            });
+        }
+        if state.panning {
+            let offset = state.drag_origin.zip(cursor.position_in(bounds)).map(
+                |((origin_x, origin_start), position)| {
+                    grab_offset(
+                        self.plan.window.start,
+                        self.plan.window.length,
+                        self.plan.pixels,
+                        (origin_x, origin_start),
+                        position.x,
+                    )
+                },
+            );
+            crate::frame_log::drag_drawn(offset);
+        }
         geometry
     }
 
@@ -1640,6 +1718,46 @@ impl SignalView<'_> {
     }
 
     /// The time under the pointer, with a vertical hairline.
+    /// What `LA_FRAME_TRACE` draws over the view: the number of the drawing as a strip of squares that a program
+    /// can read from a video (a white and a black square, then sixteen bits, most significant first; each
+    /// square is [`TRACE_CELL`] pixels) with the number as text beside it, and, while the view is dragged,
+    /// a line at the place of the grabbed sample.
+    fn draw_trace_marks(&self, frame: &mut Frame, size: Size, number: u64, grabbed: Option<f32>) {
+        let cell = TRACE_CELL;
+        let paint = |frame: &mut Frame, index: usize, on: bool| {
+            let colour = if on { Color::WHITE } else { Color::BLACK };
+            frame.fill_rectangle(
+                Point::new(cell * index as f32, 0.0),
+                Size::new(cell, cell),
+                colour,
+            );
+        };
+        paint(frame, 0, true);
+        paint(frame, 1, false);
+        for bit in 0..16_u32 {
+            let on = number.checked_shr(15_u32.saturating_sub(bit)).unwrap_or(0) & 1 == 1;
+            paint(
+                frame,
+                usize::try_from(bit.saturating_add(2)).unwrap_or(0),
+                on,
+            );
+        }
+        frame.fill_text(Text {
+            content: number.to_string(),
+            position: Point::new(2.0, cell + 2.0),
+            color: Color::WHITE,
+            size: 14.0.into(),
+            ..Text::default()
+        });
+        if let Some(x) = grabbed {
+            frame.fill_rectangle(
+                Point::new(x - 1.5, 0.0),
+                Size::new(3.0, size.height),
+                Color::from_rgb(1.0, 0.0, 1.0),
+            );
+        }
+    }
+
     fn draw_hover(
         &self,
         frame: &mut Frame,
@@ -1960,6 +2078,57 @@ mod tests {
         )
         .expect("a drag is handled");
         assert!(result.0.is_some(), "a drag publishes the pan");
+    }
+
+    #[test]
+    fn the_grab_offset_is_zero_when_the_picture_follows_the_pointer_and_the_gap_when_it_does_not() {
+        // 1,000 samples over 500 columns: two samples to a column. Pressed at x = 300 with the window at 10,000.
+        let origin = (300.0, 10_000);
+        // The pointer moved 50 columns left and the window moved by 100 samples: the grab is under it.
+        assert!(grab_offset(10_100, 1_000, 500, origin, 250.0).abs() < 1e-3);
+        // The picture is still where it was (a frame behind): the grabbed sample is 50 columns right of
+        // the pointer.
+        assert!((grab_offset(10_000, 1_000, 500, origin, 250.0) + 50.0).abs() < 1e-3);
+        // Behind by 20 columns.
+        assert!((grab_offset(10_060, 1_000, 500, origin, 250.0) + 20.0).abs() < 1e-3);
+        // Nothing to compare with.
+        assert_eq!(grab_offset(0, 0, 500, origin, 1.0), 0.0);
+        assert_eq!(grab_offset(0, 1_000, 0, origin, 1.0), 0.0);
+    }
+
+    #[test]
+    fn a_drag_pans_by_the_whole_distance_from_where_the_button_went_down() {
+        let mut state = ViewState {
+            drag_from: Some(500.0),
+            drag_origin: Some((500.0, 12_345)),
+            ..ViewState::default()
+        };
+        let mut pixels = Vec::new();
+        for x in [480.0_f32, 470.0, 470.4, 520.0] {
+            let moved = canvas::Event::Mouse(mouse::Event::CursorMoved {
+                position: Point::new(x, 200.0),
+            });
+            let result = event_result(
+                &mut state,
+                &moved,
+                mouse::Cursor::Available(Point::new(x, 200.0)),
+            )
+            .expect("a drag is handled");
+            if let Some(Message::Run(Command::PanFrom { start, pixels: p })) = result.0 {
+                assert_eq!(start, 12_345, "from the window at the press");
+                pixels.push(p);
+            }
+        }
+        // The distance from the press each time, not from the last move: 20, 30, nothing for 30 again (the same
+        // place to a pixel: a move that changes nothing sends nothing), and -20 to the right of the press.
+        assert_eq!(pixels, [20, 30, -20]);
+        let released = canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left));
+        let _ = event_result(
+            &mut state,
+            &released,
+            mouse::Cursor::Available(Point::new(520.0, 200.0)),
+        );
+        assert!(state.drag_origin.is_none());
     }
 
     /// A plan with four channels of a finished capture, for a view of 900 x 500.

@@ -243,6 +243,16 @@ pub enum Command {
     },
     /// Pans by a keyboard step.
     PanStep(PanStep),
+    /// Drags the view: puts the window where it would be if it had started at `start` and been moved by `pixels`
+    /// of the current zoom, rounded to the nearest sample. The total move since the press is given each time,
+    /// so the sample that was under the pointer when the button went down stays under it (no error builds up,
+    /// and at a zoom of less than a sample to a pixel the view still follows the pointer).
+    PanFrom {
+        /// The first visible sample when the button went down.
+        start: u64,
+        /// Pixels from the pointer's place at the press; positive moves towards the end of the capture.
+        pixels: i64,
+    },
     /// Shows the whole capture.
     FitAll,
     /// Moves the view to the start of the capture.
@@ -597,6 +607,7 @@ impl Command {
             Command::ZoomStep(_) => "zoom_step",
             Command::Pan { .. } => "pan",
             Command::PanStep(_) => "pan_step",
+            Command::PanFrom { .. } => "pan_from",
             Command::FitAll => "fit_all",
             Command::GoToStart => "go_to_start",
             Command::GoToEnd => "go_to_end",
