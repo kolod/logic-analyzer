@@ -90,6 +90,6 @@ question of the interactive downgrade warning (a person should look at them once
 each of the six languages, S6).
 
 The checks of S5 gave: a bogus `-Iscc` path: exit 10; `-Release -NoBuild` with no release build: exit 11; a file that
-does not exist in `[Files]`: exit 12 with the compiler's message; `-InstallerOnly`, `-NoReinstall` and `-Keep` do
+does not exist in `[Files]`: exit 12 with the compiler's message; `-InstallerOnly`, `-NoReinstall` and `-NoUninstall` do
 what the contract says. With a copy of the application running during the check, the copy kept running and the list
 of uninstall entries and of Start menu entries was the same before and after (FR-013).

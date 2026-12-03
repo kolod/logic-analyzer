@@ -1,7 +1,7 @@
 # Contract: `scripts/check-installer.ps1`
 
 ```text
-pwsh scripts/check-installer.ps1 [-Release] [-NoBuild] [-InstallerOnly] [-Keep] [-NoReinstall]
+pwsh scripts/check-installer.ps1 [-Release] [-NoBuild] [-InstallerOnly] [-NoUninstall] [-NoReinstall]
                                  [-Iscc <path>] [-WorkDir <path>]
 ```
 
@@ -15,7 +15,7 @@ installed program shows a window). It never waits for input.
 | `-Release` | builds the real `release` profile instead of `quick` |
 | `-NoBuild` | reuses the executable of the chosen profile that is already in `target/installer`; fails the step if there is none |
 | `-InstallerOnly` | stops after the installer is made (no install, no start); prints its path |
-| `-Keep` | does not uninstall at the end; prints the folder and the uninstaller to run |
+| `-NoUninstall` (alias `-Keep`) | does not uninstall at the end; prints the folder and the uninstaller to run |
 | `-NoReinstall` | skips the second installation over the first |
 | `-Iscc <path>` | the Inno Setup compiler to use when it is not found on its own |
 | `-WorkDir <path>` | where the test installation and the logs go (default: a new folder under the temp folder) |
@@ -32,7 +32,7 @@ installed program shows a window). It never waits for input.
 | 6 | `start` | starts the installed program, waits up to 15 s for a window, watches 3 s more, closes it by its process id | the process exits, or no window appears | 15 |
 | 7 | `uninstall` | silent uninstall; checks that the folder and the key are gone | the uninstaller fails; something remains | 16 |
 
-`-InstallerOnly` ends after step 3 (exit 0). `-Keep` skips step 7. `-NoReinstall` skips step 5. Step 7 runs, in a
+`-InstallerOnly` ends after step 3 (exit 0). `-NoUninstall` skips step 7. `-NoReinstall` skips step 5. Step 7 runs, in a
 `finally`, whenever step 4 happened, whatever happened between; a failure of an earlier step keeps its own exit code
 even if the cleanup also fails (the cleanup failure is printed).
 

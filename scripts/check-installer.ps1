@@ -18,7 +18,7 @@
     Reuse the executable that is already in target/installer (fails the build step if there is none).
 .PARAMETER InstallerOnly
     Stop after the installer is made and print its path.
-.PARAMETER Keep
+.PARAMETER NoUninstall
     Do not uninstall at the end; print where the test installation is.
 .PARAMETER NoReinstall
     Skip the second installation over the first.
@@ -32,7 +32,8 @@ param(
     [switch]$Release,
     [switch]$NoBuild,
     [switch]$InstallerOnly,
-    [switch]$Keep,
+    [Alias('Keep')]
+    [switch]$NoUninstall,
     [switch]$NoReinstall,
     [string]$Iscc,
     [string]$WorkDir
@@ -276,7 +277,7 @@ try {
 }
 finally {
     Stop-StartedProgram
-    if ($script:Installed -and -not $Keep) {
+    if ($script:Installed -and -not $NoUninstall) {
         Invoke-Step 'uninstall' 16 {
             $uninstaller = Join-Path $AppDir 'unins000.exe'
             if (-not (Test-Path -LiteralPath $uninstaller)) { throw "the uninstaller is missing: $uninstaller" }
@@ -290,7 +291,7 @@ finally {
             if (@(Get-UninstallKeys).Count -ne 0) { throw 'the uninstall entry of the test product is still there' }
             Set-Detail 'folder and entry removed'
         } -Always
-    } elseif ($script:Installed -and $Keep) {
+    } elseif ($script:Installed -and $NoUninstall) {
         Write-Line ('kept: ' + $AppDir)
         Write-Line ('uninstall with: "' + (Join-Path $AppDir 'unins000.exe') + '" /VERYSILENT')
     }
