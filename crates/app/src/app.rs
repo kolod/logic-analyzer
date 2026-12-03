@@ -191,6 +191,8 @@ pub enum Message {
     /// Whether the field of a number option has the focus (the answer of the toolkit): when it has not, the
     /// draft is applied.
     DecoderNumberFocus(u32, String, bool),
+    /// A frame is being drawn while a drag of the view has a move that is not applied yet: apply the last one.
+    PanFlush,
     /// Enter was pressed in the field of a number option: the draft is applied.
     DecoderOptionCommit(u32, String),
     /// A switch option of a decoder instance was changed.
@@ -531,6 +533,9 @@ pub struct App {
     /// The numbers typed into number options and not yet applied (applied when the field loses the focus or
     /// on Enter), by instance and option.
     number_drafts: std::collections::BTreeMap<(u32, String), i64>,
+    /// The last move of a drag of the view that is not applied yet (the first visible sample at the press and the
+    /// distance since): the moves of the pointer are many, the plan is made once for each frame from the last.
+    pending_pan: Option<(u64, i64)>,
     messages_open: bool,
     settings_open: bool,
     /// The box "Remember my choice" of the question about an unsaved capture is ticked.
@@ -608,7 +613,43 @@ impl App {
         for provider in device_providers() {
             shell.add_provider(provider);
         }
-        Self::with_shell(shell)
+        let mut app = Self::with_shell(shell);
+        app.start_trace_capture();
+        app
+    }
+
+    /// `LA_TRACE_CAPTURE=channels:rate_hz:length:seed` starts, at once, a capture of the simulated device of that
+    /// size without waiting for the clock: the data that `scripts/frame-trace` drags over. Anything else, or the
+    /// variable not set, does nothing.
+    fn start_trace_capture(&mut self) {
+        let Ok(spec) = std::env::var("LA_TRACE_CAPTURE") else {
+            return;
+        };
+        let parts: Vec<u64> = spec
+            .split(':')
+            .filter_map(|part| part.trim().parse().ok())
+            .collect();
+        let [channels, rate, length, seed] = parts[..] else {
+            tracing::warn!("LA_TRACE_CAPTURE is not channels:rate_hz:length:seed");
+            return;
+        };
+        let mask = u32::try_from(channels)
+            .ok()
+            .and_then(|n| 1_u32.checked_shl(n))
+            .map_or(u32::MAX, |bit| bit.saturating_sub(1));
+        for edit in [
+            ConfigEdit::Realtime(false),
+            ConfigEdit::Channels(la_devices::ChannelSet::from_u32(mask)),
+            ConfigEdit::SampleRate(rate),
+            ConfigEdit::Length(length),
+            ConfigEdit::Seed(Some(seed)),
+            ConfigEdit::AcceptBudgetRisk(true),
+        ] {
+            let _ = self.shell.apply(Command::EditConfig(edit));
+        }
+        let _ = self.shell.apply(Command::StartCapture);
+        self.sync_texts();
+        self.sync_after_command();
     }
 
     /// Builds the application around an existing host shell.
@@ -648,6 +689,7 @@ impl App {
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
             number_drafts: std::collections::BTreeMap::new(),
+            pending_pan: None,
             messages_open: false,
             settings_open: false,
             remember_choice: false,
@@ -1046,7 +1088,14 @@ impl App {
         } else {
             Subscription::none()
         };
+        // While a move of a drag waits for its frame, the frames are followed.
+        let frames = if self.pending_pan.is_some() {
+            window::frames().map(|_| Message::PanFlush)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
+            frames,
             splitter,
             keyboard::listen().map(Message::Key),
             iced::time::every(period).map(Message::Tick),
@@ -1164,7 +1213,17 @@ impl App {
     }
 
     /// Runs a host command and turns its outcome into a task.
+    /// Applies the last move of a drag of the view that was kept for the next frame.
+    fn flush_pan(&mut self) {
+        if let Some((start, pixels)) = self.pending_pan.take() {
+            crate::frame_log::pan_applied();
+            let _ = self.shell.apply(Command::PanFrom { start, pixels });
+        }
+    }
+
     fn run(&mut self, command: Command) -> Task<Message> {
+        // Whatever else is asked, the view is where the drag put it first.
+        self.flush_pan();
         let editing_comment = matches!(command, Command::SetMarkerComment { .. });
         // A drag snaps like a placement: what the pointer resolves to is shown (the ring).
         let drag_preview = match &command {
@@ -1222,6 +1281,21 @@ impl App {
 
     fn update_message(&mut self, message: Message) -> Task<Message> {
         match message {
+            // The pointer moves many times for each frame: only the last move of a drag is applied, at the
+            // next frame (a plan for each move made the drawing fall behind the pointer).
+            Message::Run(Command::PanFrom { start, pixels }) => {
+                self.pending_pan = Some((start, pixels));
+                crate::frame_log::pan_queued();
+                Task::none()
+            }
+            Message::PanFlush => {
+                if self.pending_pan.is_none() {
+                    return Task::none();
+                }
+                self.flush_pan();
+                self.sync_after_command();
+                Task::none()
+            }
             Message::Tick(now) => {
                 let changes = self.shell.poll(now);
                 if changes.contains(Changes::CONFIG) || changes.contains(Changes::DEVICES) {
@@ -6090,6 +6164,42 @@ mod tests {
         assert_eq!(inputs(&app).len(), 1);
         // The panel is drawn (the choosers and the line that says what is missing).
         let _ = app.view();
+    }
+
+    #[test]
+    fn the_moves_of_a_drag_are_applied_once_for_each_frame_from_the_last_one() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("drag-coalesce");
+        let _ = app.update(Message::Run(Command::ZoomToRange {
+            start: 10_000,
+            end: 10_800,
+        }));
+        let window = |app: &App| app.shell.state().window;
+        let (start, length) = (window(&app).start, window(&app).length);
+        let width = u64::from(app.shell.state().view_size.pixels);
+        let versions = app.shell.state().versions.window;
+        // Many moves of the pointer between two frames change nothing yet.
+        for pixels in [1, 5, 9, 40] {
+            let _ = app.update(Message::Run(Command::PanFrom { start, pixels }));
+        }
+        assert_eq!(window(&app).start, start);
+        assert_eq!(app.shell.state().versions.window, versions);
+        // The frame applies the last one, once, and a second frame has nothing to do.
+        let _ = app.update(Message::PanFlush);
+        assert_eq!(
+            window(&app).start,
+            start + (40 * length + width / 2) / width
+        );
+        assert_eq!(app.shell.state().versions.window, versions + 1);
+        let _ = app.update(Message::PanFlush);
+        assert_eq!(app.shell.state().versions.window, versions + 1);
+        // Another command gets the view where the drag left it.
+        let _ = app.update(Message::Run(Command::PanFrom { start, pixels: -80 }));
+        let _ = app.update(Message::Run(Command::Pan { pixels: 0 }));
+        assert_eq!(
+            window(&app).start,
+            start - (80 * length + width / 2) / width
+        );
     }
 
     #[test]

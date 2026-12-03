@@ -184,6 +184,39 @@ impl ViewWindow {
         )
     }
 
+    /// The window of the same length that starts `delta_px` pixels of the current zoom after `origin_start`, rounded
+    /// to the nearest sample (half away from zero). Moving from a fixed origin by the whole distance of a drag
+    /// keeps the sample that was under the pointer at the press under it, whatever the zoom.
+    #[must_use]
+    pub fn pan_from(self, limits: &WindowLimits, origin_start: u64, delta_px: i64) -> Self {
+        if limits.pixels == 0 {
+            return self.clamp(limits);
+        }
+        let pixels = i128::from(limits.pixels);
+        let scaled = i128::from(delta_px).saturating_mul(i128::from(self.length));
+        // Round half away from zero (the pixels are not zero: checked above).
+        let half = pixels.checked_div(2).unwrap_or(0);
+        let magnitude = scaled
+            .unsigned_abs()
+            .saturating_add(half.unsigned_abs())
+            .checked_div(pixels.unsigned_abs())
+            .unwrap_or(0);
+        let magnitude = i128::try_from(magnitude).unwrap_or(i128::MAX);
+        let samples = if scaled >= 0 {
+            magnitude
+        } else {
+            magnitude.saturating_neg()
+        };
+        let moved = i128::from(origin_start).saturating_add(samples);
+        let max_start = i128::from(limits.max_start(self.length));
+        let start = u64::try_from(moved.clamp(0, max_start)).unwrap_or(0);
+        Self {
+            start,
+            length: self.length,
+        }
+        .clamp(limits)
+    }
+
     /// The same length, placed so that `edge` is `offset` samples from the left side (clamped
     /// to the capture; a window longer than the capture starts at 0).
     #[must_use]

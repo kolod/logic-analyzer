@@ -1,6 +1,6 @@
 # Host API
 
-Version: 2.7
+Version: 2.8
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -85,6 +85,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `Zoom { factor, anchor }` | `anchor` is a pixel column (the pointer) or `Centre` |
 | | `ZoomStep(ZoomDirection)` | `In` or `Out`, factor 2 around the centre |
 | | `Pan { pixels }` / `PanStep(PanStep)` | moves the window, clamped; a manual move turns following off |
+| | `PanFrom { start, pixels }` | drags the view: the window starts `pixels` of the current zoom after `start` (the first visible sample at the press), rounded to the nearest sample; the shell gives the whole distance since the press each time, so the time under the pointer does not drift; turns following off |
 | | `FitAll` | shows the whole capture (and follows its growth) |
 | | `GoToStart` | the window moves to the start |
 | | `GoToEnd` | the window moves to the end |
@@ -347,7 +348,7 @@ enabled channels (`ConfigEdit::Channels`, `ConfigDraft::enabled_channels`) are a
 instead of a 32-bit mask, `Presentation::visible_mask` returns one, and the `VIEW` and `LAYT` sections
 accept up to 160 channels (a file of 32 channels or fewer is written exactly as before). 2.3 adds the settings of a richer capture device: the trigger kinds `Pattern` and `FastPattern`, the edits
 `ConfigEdit::Pattern`, `PreTrigger` and `Bursts`, the fields `pattern`, `pre_trigger_samples` and `bursts` of
-`ConfigDraft` and `Setting::Bursts`. 2.7 adds `SetDecoderInput`, `CatalogueEntry::inputs` and `Shell::decoder_inputs` (decoders with several item inputs). 2.6 adds `SetShowSampleMarks`, `Settings::show_sample_marks` and `la_host::sample_marks`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
+`ConfigDraft` and `Setting::Bursts`. 2.8 adds `PanFrom` (dragging the view from the place of the press). 2.7 adds `SetDecoderInput`, `CatalogueEntry::inputs` and `Shell::decoder_inputs` (decoders with several item inputs). 2.6 adds `SetShowSampleMarks`, `Settings::show_sample_marks` and `la_host::sample_marks`. 2.5 adds the chains of boards: `DefineChain`, `RemoveChain`, `Settings::chains` and `Capabilities::chainable`. 2.4 adds the command `DeviceAction`, the state field `device_action`, `Capabilities::actions` of the devices and
 the entries of the Capture menu for them. The only shell in
 the repository was changed in the same merge. Additions of commands or `State` fields that existing shells can ignore
 are minor versions. Removing or changing the meaning of a command, a state field or an invariant is

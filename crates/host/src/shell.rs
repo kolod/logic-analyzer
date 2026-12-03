@@ -1050,6 +1050,14 @@ impl Shell {
                 state.follow_latest = false;
                 changed(Changes::WINDOW)
             }
+            Command::PanFrom { start, pixels } => {
+                let limits =
+                    capture_limits_of(state).ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
+                state.window = current_window(state, &limits).pan_from(&limits, start, pixels);
+                state.auto_fit = false;
+                state.follow_latest = false;
+                changed(Changes::WINDOW)
+            }
             Command::PanStep(step) => {
                 let limits =
                     capture_limits_of(state).ok_or(Reject::Ignored(error::INVALID_COMMAND))?;

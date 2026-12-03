@@ -126,9 +126,10 @@ const DIALOG_ANSWERS: [&str; 1] = ["Decide"];
 
 /// Pointer gestures. Each has a menu or shortcut equivalent: wheel zoom and drag pan are
 /// `ZoomStep` and `PanStep`.
-const POINTER_WITH_EQUIVALENT: [(&str, &str); 3] = [
+const POINTER_WITH_EQUIVALENT: [(&str, &str); 4] = [
     ("Zoom", "ZoomStep"),
     ("Pan", "PanStep"),
+    ("PanFrom", "PanStep"),
     ("ZoomToRange", "FitAll and ZoomStep"),
 ];
 

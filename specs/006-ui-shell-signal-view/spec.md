@@ -45,6 +45,19 @@ Terms used in this document:
 - **Simulated**: data produced by the virtual device; it is labelled as such everywhere it is shown
   or saved.
 
+
+## Clarifications
+
+### Session 2026-12-02
+
+- Q: What does dragging the signal area do to the time under the pointer? → A: The sample under the pointer at the
+  press stays under it during the whole drag, at any zoom (to the nearest sample); moves are measured from the press,
+  not summed from the last move, so no error builds up and a zoom of under one sample to a pixel still follows the pointer.
+- Q: How closely must the drawing follow the pointer while dragging? → A: The picture is made once for each frame from the
+  pointer's latest place, never once for each move of the pointer, so it does not fall behind and stops moving as soon as the
+  pointer stops (no backlog drawn afterwards, however slowly the pointer is moved); a move that changes nothing (a fraction of
+  a pixel) costs nothing.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Capture signals and watch them appear (Priority: P1)
@@ -110,7 +123,13 @@ the glitch is visible at every zoom level as either a transition or a dense-acti
    is and the time axis re-labels itself with sensible units and round tick marks.
 2. **Given** any zoom level, **When** the user pans by dragging, the wheel with a modifier, the
    keyboard or a scroll bar, **Then** the view moves smoothly and cannot move beyond the data (a
-   small margin is allowed) or lose track of it.
+   small margin is allowed) or lose track of it. When the user drags with the left button, the time
+   that was under the pointer when the button went down stays under it for the whole drag (to the
+   nearest sample), at every zoom level, including a zoom of less than one sample to a pixel, where
+   the view must still follow the pointer; the move is worked out from the whole distance since the
+   press, never added up from small steps. The drawing follows the pointer without a delay the user can
+   see: it is made for the latest pointer place once for each frame, and when the pointer stops the picture
+   stops within one frame.
 3. **Given** a zoomed-out view where a pixel column holds several transitions, **When** it is
    drawn, **Then** the column is visibly different from a quiet column and from a column holding a
    single transition, and zooming into it shows each transition separately.

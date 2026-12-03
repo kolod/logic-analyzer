@@ -40,6 +40,36 @@ cargo test --workspace
 cargo run -p la-app
 ```
 
+`cargo run -p la-app` uses the `dev` profile, which is not optimized: drawing a busy capture is many times
+slower than in the application you ship. To try the application at its real speed, or to judge how smooth
+zooming and panning are, run the release build:
+
+```text
+cargo run --release -p la-app
+```
+
+The first release build takes a few minutes; the program is `target/release/logic-analyzer` (`.exe` on Windows)
+and can be started directly afterwards. To see how long the frames take, set `LA_FRAME_STATS=1`
+(`$env:LA_FRAME_STATS = "1"` in PowerShell): every five seconds the median, the 95th percentile and the
+maximum of the stages of a frame (plan, draw, overlay, view) are written to the log, never with signal data. While
+you drag the view three more lines say how well the picture follows the pointer: `drag_age` (microseconds from the
+pointer move the picture shows to the start of drawing it), `drag_behind` (how much older that move is than the newest
+one) and `drag_offset` (the pixels between the pointer and the place of the point you grabbed).
+
+```text
+LA_FRAME_STATS=1 cargo run --release -p la-app
+```
+
+By default frames are drawn without waiting for the display, so that the hover line follows the pointer closely; on
+Windows the newest picture is shown at the next refresh (`ICED_PRESENT_MODE=mailbox`, set by the program unless you
+have set that variable yourself: `fifo`, `vsync`, `immediate` and the others of the toolkit are accepted). On
+Windows that cut the lag of a drag from about 100 ms to about 20 ms. Set `LA_VSYNC=1` to wait for the display instead
+(even frames at the refresh rate) and compare how smooth zooming and dragging feel and what `drag_offset` says.
+
+To measure what you actually see (how far the picture is behind the pointer, including what the graphics card and the
+display add), `scripts/frame-trace` records the screen while the mouse drags the view over generated data at several
+zooms and speeds and reads the video: see its [README](scripts/frame-trace/README.md).
+
 Checks that CI enforces on both operating systems:
 
 ```text
