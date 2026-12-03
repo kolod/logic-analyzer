@@ -1,10 +1,21 @@
 #!/usr/bin/env bash
-# Refuses a push whose new commits have non-conforming subjects (see CONTRIBUTING.md and
-# scripts/check-commits.sh). Enable it once per clone: git config core.hooksPath .githooks
+# Runs, before a push, what CI would run, so that a push that would fail there is stopped here:
+#   1. the subjects of the new commits (scripts/check-commits.sh, see CONTRIBUTING.md);
+#   2. unless the push changes only descriptions (the same files CI skips the code checks for):
+#      cargo fmt, clippy, the tests and cargo deny.
+# Enable it once per clone: git config core.hooksPath .githooks
+#
+# The checks build into target/pre-push, not target/debug, so a running program or the editor's analyzer cannot
+# lock the files they need. The first run builds everything; later runs are incremental.
+#
+# To push without the code checks (for example to put a work in progress on the server):
+#   LA_SKIP_CHECKS=1 git push        # skips the code checks, keeps the commit subjects
+#   git push --no-verify             # skips everything
 set -u
 zero=0000000000000000000000000000000000000000
 root="$(git rev-parse --show-toplevel)"
 status=0
+code=false
 while read -r _local_ref local_sha _remote_ref remote_sha; do
   # A deleted branch has nothing to check.
   [ "$local_sha" = "$zero" ] && continue
@@ -16,8 +27,64 @@ while read -r _local_ref local_sha _remote_ref remote_sha; do
   if ! bash "$root/scripts/check-commits.sh" "$range"; then
     status=1
   fi
+  # Anything that is not known to be a description counts as code: the specifications (except the document a
+  # test compares with the code), the notes in the root, the licence and the settings of the tools are not.
+  files="$(git diff --name-only "$range" 2>/dev/null)" || files=""
+  if [ -z "$files" ]; then
+    code=true
+  else
+    others="$(printf '%s\n' "$files" | grep -Ev '^(specs/|\.specify/|\.claude/|\.remember/|\.vscode/|[^/]+\.md$|LICENSE$)' || true)"
+    keep="$(printf '%s\n' "$files" | grep -E '^specs/006-ui-shell-signal-view/contracts/host-api\.md$' || true)"
+    if [ -n "$others" ] || [ -n "$keep" ]; then
+      code=true
+    fi
+  fi
 done
 if [ "$status" -ne 0 ]; then
   echo "push refused: fix the commit subjects above (bash scripts/check-commits.sh origin/main..HEAD)." >&2
+  exit "$status"
 fi
-exit "$status"
+
+if [ "$code" != true ]; then
+  echo "pre-push: only descriptions changed, the code checks are skipped."
+  exit 0
+fi
+if [ "${LA_SKIP_CHECKS:-}" = 1 ]; then
+  echo "pre-push: LA_SKIP_CHECKS=1, the code checks are skipped."
+  exit 0
+fi
+
+cd "$root" || exit 1
+export CARGO_TARGET_DIR="$root/target/pre-push"
+export CARGO_TERM_COLOR=always
+
+step() {
+  echo
+  echo "pre-push: $*"
+}
+failed() {
+  echo >&2
+  echo "push refused: '$1' failed. Fix it, or push anyway with LA_SKIP_CHECKS=1 git push (CI will run it again)." >&2
+  exit 1
+}
+
+step "cargo fmt --all --check"
+cargo fmt --all --check || failed "cargo fmt"
+
+step "cargo clippy --workspace --all-targets --all-features -- -D warnings"
+cargo clippy --workspace --all-targets --all-features -- -D warnings || failed "cargo clippy"
+
+step "cargo test --workspace --all-features"
+cargo test --workspace --all-features || failed "cargo test"
+
+if command -v cargo-deny >/dev/null 2>&1; then
+  step "cargo deny --all-features check"
+  cargo deny --all-features check || failed "cargo deny"
+else
+  echo
+  echo "pre-push: cargo-deny is not installed, so the dependency check is skipped (cargo install cargo-deny --locked)." >&2
+fi
+
+echo
+echo "pre-push: all checks passed."
+exit 0

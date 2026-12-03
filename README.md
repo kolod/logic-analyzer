@@ -79,6 +79,10 @@ cargo test --workspace
 cargo deny --all-features check
 ```
 
+`cargo deny` is not part of the Rust toolchain: install it once with `cargo install cargo-deny --locked`. It checks the
+dependencies against the RustSec advisories, the licence list, the banned crates and the allowed sources (`deny.toml`),
+and it also fails on a dependency that has been yanked from crates.io; the fix for that is `cargo update -p <crate>`.
+
 See [CONTRIBUTING.md](CONTRIBUTING.md) for conventions (English-only documentation,
 Conventional Commits, branch naming) and the project constitution in
 [.specify/memory/constitution.md](.specify/memory/constitution.md).

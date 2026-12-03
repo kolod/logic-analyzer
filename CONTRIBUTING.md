@@ -121,6 +121,19 @@ You can run the same check by hand:
 bash scripts/check-commits.sh origin/main..HEAD
 ```
 
+The same hook also runs, before the push, what CI would run on the code: `cargo fmt --all --check`,
+`cargo clippy --workspace --all-targets --all-features -- -D warnings`, `cargo test --workspace --all-features` and
+`cargo deny --all-features check` (skipped with a warning when `cargo-deny` is not installed:
+`cargo install cargo-deny --locked`). A push that changes only descriptions (the specifications, the notes in the
+root, the licence, the settings of the tools: the files CI also skips the code checks for) skips them. The checks
+build into `target/pre-push`, so a running program or the editor's analyzer cannot lock the files they need; the first
+run builds everything, later runs are incremental.
+
+- `LA_SKIP_CHECKS=1 git push` keeps the commit subject check and skips the code checks, for example to put a
+  work in progress on the server.
+- `git push --no-verify` skips the hook altogether.
+- The Debian, MSRV and firmware jobs of CI are not run here; they are what is left for CI to find.
+
 ## 6. Dependencies
 
 Prefer the standard library. A new dependency needs a justification in the plan
