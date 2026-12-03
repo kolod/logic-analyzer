@@ -1,0 +1,61 @@
+# Dependabot: a weekly pull request for what is out of date, in the two Rust workspaces and in the GitHub
+# Actions the workflows use. CI (`cargo deny`, clippy, the tests, the MSRV check) decides whether an update is
+# acceptable, as it does for every other change; a pull request that needs a newer Rust than `rust-version`
+# fails the MSRV job and is a decision for a person (raise the MSRV, or hold the dependency back).
+#
+# Commit subjects follow CONTRIBUTING.md: `build(deps): ...` for crates and `ci(deps): ...` for actions.
+# The Rust toolchain itself (`rust-toolchain.toml`) is pinned on purpose and is not updated here.
+version: 2
+
+updates:
+  # The application workspace (the `la-*` crates).
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Kyiv
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      # Compatible updates arrive together, one pull request a week; a major version stays on its own.
+      rust-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The firmware's own workspace: its logic crate is built and tested on the computer.
+  - package-ecosystem: cargo
+    directory: /firmware/rp2350b
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Kyiv
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: build
+      include: scope
+    groups:
+      firmware-minor-and-patch:
+        update-types: [minor, patch]
+
+  # The actions of the workflows (pinned by commit SHA, with the version in a comment: Dependabot updates both)
+  # and the local composite action.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /.github/actions/setup-rust
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: Europe/Kyiv
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions:
+        patterns: ["*"]
