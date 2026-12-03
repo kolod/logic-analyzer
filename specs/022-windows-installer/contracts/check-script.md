@@ -1,7 +1,7 @@
 # Contract: `scripts/check-installer.ps1`
 
 ```text
-pwsh scripts/check-installer.ps1 [-Release] [-NoBuild] [-InstallerOnly] [-NoUninstall] [-NoReinstall]
+pwsh scripts/check-installer.ps1 [-Release] [-NoBuild] [-InstallerOnly] [-NoUninstall] [-NoClose] [-NoReinstall]
                                  [-Iscc <path>] [-WorkDir <path>]
 ```
 
@@ -16,6 +16,7 @@ installed program shows a window). It never waits for input.
 | `-NoBuild` | reuses the executable of the chosen profile that is already in `target/installer`; fails the step if there is none |
 | `-InstallerOnly` | stops after the installer is made (no install, no start); prints its path |
 | `-NoUninstall` (alias `-Keep`) | does not uninstall at the end; prints the folder and the uninstaller to run |
+| `-NoClose` | leaves the started program running and prints its process id; the program holds its files, so this also skips step 7 |
 | `-NoReinstall` | skips the second installation over the first |
 | `-Iscc <path>` | the Inno Setup compiler to use when it is not found on its own |
 | `-WorkDir <path>` | where the test installation and the logs go (default: a new folder under the temp folder) |

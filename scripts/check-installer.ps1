@@ -20,6 +20,8 @@
     Stop after the installer is made and print its path.
 .PARAMETER NoUninstall
     Do not uninstall at the end; print where the test installation is.
+.PARAMETER NoClose
+    Leave the started program running (it holds its files, so this also skips the uninstall); print its process id.
 .PARAMETER NoReinstall
     Skip the second installation over the first.
 .PARAMETER Iscc
@@ -34,6 +36,7 @@ param(
     [switch]$InstallerOnly,
     [Alias('Keep')]
     [switch]$NoUninstall,
+    [switch]$NoClose,
     [switch]$NoReinstall,
     [string]$Iscc,
     [string]$WorkDir
@@ -60,7 +63,8 @@ $script:Failed = $null          # name and exit code of the first failed step
 $script:Detail = ''             # what the running step wants to say
 $script:Total = [System.Diagnostics.Stopwatch]::StartNew()
 $script:Installed = $false      # an install happened, so the cleanup must run
-$script:AppProcess = $null      # the program this script started
+$script:AppProcess = $null      # the program this script started and still has to close
+$script:LeftRunning = $null     # the program left running on purpose (-NoClose)
 $script:Version = $null
 $script:ProductKey = $null
 $script:Installer = $null
@@ -270,14 +274,22 @@ try {
             Start-Sleep -Seconds 3
             $process.Refresh()
             if ($process.HasExited) { throw ('the program ended 3 seconds after it showed its window, exit code ' + $process.ExitCode) }
-            Stop-StartedProgram
-            Set-Detail ('window after {0:N1} s' -f $shown)
+            if ($NoClose) {
+                $script:LeftRunning = $process
+                $script:AppProcess = $null
+                Set-Detail ('window after {0:N1} s, left running, process {1}' -f $shown, $process.Id)
+            } else {
+                Stop-StartedProgram
+                Set-Detail ('window after {0:N1} s' -f $shown)
+            }
         }
     }
 }
 finally {
     Stop-StartedProgram
-    if ($script:Installed -and -not $NoUninstall) {
+    # A program left running holds its files, so it also keeps the installation.
+    $keepInstalled = $NoUninstall -or $NoClose
+    if ($script:Installed -and -not $keepInstalled) {
         Invoke-Step 'uninstall' 16 {
             $uninstaller = Join-Path $AppDir 'unins000.exe'
             if (-not (Test-Path -LiteralPath $uninstaller)) { throw "the uninstaller is missing: $uninstaller" }
@@ -291,8 +303,9 @@ finally {
             if (@(Get-UninstallKeys).Count -ne 0) { throw 'the uninstall entry of the test product is still there' }
             Set-Detail 'folder and entry removed'
         } -Always
-    } elseif ($script:Installed -and $NoUninstall) {
+    } elseif ($script:Installed) {
         Write-Line ('kept: ' + $AppDir)
+        if ($script:LeftRunning) { Write-Line ('running: process ' + $script:LeftRunning.Id + ' (close it before uninstalling)') }
         Write-Line ('uninstall with: "' + (Join-Path $AppDir 'unins000.exe') + '" /VERYSILENT')
     }
 }

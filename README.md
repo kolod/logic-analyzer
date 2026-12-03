@@ -118,7 +118,7 @@ the first, starts the installed program, waits for its window, and uninstalls. I
 time and ends with `PASS` or `FAIL (step <name>)`; the exit code is 0, or 10 to 16 for the first failed step
 (prerequisites, build, pack, install, reinstall, start, uninstall), and it never waits for input. Switches:
 `-Release` (the release profile), `-NoBuild` (reuse the last build), `-InstallerOnly` (stop after the installer is made),
-`-NoReinstall`, `-NoUninstall` (alias `-Keep`; leave the test installation and print how to remove it), `-Iscc <path>`, `-WorkDir <path>`. The
+`-NoReinstall`, `-NoClose` (leave the started program running; this also skips the uninstall), `-NoUninstall` (alias `-Keep`; leave the test installation and print how to remove it), `-Iscc <path>`, `-WorkDir <path>`. The
 logs of every step are in the folder it names at the end. On the development machine the whole check takes about 45
 seconds from a clean build folder and about 10 seconds with a warm build. The contract is in
 [specs/022-windows-installer/contracts/check-script.md](specs/022-windows-installer/contracts/check-script.md).
