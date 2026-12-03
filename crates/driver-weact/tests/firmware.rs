@@ -22,7 +22,10 @@ fn the_embedded_image_is_the_one_recorded_in_the_source_notes() {
         .split('`')
         .nth(1)
         .expect("the checksum is in backticks");
-    let actual = format!("{:x}", Sha256::digest(EMBEDDED));
+    let actual: String = Sha256::digest(EMBEDDED)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect();
     assert_eq!(
         actual, recorded,
         "the image and SOURCE.md have drifted apart"
