@@ -68,7 +68,7 @@ branch and start the workflow by hand (`gh workflow run release.yml --ref 024-re
   `$RUNNER_TEMP/package-check/a/logic-analyzer_<version>_amd64.deb` into its `.sha256` written from that folder; upload
   artifact `debian-package` (deb and `.sha256`, `if-no-files-found: error`, retention 14); on failure upload
   `$RUNNER_TEMP/package-check/logs` as `debian-package-logs`
-- [ ] T009 Make T003 pass (`cargo test -p la-app --test release_workflow`), push the branch and start a trial run;
+- [X] T009 Make T003 pass (`cargo test -p la-app --test release_workflow`), push the branch and start a trial run;
   fix what it shows until `verify`, `checks`, `windows` and `debian` pass. Record in research R3, R4, R5: whether Inno
   Setup was preinstalled, whether the installer start check found the window on the hosted runner (if not: add a
   `-NoStart` switch to `scripts/check-installer.ps1` that skips the start step and prints that it did, use it in the job,
@@ -85,7 +85,7 @@ branch and start the workflow by hand (`gh workflow run release.yml --ref 024-re
 - [X] T010 [US3] Extend `crates/app/tests/release_workflow.rs`: the artifact names `windows-installer` and
   `debian-package`, `retention-days: 14`, and the four file name patterns `logic-analyzer-setup-`, `.exe.sha256`,
   `logic-analyzer_`, `_amd64.deb.sha256` appear in `release.yml`
-- [ ] T011 [US3] Download the artifacts of the trial run of T009 (`gh run download <id>`), run `sha256sum -c` on both
+- [X] T011 [US3] Download the artifacts of the trial run of T009 (`gh run download <id>`), run `sha256sum -c` on both
   `.sha256` files, confirm that no tag and no release were created (`gh release list`, `git ls-remote --tags origin`), and
   record the result and times in `specs/024-release-publishing/quickstart.md`
 
@@ -169,7 +169,7 @@ previous release.
 
 ## Phase 8: Polish & Cross-Cutting
 
-- [ ] T024 Run the local gate (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D
+- [X] T024 Run the local gate (`cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D
   warnings`, `cargo test --workspace --all-features`, `cargo deny --all-features check`) and a final trial run of the
   finished workflow
 - [ ] T025 Walk through quickstart S1–S4 once more, tick each, and list in the PR what is left for after the merge (the

@@ -124,3 +124,16 @@ Items marked **to verify** are confirmed by a trial run in the implementation an
 
 Signing, a package repository, other architectures, publishing the `quick` builds, changelog files in the repository,
 automatic version bumps.
+
+## Results of the first trial run (2026-12-05, PR #67, run 47552964425)
+
+- `verify` 4 s; `windows` 19.6 min; `debian` 6.2 min; `checks` and `publish` skipped (a pull request: trial mode).
+- **Inno Setup (R4)**: already on the `windows-latest` image (`C:\ProgramData\Chocolateyin\ISCC.exe`); the install
+  branch of the step was not needed but stays for a future image without it.
+- **Start check (R4)**: works on the hosted Windows runner (window after 0.1 s); no `-NoStart` switch is needed.
+- **Time (R5, SC-001)**: the Windows job is dominated by the cold release build (1,128 s); the Debian one by the builder
+  image and its release build (292 s). The jobs run in parallel with the CI gate, so a release takes about 20 minutes,
+  within the 30 of SC-001. A Cargo cache for the release profile would shorten it but is left out: releases are rare and a
+  cold build is the safer proof.
+- **Files**: the artifacts `windows-installer` and `debian-package` each hold the package and its `.sha256`;
+  `sha256sum -c` of both passes after download.

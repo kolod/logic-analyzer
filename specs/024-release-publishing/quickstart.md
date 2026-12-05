@@ -52,3 +52,11 @@ commands passes on Windows and on Debian. Delete the test release and tag afterw
 
 The time of each job and of the whole run, the Inno Setup source on the Windows image (R4), whether the start check
 works on the hosted Windows runner (R4), the `changes` behaviour in the call (R3), the notes format (R7).
+
+## Recorded results
+
+- **S1**: 11 tests pass.
+- **S2** (2026-12-05, trial run on PR #67): `verify`, `windows`, `debian` pass (4 s, 19.6 min, 6.2 min); two artifacts with
+  the four files; `sha256sum -c` passes for both; no tag and no release created.
+- **S3, S4**: not yet run. They need test tags pushed to the repository (and, for publishing, a commit on `main`), which is
+  left for the maintainer, before or after the merge.
