@@ -165,8 +165,12 @@ fn field_eq(text: &str, name: &str) -> Option<String> {
     })
 }
 
-/// Runs `shell -n file` where `shell` exists; a missing shell skips the check quietly.
+/// Runs `shell -n file` where `shell` exists (not on Windows); a missing shell skips the check quietly.
 fn syntax_check(shell: &str, relative: &str) {
+    // On Windows `bash` may be the launcher of WSL, which fails without a distribution; the Debian job checks it.
+    if cfg!(windows) {
+        return;
+    }
     let result = Command::new(shell)
         .arg("-n")
         .arg(relative)
