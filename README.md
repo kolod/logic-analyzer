@@ -22,6 +22,27 @@ arrive in later features. See the [user guide](docs/user-guide.md), the
 
 Supported operating systems: Windows 10/11 and Debian 13.
 
+## Installing on Windows
+
+Windows 10 and 11 (64-bit) have an installer, `logic-analyzer-setup-<version>.exe`. Run it and press Next: it
+installs for your own account, so it does not ask for administrator rights, puts the program in
+`%LOCALAPPDATA%\Programs\Logic Analyzer`, adds **Logic Analyzer** to the Start menu (a desktop shortcut is offered, off by
+default) and lists it under **Installed apps**. Its own pages are in the language of the system when that is one of
+English, German, French, Spanish, Japanese or Ukrainian, and in English otherwise.
+
+- **Upgrading**: run the installer of a newer version, or of the same one to repair; it replaces the program in place and
+  keeps your settings. Close the program first: if it is running, the installer lists it and asks you to close it, and a
+  silent installation stops without changing anything. An older installer over a newer version asks before it goes on.
+- **Removing**: **Installed apps** → Logic Analyzer → Uninstall. Your settings, logs, captures and session files are
+  not deleted (they are outside the program folder, see the [user guide](docs/user-guide.md)).
+- **Silent installation**: `logic-analyzer-setup-<version>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
+  /DIR="<folder>" /LOG="<file>"`; the exit codes are in
+  [the installer contract](specs/022-windows-installer/contracts/installer-cli.md).
+- **The installer is not signed**, so Windows SmartScreen may warn the first time: choose *More info* → *Run anyway*.
+- **A device needs its driver**: the installer does not install USB drivers. The WeAct LogicAnalyzer V1 needs WinUSB,
+  installed once with Zadig; the steps are in [docs/drivers/weact.md](docs/drivers/weact.md). The simulated device needs
+  nothing.
+
 ## Building and testing
 
 Requirements:
@@ -69,6 +90,38 @@ Windows that cut the lag of a drag from about 100 ms to about 20 ms. Set `LA_VSY
 To measure what you actually see (how far the picture is behind the pointer, including what the graphics card and the
 display add), `scripts/frame-trace` records the screen while the mouse drags the view over generated data at several
 zooms and speeds and reads the video: see its [README](scripts/frame-trace/README.md).
+
+### Building the installer (Windows)
+
+The installer is made with [Inno Setup](https://jrsoftware.org/isinfo.php) 6 or 7 (`winget install JRSoftware.InnoSetup`)
+from `installer/logic-analyzer.iss`. The version and the executable are given on the command line, so nothing is typed
+twice; the version is the one of the `la-app` crate:
+
+```text
+cargo build --release -p la-app
+iscc /DAppVersion=<version> /DSourceExe=target\release\logic-analyzer.exe installer\logic-analyzer.iss
+```
+
+The result is `target\installer-out\logic-analyzer-setup-<version>.exe` (about 6 MB; `target` is not committed).
+`ISCC.exe` is in the Inno Setup folder (`C:\Program Files\Inno Setup 7`) and is not on the `PATH` by default.
+
+To check the whole path in under a minute, run the check script (needs a Windows desktop session):
+
+```text
+pwsh scripts/check-installer.ps1
+```
+
+It makes a quick build (`--profile quick`, in `target/installer`, so a running program does not lock it), packs it as
+a *test product* that Windows treats as another program than the real one (so your own installation is never touched),
+installs it silently into a temporary folder with a space and a non-Latin letter in its name, installs it again over
+the first, starts the installed program, waits for its window, and uninstalls. It prints one line per step with its
+time and ends with `PASS` or `FAIL (step <name>)`; the exit code is 0, or 10 to 16 for the first failed step
+(prerequisites, build, pack, install, reinstall, start, uninstall), and it never waits for input. Switches:
+`-Release` (the release profile), `-NoBuild` (reuse the last build), `-InstallerOnly` (stop after the installer is made),
+`-NoReinstall`, `-NoClose` (leave the started program running; this also skips the uninstall), `-NoUninstall` (alias `-Keep`; leave the test installation and print how to remove it), `-Iscc <path>`, `-WorkDir <path>`. The
+logs of every step are in the folder it names at the end. On the development machine the whole check takes about 45
+seconds from a clean build folder and about 10 seconds with a warm build. The contract is in
+[specs/022-windows-installer/contracts/check-script.md](specs/022-windows-installer/contracts/check-script.md).
 
 Checks that CI enforces on both operating systems:
 

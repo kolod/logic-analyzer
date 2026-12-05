@@ -17,6 +17,15 @@ debug = "line-tables-only"
 [profile.release]
 panic = "unwind"
 
+# A faster build for the installer check (scripts/check-installer.ps1): it proves the packaging, it is not what a
+# release ships. `panic = "unwind"` is inherited on purpose (constitution Principle I).
+[profile.quick]
+inherits = "release"
+opt-level = 1
+debug = false
+incremental = true
+codegen-units = 256
+
 # Panic-safety policy (constitution Principle I, spec FR-009..FR-011).
 # Production code MUST NOT panic on external input. Tests are relaxed in clippy.toml.
 # An exception needs a local `#[allow(..., reason = "...")]` with a justification.
