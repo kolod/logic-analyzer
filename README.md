@@ -43,6 +43,28 @@ English, German, French, Spanish, Japanese or Ukrainian, and in English otherwis
   installed once with Zadig; the steps are in [docs/drivers/weact.md](docs/drivers/weact.md). The simulated device needs
   nothing.
 
+## Installing on Debian
+
+Debian 13 on `amd64` has a package, `logic-analyzer_<version>_amd64.deb`. Install it with one command; `apt` fetches
+the libraries it needs and asks nothing:
+
+```text
+sudo apt install ./logic-analyzer_<version>_amd64.deb
+```
+
+**Logic Analyzer** then appears in the applications menu with its icon, and `logic-analyzer` starts it from a terminal.
+The package also installs the access rule for the WeAct LogicAnalyzer V1, so the user who is logged in opens the board
+without `sudo`; if the board was already plugged in, unplug it and plug it in once more.
+
+- **Upgrading and reinstalling**: install the newer file (or the same one again) the same way; it replaces the program
+  in place and keeps one entry in `dpkg -l logic-analyzer`.
+- **Removing**: `sudo apt remove logic-analyzer` (or `purge`) removes the program, the menu entry and the rule. Your
+  settings, logs, captures and session files are in your home folder and are not touched (see the
+  [user guide](docs/user-guide.md)).
+- **Other systems**: the package is for Debian 13 only. On Debian 12 or Ubuntu 24.04 `apt` refuses it and names the
+  libraries that are too old; on another architecture it refuses it outright. Build from source there.
+- **The package is not signed and not in an apt repository**; it is a file you download and install.
+
 ## Building and testing
 
 Requirements:
@@ -122,6 +144,35 @@ time and ends with `PASS` or `FAIL (step <name>)`; the exit code is 0, or 10 to 
 logs of every step are in the folder it names at the end. On the development machine the whole check takes about 45
 seconds from a clean build folder and about 10 seconds with a warm build. The contract is in
 [specs/022-windows-installer/contracts/check-script.md](specs/022-windows-installer/contracts/check-script.md).
+
+### Building the Debian package
+
+The package is made by `scripts/build-deb.sh` and checked by `scripts/check-package.sh`; both are `bash` scripts for
+Debian 13. On any other machine with Docker (or Podman) they run the build in a `debian:trixie` container (a builder
+image is made once; two named volumes, `la-package-cargo` and `la-package-target`, keep the build warm), so a developer
+on Windows needs only Docker Desktop and Git Bash, or the WSL Debian with Docker.
+
+```text
+bash scripts/build-deb.sh --release        # the package of a release: target/package/logic-analyzer_<version>_amd64.deb
+bash scripts/check-package.sh              # the quick check of the whole path
+```
+
+The package is made without `debhelper`: `scripts/build-deb.sh` stages the files (program, desktop entry, icons, device
+rule, copyright, changelog) and calls `dpkg-deb`; the templates are in `packaging/debian/`. It runs `lintian` on the
+result and fails on any warning that is not in `packaging/debian/lintian-overrides` (each override has its reason).
+The same sources give the same file, byte for byte.
+
+The check builds a quick package (`--profile quick`), builds it again and compares the two files, then in a fresh
+`debian:trixie` container installs it with `apt`, checks the files, their modes, the udev rule and the desktop entry,
+installs it again and a newer version over it, starts the installed program on a virtual display and waits for its
+window, then removes and purges it and confirms that the user's file is still there. It prints one line per step with
+its time and ends with `PASS` or `FAIL (step <name>)`; the exit code is 0, or 10 to 18 for the first failed step
+(prerequisites, build, package, lint, install, reinstall, start, remove, reproducible), and it never waits for input.
+Switches: `--release`, `--no-build` (reuse the last build), `--package-only` (stop after the package is made and
+linted), `--keep` (leave the container and print how to enter it), `--no-reinstall`, `--no-container` (on a
+throw-away Debian 13 as root, as the CI job does), `--work-dir <dir>`. The logs are in
+`target/package-check/<time>/logs`. The contracts are in
+[specs/023-debian-package/contracts/](specs/023-debian-package/contracts/).
 
 Checks that CI enforces on both operating systems:
 

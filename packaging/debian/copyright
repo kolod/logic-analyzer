@@ -1,0 +1,63 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: logic-analyzer
+Source: https://github.com/kolod/logic-analyzer
+
+Files: *
+Copyright: 2025-2026 the Logic Analyzer project authors
+License: GPL-3
+ This program is free software: you can redistribute it and/or modify it under
+ the terms of the GNU General Public License version 3 as published by the Free
+ Software Foundation.
+ .
+ On Debian systems, the full text of the GNU General Public License version 3
+ can be found in /usr/share/common-licenses/GPL-3.
+
+Files: usr/bin/logic-analyzer
+Copyright: the Logic Analyzer project authors
+ the authors of the statically linked Rust crates
+License: GPL-3
+Comment: The program contains the firmware, the fonts and the Rust crates listed
+ below. The licences and copyright notices of the crates are in
+ /usr/share/doc/logic-analyzer/third-party-notices.md.gz (permissive licences:
+ MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Unicode-3.0, Zlib, MPL-2.0,
+ CC0-1.0 and BSL-1.0).
+
+Files: usr/bin/logic-analyzer
+Copyright: the sigrok project authors
+License: GPL-2+
+Comment: The firmware image of the WeAct LogicAnalyzer V1 (fx2lafw 0.1.7,
+ modified) is embedded in the program. The source and the patch are in
+ crates/driver-weact/firmware/ of the source repository (SOURCE.md). The
+ helper library that the firmware uses is LGPL-2.1+.
+
+Files: usr/bin/logic-analyzer
+Copyright: The Fira Sans Project Authors
+ The Noto Project Authors
+License: OFL-1.1
+Comment: Fira Sans (bundled by the iced toolkit) and a subset of Noto Sans JP
+ are embedded in the program.
+
+License: GPL-2+
+ This program is free software; you can redistribute it and/or modify it under
+ the terms of the GNU General Public License as published by the Free Software
+ Foundation; either version 2 of the License, or (at your option) any later
+ version.
+ .
+ On Debian systems, the full text of the GNU General Public License version 2
+ can be found in /usr/share/common-licenses/GPL-2.
+
+License: OFL-1.1
+ This Font Software is licensed under the SIL Open Font License, Version 1.1.
+ The full text is at https://openfontlicense.org and, for Noto Sans JP, in
+ crates/app/assets/fonts/OFL-NotoSansJP.txt of the source repository.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy of
+ this software and associated documentation files (the "Software"), to deal in
+ the Software without restriction, including without limitation the rights to
+ use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies
+ of the Software, subject to the following condition: the copyright notice and
+ this permission notice shall be included in all copies or substantial portions
+ of the Software. The Software is provided "as is", without warranty of any
+ kind. The statically linked crates under this and the other licences listed
+ above are described in /usr/share/doc/logic-analyzer/third-party-notices.md.gz.

@@ -443,7 +443,11 @@ Every menu entry shows its shortcut, and every command can be reached from the k
 - The window needs a working graphics driver (Vulkan or OpenGL, for example `mesa-vulkan-drivers`)
   and a desktop session (X11 or Wayland). File dialogs use the desktop portal when there is one
   (`xdg-desktop-portal` with the backend of your desktop).
-- *To be confirmed on a clean Debian 13 installation: the exact list of runtime packages.*
+- Installed from the package (see the README), the program is `/usr/bin/logic-analyzer`, the licence and notices are in
+  `/usr/share/doc/logic-analyzer`, and your settings are in `~/.config/logic-analyzer/settings.json`; the logs are where
+  **Help → Show log location** opens. Removing the package keeps all of them. The package depends on the libraries the
+  window needs (X11 and Wayland client libraries, `libxkbcommon`, the Vulkan loader and a Mesa Vulkan driver), so nothing
+  more has to be installed by hand.
 
 ## Real hardware
 
