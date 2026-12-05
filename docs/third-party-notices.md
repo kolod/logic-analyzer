@@ -35,6 +35,8 @@ of the CI keeps it within the licences the project allows).
 | Tool | Used for | Licence |
 |------|----------|---------|
 | Inno Setup (6 or 7; the check script uses what is installed) | makes the Windows installer from `installer/logic-analyzer.iss` | the Inno Setup licence, which allows distributing the installers it makes; no code of it is in this repository |
+| `dpkg-dev` and `lintian` (Debian's packaging tools) | make and check the Debian package (`scripts/build-deb.sh`) | GPL; used on the build machine, not shipped |
+| Docker or Podman | an optional clean Debian 13 for the package build and check | not shipped |
 
 Every installer carries the small setup program that Inno Setup provides; the application itself is unchanged by it.
 

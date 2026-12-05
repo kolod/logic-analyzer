@@ -139,6 +139,11 @@ checked with `pwsh scripts/check-installer.ps1`: it builds, packs, installs sile
 uninstalls in about a minute. It needs [Inno Setup](https://jrsoftware.org/isinfo.php) (`winget install
 JRSoftware.InnoSetup`) and a Windows desktop session; see the README for its switches.
 
+A change that can affect the Debian package (a new library the window loads, the icon, the desktop entry, the device
+rule, `packaging/`) is also checked with `bash scripts/check-package.sh`: it builds, packages, lints, installs in a clean
+`debian:trixie` container, starts the installed program and removes it. It needs Docker (or Podman); on Windows run it
+from Git Bash or from the WSL Debian. See the README for its switches.
+
 ## 6. Dependencies
 
 Prefer the standard library. A new dependency needs a justification in the plan

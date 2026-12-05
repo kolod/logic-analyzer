@@ -1,0 +1,18 @@
+Package: logic-analyzer
+Version: @VERSION@
+Architecture: amd64
+Maintainer: Logic Analyzer project <logic-analyzer@users.noreply.github.com>
+Section: electronics
+Priority: optional
+Installed-Size: @INSTALLED_SIZE@
+Depends: @DEPENDS@
+Recommends: xdg-desktop-portal
+Homepage: https://github.com/kolod/logic-analyzer
+Description: logic analyzer: capture, view and decode digital signals
+ Logic Analyzer captures digital signals, shows them as waveforms and
+ decodes the protocols on them. It works with a built-in simulated device
+ and with the WeAct LogicAnalyzer V1 (USB 1d50:608c), whose firmware it
+ carries. The interface is available in six languages.
+ .
+ The package installs a udev rule, so that the user who is logged in can
+ open the analyzer without administrator rights.

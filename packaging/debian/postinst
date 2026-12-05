@@ -1,0 +1,18 @@
+#!/bin/sh
+# Reloads the udev rules so that the WeAct LogicAnalyzer V1 can be opened without administrator rights.
+# It never fails the installation because udev could not be reloaded, and never touches a user's files.
+set -e
+
+case "$1" in
+    configure)
+        if command -v udevadm >/dev/null 2>&1 && [ -d /run/udev ]; then
+            udevadm control --reload-rules || true
+            udevadm trigger --action=add --subsystem-match=usb \
+                --attr-match=idVendor=1d50 --attr-match=idProduct=608c || true
+        else
+            echo "logic-analyzer: udev is not running; the device rule is read at the next start or plug-in."
+        fi
+        ;;
+esac
+
+exit 0

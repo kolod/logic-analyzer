@@ -46,7 +46,9 @@ identifies the board by its USB identity.
 
 ## Access on Debian 13
 
-Give your user access with the udev rule, once, no administrator rights are needed afterwards:
+If you installed the Debian package, the rule is already installed and loaded: there is nothing to do. If the board
+was plugged in during the installation, unplug it and plug it in once more. For a build from source, give your user
+access with the udev rule, once; no administrator rights are needed afterwards:
 
 ```text
 sudo cp packaging/linux/60-logic-analyzer-weact.rules /etc/udev/rules.d/

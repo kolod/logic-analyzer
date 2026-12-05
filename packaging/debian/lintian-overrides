@@ -1,0 +1,8 @@
+# Overrides for logic-analyzer; every line says why the finding is accepted.
+
+# A graphical program started from the menu; a manual page is a later addition (spec 023, research R8).
+logic-analyzer: no-manual-page [usr/bin/logic-analyzer]
+
+# The udev rule is for a USB device that is recognised by its vendor and product number, which is what the rule
+# says; the package ships no AppStream metadata, so there is nowhere to declare the modalias (a later addition).
+logic-analyzer: appstream-metadata-missing-modalias-provide usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
