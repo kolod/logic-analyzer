@@ -1,0 +1,262 @@
+# Release: builds, checks and publishes the Windows installer and the Debian package.
+# See specs/024-release-publishing/contracts/release-workflow.md.
+#
+# - A pushed tag vX.Y.Z (or vX.Y.Z-suffix) on main whose version equals the la-app crate publishes
+#   the GitHub release, with each package and its .sha256 file.
+# - Run by hand with publish=false (any branch) it is a trial: the same builds and checks, the files
+#   as run artifacts, nothing published. publish=true is accepted only on a tag; replace=true then
+#   replaces the files of an existing release.
+# - A pull request that changes the release machinery gets a trial run.
+# Nothing is published unless every job passed. Only the publish job may write.
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # A pull request that changes the release machinery gets a trial run (a hand start is only
+  # possible once the workflow is on the default branch).
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - scripts/check-installer.ps1
+      - scripts/check-package.sh
+      - scripts/build-deb.sh
+      - installer/**
+      - packaging/**
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release (only on a version tag). Off = trial run.
+        type: boolean
+        default: false
+      replace:
+        description: Replace the files of an existing release (with publish).
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  verify:
+    name: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check the tag, the version and the branch
+        id: check
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          form='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$'
+          version="$(sed -n '/^\[package\]/,/^\[/{s/^version *= *"\(.*\)"/\1/p}' crates/app/Cargo.toml | head -n 1)"
+          [ -n "$version" ] || fail "no version in crates/app/Cargo.toml"
+          [[ "$version" =~ $form ]] || fail "the crate version $version is not X.Y.Z or X.Y.Z-suffix"
+          mode=trial
+          if [ "$EVENT" = push ] || [ "${PUBLISH:-false}" = true ]; then mode=release; fi
+          tag=""
+          if [ "$mode" = release ]; then
+            [ "$REF_TYPE" = tag ] || fail "a release is published only from a version tag, not from $REF_NAME"
+            tag="$REF_NAME"
+            [[ "${tag#v}" =~ $form ]] && [ "${tag:0:1}" = v ] || fail "$tag is not a version tag (vX.Y.Z or vX.Y.Z-suffix)"
+            [ "$tag" = "v$version" ] || fail "the tag $tag does not match the crate version $version (expected v$version)"
+            git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+            git merge-base --is-ancestor "$GITHUB_SHA" origin/main || fail "the commit $GITHUB_SHA of $tag is not on main"
+          fi
+          prerelease=false
+          case "$version" in *-*) prerelease=true ;; esac
+          echo "mode=$mode version=$version tag=$tag prerelease=$prerelease"
+          {
+            echo "mode=$mode"
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+  checks:
+    name: checks
+    needs: verify
+    # A pull request already runs the CI gate itself.
+    if: github.event_name != 'pull_request'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  windows:
+    name: windows
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-rust
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          $found = @(
+            (Get-Command 'ISCC.exe' -ErrorAction SilentlyContinue).Source,
+            (Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'),
+            (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+          ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if (-not $found) {
+            Write-Host 'Inno Setup is not on the image: installing it'
+            choco install innosetup -y --no-progress
+            $found = @(
+              (Join-Path $env:ProgramFiles 'Inno Setup 7\ISCC.exe'),
+              (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe')
+            ) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          }
+          if (-not $found) { throw 'ISCC.exe not found after installing Inno Setup' }
+          Write-Host "ISCC: $found"
+          "ISCC=$found" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Build and check the installer (install, start, uninstall)
+        shell: pwsh
+        run: pwsh scripts/check-installer.ps1 -Release -Iscc $env:ISCC -WorkDir (Join-Path $env:RUNNER_TEMP 'installer-check')
+      - name: Make the release installer from the checked executable
+        shell: pwsh
+        run: |
+          $exe = Join-Path $PWD 'target\installer\release\logic-analyzer.exe'
+          & $env:ISCC "/DAppVersion=$env:VERSION" "/DSourceExe=$exe" 'installer\logic-analyzer.iss'
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with $LASTEXITCODE" }
+      - name: Checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd target/installer-out
+          file="logic-analyzer-setup-$VERSION.exe"
+          test -f "$file"
+          printf '%s  %s\n' "$(sha256sum "$file" | cut -c1-64)" "$file" > "$file.sha256"
+          cat "$file.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-installer
+          path: |
+            target/installer-out/logic-analyzer-setup-${{ needs.verify.outputs.version }}.exe
+            target/installer-out/logic-analyzer-setup-${{ needs.verify.outputs.version }}.exe.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: windows-installer-logs
+          path: ${{ runner.temp }}/installer-check
+          retention-days: 14
+
+  debian:
+    name: debian
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      VERSION: ${{ needs.verify.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build and check the package (lint, install, start, remove in debian:trixie)
+        shell: bash
+        run: bash scripts/check-package.sh --release --work-dir "$RUNNER_TEMP/package-check"
+      - name: Checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          file="logic-analyzer_${VERSION}_amd64.deb"
+          cp "$RUNNER_TEMP/package-check/a/$file" "$RUNNER_TEMP/dist/"
+          cd "$RUNNER_TEMP/dist"
+          printf '%s  %s\n' "$(sha256sum "$file" | cut -c1-64)" "$file" > "$file.sha256"
+          cat "$file.sha256"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: debian-package
+          path: |
+            ${{ runner.temp }}/dist/logic-analyzer_${{ needs.verify.outputs.version }}_amd64.deb
+            ${{ runner.temp }}/dist/logic-analyzer_${{ needs.verify.outputs.version }}_amd64.deb.sha256
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: debian-package-logs
+          path: ${{ runner.temp }}/package-check/logs
+          retention-days: 14
+
+  publish:
+    name: publish
+    needs: [verify, checks, windows, debian]
+    if: needs.verify.outputs.mode == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.verify.outputs.tag }}
+      VERSION: ${{ needs.verify.outputs.version }}
+      PRERELEASE: ${{ needs.verify.outputs.prerelease }}
+      REPLACE: ${{ inputs.replace }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-installer
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: debian-package
+          path: dist
+      - name: Publish the release
+        shell: bash
+        working-directory: dist
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          files=(
+            "logic-analyzer-setup-$VERSION.exe" "logic-analyzer-setup-$VERSION.exe.sha256"
+            "logic-analyzer_${VERSION}_amd64.deb" "logic-analyzer_${VERSION}_amd64.deb.sha256"
+          )
+          for f in "${files[@]}"; do test -f "$f" || fail "missing release file $f"; done
+          # The files are the ones the checks used: verify them again after the hand-over.
+          sha256sum -c "logic-analyzer-setup-$VERSION.exe.sha256" "logic-analyzer_${VERSION}_amd64.deb.sha256"
+
+          if count="$(gh release view "$TAG" --json assets --jq '.assets | length' 2>/dev/null)"; then
+            if [ "$count" -gt 0 ] && [ "${REPLACE:-false}" != true ]; then
+              fail "the release $TAG already has $count files; run the workflow by hand on the tag with publish and replace to replace them"
+            fi
+            gh release upload "$TAG" "${files[@]}" --clobber
+            echo "files of the existing release $TAG replaced"
+            exit 0
+          fi
+
+          extra=()
+          if [ "$PRERELEASE" = true ]; then extra+=(--prerelease --latest=false); fi
+          if ! gh release create "$TAG" "${files[@]}" --verify-tag --title "Logic Analyzer $VERSION" \
+              --generate-notes --notes "Built from commit $GITHUB_SHA." "${extra[@]}"; then
+            # Never leave a release with only some of its files (the tag is kept).
+            if gh release view "$TAG" >/dev/null 2>&1; then gh release delete "$TAG" --yes || true; fi
+            fail "publishing $TAG failed; nothing was left published"
+          fi
+          echo "published $TAG"

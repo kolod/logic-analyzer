@@ -32,7 +32,8 @@ built and verified without capture hardware, using the virtual device.
 | 021 | `021-modbus-rtu-decoder` | Modbus RTU decoder and generator: the first decoder that reads other decoders, with two inputs (the UART decoders of the master and of the slave, or one of them); messages cut at the silences, CRC-16, requests paired with answers, the common functions read in words, exceptions, errors and requests with no answer, items for stacking; decoder API 1.4 (item roles, merged input, stacked generators, `DECO` version 2). | 007, 019, 020 |
 | 022 | `022-windows-installer` | The Windows installer (Inno Setup: per user, no administrator rights, upgrades in place, keeps the settings and captures, six languages) and `scripts/check-installer.ps1`, a one-command check that builds, packs, installs silently, starts the installed program and uninstalls. | 014 |
 | 023 | `023-debian-package` | The Debian package (`logic-analyzer_<version>_amd64.deb`: menu entry, icons, udev rule, installs, upgrades and removes cleanly, byte-for-byte reproducible) and `scripts/check-package.sh`, a one-command check in a clean `debian:trixie` container. | 014 |
-| 024+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing and publishing the installer, opening a file given on the command line (and the `.lasession` association). | — |
+| 024 | `024-release-publishing` | Publishing releases: a version tag on `main` builds and checks the Windows installer and the Debian package and publishes them on GitHub Releases with a `.sha256` file each; trial runs by hand and on pull requests. | 022, 023 |
+| 025+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing the installer and the package, opening a file given on the command line (and the `.lasession` association). | — |
 
 ## Notes on the order
 

@@ -22,6 +22,29 @@ arrive in later features. See the [user guide](docs/user-guide.md), the
 
 Supported operating systems: Windows 10/11 and Debian 13.
 
+## Downloading
+
+The released files are on the [releases page](https://github.com/kolod/logic-analyzer/releases). Each release has:
+
+| File | For |
+|---|---|
+| `logic-analyzer-setup-<version>.exe` | Windows 10 and 11, 64-bit |
+| `logic-analyzer_<version>_amd64.deb` | Debian 13, `amd64` |
+| `<file>.sha256` | the SHA-256 checksum of the file of the same name |
+
+Each file is built and checked by the project's automation from the commit the release names. The files are not signed;
+to make sure a download is complete and unchanged, compare it with its checksum file:
+
+```text
+# Debian (prints "OK")
+sha256sum -c logic-analyzer_<version>_amd64.deb.sha256
+
+# Windows PowerShell (prints True)
+(Get-FileHash .\logic-analyzer-setup-<version>.exe).Hash -eq (Get-Content .\logic-analyzer-setup-<version>.exe.sha256).Split(' ')[0]
+```
+
+A version with a suffix (`-rc.1`, `-beta.1`) is a pre-release, for testing.
+
 ## Installing on Windows
 
 Windows 10 and 11 (64-bit) have an installer, `logic-analyzer-setup-<version>.exe`. Run it and press Next: it

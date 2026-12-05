@@ -144,6 +144,28 @@ rule, `packaging/`) is also checked with `bash scripts/check-package.sh`: it bui
 `debian:trixie` container, starts the installed program and removes it. It needs Docker (or Podman); on Windows run it
 from Git Bash or from the WSL Debian. See the README for its switches.
 
+### Making a release
+
+Releases are published by `.github/workflows/release.yml`
+([contract](specs/024-release-publishing/contracts/release-workflow.md)); nothing is built or uploaded by hand.
+
+1. Set `version` in `crates/app/Cargo.toml` (`X.Y.Z`, or `X.Y.Z-rc.1` for a pre-release) in a pull request and merge it.
+2. Optionally, a trial run: Actions → Release → Run workflow on `main` with *publish* off. It builds and checks both
+   packages and keeps them, with their `.sha256` files, as run artifacts for 14 days. A pull request that changes the
+   release files (`release.yml`, the check scripts, `installer/`, `packaging/`) gets a trial run by itself.
+3. Tag the merged commit and push the tag:
+
+   ```text
+   git tag vX.Y.Z <commit on main>
+   git push origin vX.Y.Z
+   ```
+
+The run checks that the tag equals the crate version and is on `main`, runs the whole CI gate again, builds and checks
+the installer on Windows and the package on Debian 13, and only if everything passed publishes the release with the four
+files. If it fails, nothing is published: the failed job says why. Fix the cause, then delete the tag (`git push origin
+:refs/tags/vX.Y.Z`, `git tag -d vX.Y.Z`) and tag again. To replace the files of a release that was published, run the
+workflow by hand on the tag with *publish* and *replace* on.
+
 ## 6. Dependencies
 
 Prefer the standard library. A new dependency needs a justification in the plan
