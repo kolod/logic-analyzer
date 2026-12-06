@@ -61,6 +61,7 @@ fn activity_key(activity: Activity) -> Key {
         Activity::Saving => "status-saving",
         Activity::Loading => "status-loading",
         Activity::Cropping => "status-cropping",
+        Activity::Closing { .. } => "status-closing",
     })
 }
 

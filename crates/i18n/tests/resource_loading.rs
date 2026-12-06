@@ -53,7 +53,9 @@ fn every_message_of_every_language_formats_without_a_problem() {
             .text("text", "t")
             .trusted("lost", "1")
             .trusted("kept", "2")
-            .uint("percent", 3);
+            .uint("percent", 3)
+            .trusted("rate", "1 MHz")
+            .trusted("length", "1 s");
         for id in &ids {
             let text = l.message(
                 &Key::from_static(Box::leak(id.clone().into_boxed_str())),

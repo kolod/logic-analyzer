@@ -12,6 +12,7 @@ status-capturing = Capture en cours
 status-saving = Enregistrement
 status-loading = Chargement
 status-cropping = Suppression des données
+status-closing = Fermeture
 status-memory = { $used } / { $limit }
 end-reason-completed = Capture terminée
 end-reason-stopped = Arrêtée par vous
@@ -26,12 +27,14 @@ notice-device-removed = L'appareil sélectionné « { $text } » n'est plus disp
 
 menu-file = Fichier
 menu-file-new = Nouvelle capture
+menu-file-close-tab = Fermer l'onglet
 menu-file-quit = Quitter
 menu-capture = Capture
 menu-capture-start = Démarrer
 menu-capture-stop = Arrêter
 menu-capture-restart-device = Redémarrer l'appareil
 menu-capture-bootloader = Redémarrer en bootloader
+menu-capture-keep = Garder dans un nouvel onglet
 
 ### Barre d'outils, vue et boîtes de dialogue
 
@@ -196,6 +199,8 @@ notice-view-newer = Les réglages d’affichage de ce fichier viennent d’une v
 
 menu-file-settings = Paramètres…
 menu-view-scale-up = Interface plus grande
+menu-view-next-tab = Onglet suivant
+menu-view-previous-tab = Onglet précédent
 menu-view-scale-down = Interface plus petite
 menu-view-sample-marks = Afficher les points de mesure
 menu-help-about = À propos
@@ -508,3 +513,25 @@ notice-decoders-newer = Ce fichier contient des décodeurs d'une version plus r�
 notice-layout-newer = Ce fichier contient des hauteurs de signaux enregistrées par une version plus récente de l'application. Elles sont conservées telles quelles et non affichées ; la capture s'ouvre avec des hauteurs automatiques.
 settings-save-decoder-results = Enregistrer les résultats décodés avec la session
 settings-save-decoder-results-note = Le fichier est plus volumineux. Sans cela, les décodeurs se relancent à l'ouverture du fichier.
+
+### Tabs
+tabs-capture = Capture
+tabs-unsaved-capture = { $rate }, { $length }
+tabs-untitled = Sans titre { $number }
+tabs-keep = Garder cette capture dans son propre onglet
+tabs-close = Fermer
+tabs-clear = Vider
+tabs-copy = Copier vers
+tabs-copy-decoders = Décodeurs
+tabs-copy-channels = Réglages des canaux
+tabs-copy-all = Tous les réglages
+tabs-locked = Impossible de changer d'onglet pendant une capture ou une opération sur un fichier
+notice-tab-restore-failed = Un onglet de la session précédente n'a pas pu être restauré et s'affiche vide : { $text }
+dialog-close-tab-title = Fermer l'onglet ?
+dialog-close-tab-body = L'onglet « { $text } » n'a pas été enregistré. Que voulez-vous en faire ?
+dialog-close-failed-title = Onglets non conservés
+dialog-close-failed-body = Ces onglets n'ont pas pu être conservés pour le prochain démarrage : { $text }. Enregistrez-les dans des fichiers, fermez quand même en les perdant, ou revenez en arrière.
+dialog-close-anyway = Fermer quand même
+dialog-overwrite-open-title = Remplacer le fichier ouvert ?
+dialog-overwrite-open-body = Le fichier « { $text } » est ouvert dans un autre onglet. L'enregistrer ici le remplace ; cet onglet continue d'afficher ses propres données.
+dialog-overwrite-open-confirm = Remplacer

@@ -12,6 +12,7 @@ status-capturing = キャプチャ中
 status-saving = 保存中
 status-loading = 読み込み中
 status-cropping = データを削除中
+status-closing = 終了しています
 status-memory = { $used } / { $limit }
 end-reason-completed = キャプチャ完了
 end-reason-stopped = ユーザーが停止
@@ -26,12 +27,14 @@ notice-device-removed = 選択したデバイス「{ $text }」は利用でき�
 
 menu-file = ファイル
 menu-file-new = 新規キャプチャ
+menu-file-close-tab = タブを閉じる
 menu-file-quit = 終了
 menu-capture = キャプチャ
 menu-capture-start = 開始
 menu-capture-stop = 停止
 menu-capture-restart-device = デバイスを再起動
 menu-capture-bootloader = ブートローダーで再起動
+menu-capture-keep = 新しいタブに残す
 
 ### ツールバー、ビュー、ダイアログ
 
@@ -196,6 +199,8 @@ notice-view-newer = このファイルの表示設定は新しいバージョン
 
 menu-file-settings = 設定…
 menu-view-scale-up = 表示を拡大
+menu-view-next-tab = 次のタブ
+menu-view-previous-tab = 前のタブ
 menu-view-scale-down = 表示を縮小
 menu-view-sample-marks = サンプル点を表示
 menu-help-about = バージョン情報
@@ -508,3 +513,25 @@ notice-decoders-newer = このファイルには、より新しいバージョ�
 notice-layout-newer = このファイルには、新しいバージョンのアプリケーションが保存した信号の高さが含まれています。そのまま保持され表示されません。取り込みは自動の高さで開きます。
 settings-save-decoder-results = デコード結果をセッションと一緒に保存する
 settings-save-decoder-results-note = ファイルが大きくなります。保存しない場合は、ファイルを開くときにデコーダーが再実行されます。
+
+### Tabs
+tabs-capture = キャプチャ
+tabs-unsaved-capture = { $rate }、{ $length }
+tabs-untitled = 無題 { $number }
+tabs-keep = このキャプチャを専用のタブに残す
+tabs-close = 閉じる
+tabs-clear = クリア
+tabs-copy = コピー先
+tabs-copy-decoders = デコーダー
+tabs-copy-channels = チャンネル設定
+tabs-copy-all = すべての設定
+tabs-locked = キャプチャまたはファイル操作の実行中はタブを切り替えられません
+notice-tab-restore-failed = 前回のタブを復元できなかったため、空の状態で表示しています: { $text }
+dialog-close-tab-title = タブを閉じますか?
+dialog-close-tab-body = タブ「{ $text }」は保存されていません。どうしますか?
+dialog-close-failed-title = タブを保持できませんでした
+dialog-close-failed-body = 次の起動用に保持できなかったタブがあります: { $text }。ファイルに保存するか、失ってもかまわずに閉じるか、戻ってください。
+dialog-close-anyway = このまま閉じる
+dialog-overwrite-open-title = 開いているファイルを置き換えますか?
+dialog-overwrite-open-body = ファイル「{ $text }」は別のタブで開いています。ここに保存すると置き換えられます。そのタブには引き続き元のデータが表示されます。
+dialog-overwrite-open-confirm = 置き換える

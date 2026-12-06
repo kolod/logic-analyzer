@@ -12,6 +12,7 @@ status-capturing = Capturando
 status-saving = Guardando
 status-loading = Cargando
 status-cropping = Eliminando datos
+status-closing = Cerrando
 status-memory = { $used } / { $limit }
 end-reason-completed = Captura completada
 end-reason-stopped = Detenida por usted
@@ -26,12 +27,14 @@ notice-device-removed = El dispositivo seleccionado «{ $text }» ya no está di
 
 menu-file = Archivo
 menu-file-new = Nueva captura
+menu-file-close-tab = Cerrar pestaña
 menu-file-quit = Salir
 menu-capture = Captura
 menu-capture-start = Iniciar
 menu-capture-stop = Detener
 menu-capture-restart-device = Reiniciar el dispositivo
 menu-capture-bootloader = Reiniciar en el cargador
+menu-capture-keep = Conservar en una pestaña nueva
 
 ### Barra de herramientas, vista y diálogos
 
@@ -196,6 +199,8 @@ notice-view-newer = Los ajustes de vista de este archivo proceden de una versió
 
 menu-file-settings = Ajustes…
 menu-view-scale-up = Interfaz más grande
+menu-view-next-tab = Pestaña siguiente
+menu-view-previous-tab = Pestaña anterior
 menu-view-scale-down = Interfaz más pequeña
 menu-view-sample-marks = Mostrar los puntos de muestreo
 menu-help-about = Acerca de
@@ -508,3 +513,25 @@ notice-decoders-newer = Este archivo tiene decodificadores de una versión más 
 notice-layout-newer = Este archivo contiene alturas de señales guardadas por una versión más reciente de la aplicación. Se conservan tal cual y no se muestran; la captura se abre con alturas automáticas.
 settings-save-decoder-results = Guardar los resultados decodificados con la sesión
 settings-save-decoder-results-note = El archivo es más grande. Sin esto, los decodificadores se ejecutan de nuevo al abrir el archivo.
+
+### Tabs
+tabs-capture = Captura
+tabs-unsaved-capture = { $rate }, { $length }
+tabs-untitled = Sin título { $number }
+tabs-keep = Conservar esta captura en su propia pestaña
+tabs-close = Cerrar
+tabs-clear = Vaciar
+tabs-copy = Copiar a
+tabs-copy-decoders = Decodificadores
+tabs-copy-channels = Ajustes de los canales
+tabs-copy-all = Todos los ajustes
+tabs-locked = No se puede cambiar de pestaña mientras hay una captura o una operación de archivo en curso
+notice-tab-restore-failed = No se pudo restaurar una pestaña de la sesión anterior y se muestra vacía: { $text }
+dialog-close-tab-title = ¿Cerrar la pestaña?
+dialog-close-tab-body = La pestaña «{ $text }» no se ha guardado. ¿Qué quiere hacer con ella?
+dialog-close-failed-title = No se pudieron conservar las pestañas
+dialog-close-failed-body = Estas pestañas no se pudieron conservar para el próximo inicio: { $text }. Guárdelas en archivos, cierre de todos modos y piérdalas, o vuelva atrás.
+dialog-close-anyway = Cerrar de todos modos
+dialog-overwrite-open-title = ¿Reemplazar el archivo abierto?
+dialog-overwrite-open-body = El archivo «{ $text }» está abierto en otra pestaña. Guardar aquí lo reemplaza; esa pestaña sigue mostrando sus propios datos.
+dialog-overwrite-open-confirm = Reemplazar

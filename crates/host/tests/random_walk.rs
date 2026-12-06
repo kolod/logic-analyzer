@@ -331,7 +331,12 @@ fn check_decoders(shell: &Shell) -> Result<(), String> {
     if decoders.instances.len() > la_decoders::setup::MAX_INSTANCES {
         return Err(format!("{} instances", decoders.instances.len()));
     }
-    if state.capture.is_none() && !decoders.instances.is_empty() {
+    // A tab being read back is shown before its capture is in: its decoders wait for it.
+    let reading = state
+        .tabs
+        .iter()
+        .any(|t| t.id == state.shown_tab && !t.resident);
+    if state.capture.is_none() && !decoders.instances.is_empty() && !reading {
         return Err("decoders without a capture".into());
     }
     let channels = state.capture.as_ref().map_or(0, |c| c.snapshot.channels());
@@ -767,8 +772,8 @@ fn walk(seed: u64, steps: u64) {
         }));
         let mut rng = Lcg(seed);
         let mut history: Vec<String> = Vec::new();
-        let mut discard_open = false;
         let mut at_risk_steps = 0_u64;
+        let capture_tab = shell.state().tabs[0].id;
         let mut limit_max = la_decoders::store::DEFAULT_MEMORY_LIMIT;
         for step in 0..steps {
             let fail = |what: String, history: &[String]| -> ! {
@@ -777,19 +782,29 @@ fn walk(seed: u64, steps: u64) {
                     &history[history.len().saturating_sub(10)..]
                 )
             };
+            // Opening a file shows its own tab: the walk watches the Capture tab, so it goes back
+            // to it as soon as tabs can be switched.
+            if shell.state().shown_tab != capture_tab
+                && !shell.state().tabs_locked
+                && shell.state().pending_decision.is_none()
+            {
+                let outcome = shell.apply(Command::ShowTab(capture_tab));
+                history.push(format!(
+                    "{step}: back to the Capture tab -> {outcome:?}, mask {:?}",
+                    shell.state().config.enabled_channels
+                ));
+            }
+            let on_capture_tab = shell.state().shown_tab == capture_tab;
             let before = identity(&shell);
-            let at_risk = before.is_some() && shell.state().unsaved != Unsaved::Clean;
+            let at_risk =
+                on_capture_tab && before.is_some() && shell.state().unsaved != Unsaved::Clean;
             let saving_before = shell
                 .state()
                 .operation
                 .is_some_and(|o| o.kind == OperationKind::Save);
             let notices_before = notice_total(&shell);
-            if !shell.operation_running() {
-                discard_open = false;
-            }
-            let pending_before = shell.state().pending_decision.clone();
             let before_state = format!(
-                "before: unsaved {:?}, activity {:?}, operation {:?}, pending {:?}, path {:?}, discard_open {discard_open}",
+                "before: unsaved {:?}, activity {:?}, operation {:?}, pending {:?}, path {:?}",
                 shell.state().unsaved,
                 shell.state().activity,
                 shell.state().operation.map(|o| o.kind),
@@ -845,9 +860,6 @@ fn walk(seed: u64, steps: u64) {
                 last.push_str(&format!(" -> {outcome:?}"));
             }
             let discarded_now = discarding && matches!(outcome, la_host::Outcome::Done(_));
-            if discarded_now && matches!(pending_before, Some(la_host::Guarded::OpenSession(_))) {
-                discard_open = true;
-            }
             if rng.below(3) == 0 {
                 shell.poll(Instant::now());
             }
@@ -883,14 +895,14 @@ fn walk(seed: u64, steps: u64) {
                 std::thread::sleep(Duration::from_millis(20));
                 la_decoders::testing::hold_stuck_decoders();
             }
-            if at_risk {
+            if at_risk && shell.state().shown_tab == capture_tab {
                 at_risk_steps += 1;
                 let replaced = identity(&shell) != before;
                 let saved_now = (saving_before
                     || (starts_save && matches!(outcome, la_host::Outcome::Done(_))))
                     && !shell.operation_running()
                     && notice_total(&shell) <= notices_before;
-                if replaced && !(discarded_now || discard_open || saved_now) {
+                if replaced && !(discarded_now || saved_now) {
                     fail(
                         format!(
                             "unsaved data was replaced without a decision or a save; {before_state}; after: unsaved {:?}, operation {:?}",

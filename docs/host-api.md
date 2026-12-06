@@ -1,6 +1,6 @@
 # Host API
 
-Version: 2.8
+Version: 3.0
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -47,6 +47,7 @@ Shell::shortcut_table(&self) -> Vec<ShortcutEntry>          // data: menu path, 
 Shell::wants_ticks(&self) -> Tick                           // Fast (50 ms) while something runs, else Slow (500 ms)
 Shell::recent_files(&self) -> Vec<RecentFile>               // up to 15, newest first; RecentFile { path, exists }
 Shell::operation_running(&self) -> bool                     // a save or load
+Shell::unloading(&self) -> bool                             // a tab is being written to its temporary file
 Shell::save_settings(&mut self)                             // before exit: writes what is only in memory
 Shell::log_location(&self) -> Option<&Path>
 Shell::add_provider(&self, provider: Arc<dyn DeviceProvider>)  // registers a driver; the application does this at start-up
@@ -65,7 +66,7 @@ within 1 to 16,384) and the display scale factor.
 - `Failed(NoticeId)`: it failed and the notice says why.
 
 `Changes` is a set of flags: `DEVICES`, `CONFIG`, `CAPTURE`, `PROGRESS`, `WINDOW`, `PRESENTATION`,
-`MARKERS`, `NOTICES`, `SETTINGS`, `ACTIVITY`, `DECISION`, `LANGUAGE`, `THEME`, `QUIT`. A shell
+`MARKERS`, `NOTICES`, `SETTINGS`, `ACTIVITY`, `DECISION`, `LANGUAGE`, `THEME`, `TABS`, `QUIT`. A shell
 redraws only the parts whose flag is set. `QUIT` means the shell may close the window.
 
 ## Commands
@@ -124,8 +125,8 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `SetSnap(bool)` | snapping of markers to transitions |
 | View | `SetShowSampleMarks(bool)` | dots on the signals at the places of the measurements (shown only when zoomed in enough, see `sample_marks`); remembered |
 | Sessions | `SaveSession` | to the current file; `Ignored(needs_path)` when there is none |
-| | `SaveSessionAs(PathBuf)` | background save; atomic; the old file survives any failure |
-| | `OpenSession(PathBuf)` | background load; guarded; a failure leaves the capture on screen unchanged |
+| | `SaveSessionAs(PathBuf)` | background save of the shown tab; atomic; the old file survives any failure; onto a file open in another tab it returns `NeedsDecision(Guarded::OverwriteOpenFile(path))`: `Discard` saves (the other tab loses its file and becomes unsaved), `Cancel` keeps all |
+| | `OpenSession(PathBuf)` | when a tab already has that file, shows it; otherwise opens it in a new tab at the right end (background load, never guarded, the other tabs untouched); the tab is added when the file has been read, so a failure adds no tab and leaves the shown tab unchanged; ignored while `tabs_locked` |
 | | `CancelOperation` | cancels a running save or load |
 | | `Decide(Decision)` | `Save`, `Discard` or `Cancel` for a command that waits; `Save` runs the command only after the save succeeded |
 | Settings | `SetLanguage(Language)` | effective at once everywhere; remembered |
@@ -151,8 +152,13 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Annotations | `SelectAnnotation { instance, annotation }` | selects it and fills `decoders.selection` with its details |
 | | `GoToAnnotation(AnnotationTarget)` | `Selected`, `Next` or `Previous` by start in the store of the selected annotation; moves the window so that it is shown whole and centred; costs O(log n) |
 | | `ClearAnnotationSelection` | |
-| App | `RequestClose` | the window close button; guarded |
-| | `Quit` | guarded; the shell closes only when `Done` carries `QUIT` |
+| Tabs | `KeepCapture` | the `>>` button: the capture of the Capture tab (with its names, markers, view, decoders, file and unsaved mark) moves into a new tab right after the Capture tab; the Capture tab becomes empty, keeps the channel names and the decoder setups for the next capture, and stays shown; only when the Capture tab is shown, holds a capture and nothing runs |
+| | `ShowTab(id)` | shows that tab: its capture, view, markers and decoders replace those on screen (the decoders of the hidden tab stop; those of the shown one run again); ignored while `tabs_locked` or a question is open |
+| | `NextTab`, `PreviousTab` | shows the next or previous tab, wrapping at the ends; as `ShowTab` |
+| | `CopyToTab { from, to, what }` | `what` is `CopyWhat::ChannelSettings` (names, colours, heights and order, matched by analyzer input; the visibility only of channels both captures recorded), `Decoders` (the source's setups replace the target's decoders and run on its capture) or `All`; the target is shown (read first when its capture is not in memory: the copy is applied when it is read) and becomes unsaved; markers, view and samples do not change; ignored when `from == to`, for an unknown tab, while `tabs_locked`, or when the source was restored at start and never shown |
+| | `CloseTab(id)` | closes the tab (never the Capture tab); an unsaved tab is shown first and the command returns `NeedsDecision(Guarded::CloseTab(id))`; when the shown tab closes, its left neighbour is shown; its temporary file is deleted |
+| App | `RequestClose` | the window close button; never asks: see "Closing" below |
+| | `Quit` | as `RequestClose`; the shell closes only when `Done` or `poll` carries `QUIT` |
 
 While a save or load runs, the commands that change what is being saved or replace what is being
 loaded (starting or clearing a capture, edits of names, colours, order, visibility and markers,
@@ -165,19 +171,63 @@ Every command a menu entry, toolbar button or shortcut triggers is one of these;
 
 ## Unsaved data and the guard
 
-`StartCapture` over an unsaved capture, `NewCapture`, `OpenSession`, `Quit` and `RequestClose`
-return `NeedsDecision` when the capture is unsaved or still running. A running capture is stopped
+`StartCapture` over an unsaved capture in the Capture tab, `NewCapture` and `CloseTab` of an unsaved
+tab return `NeedsDecision` when the capture is unsaved or still running. A running capture is stopped
 first and its data kept. The answer comes with `Decide`:
 
 - `Cancel` drops the command and keeps everything.
-- `Discard` runs the command; the data on screen is replaced (or, for `Quit`, thrown away).
+- `Discard` runs the command; the data of that tab is replaced or thrown away.
 - `Save` saves to the current file and runs the command only when that save succeeded. Without a
   file it returns `Ignored(needs_path)`; the shell asks for a name and sends `SaveSessionAs`, and
   that save carries the waiting command along. If the save fails the command stays pending and the
   capture stays. If the waiting command then fails, the capture on screen stays as it was.
 
 No sequence of commands discards unsaved data without `Decide(Discard)`; a test walks 20,000
-random commands to check it.
+random commands to check it. Closing the program does not discard either: the unsaved tabs are
+written to temporary files and restored at the next start.
+
+The questions are `Guarded::NewCapture`, `StartCapture`, `CloseTab(id)`, `RemoveDecoder(id)`, `Crop`,
+`OverwriteOpenFile(path)` and `CloseFailed { tabs }`. A remembered answer (`Settings::close_choice`)
+never answers `RemoveDecoder`, `Crop`, `OverwriteOpenFile` or `CloseFailed`.
+
+## Tabs
+
+`State::tabs` is the row of tabs as the shell draws it, left to right: `TabView { id, kind, label,
+tooltip, unsaved, resident, loading }`. The first is always the Capture tab (`TabKind::Capture`);
+the others are `TabKind::Kept`. `State::shown_tab` is the id of the tab on screen: every other field
+of `State` that belongs to a capture (`capture`, `presentation`, `markers`, `window`, `session_path`,
+`unsaved`, `decoders` instances, ...) is that tab's. Labels and tooltips are localized by the host:
+**Capture** for the first tab (its tooltip is its file or its settings), the file name, or
+`tabs-untitled` ("Untitled 2") for a kept tab without a file: each such tab gets the smallest number
+no other tab has and keeps it (also across a restart); its tooltip is the sample rate and the length. A new capture always goes into the Capture tab,
+which is shown first. `State::tabs_locked` is true while a capture, a save, a load, a cut or the
+closing runs: the tab commands are ignored then.
+
+At most two tabs keep their capture in memory: the two shown most recently. Another tab leaves
+memory after a show: a clean tab with a file just drops its capture; an unsaved one is first written
+to `<tabs_dir>/tab-<id>.lasession` in the background (`Shell::unloading`). A tab out of memory keeps
+the frame it showed last, ready to draw. Showing it switches to it at once and reads its capture
+back (a load, with the usual progress): until the capture is in, `State::capture` is `None`, its
+`TabView::resident` is false and `Shell::frame_plan` returns that frame when the width is the same.
+`CancelOperation` during the read shows the tab shown before again. A write that fails keeps the
+tab in memory and reports `host.tab_unload_failed` once per run.
+
+`ShellConfig::tabs_dir` is the folder of the temporary files and of `tabs.json`, the list of tabs
+(`specs/026-capture-tabs/contracts/tabs-file.md`); `ShellConfig::persist_tabs` turns writing and
+restoring them on (on for the application, off in `for_tests`). At start the tabs of the previous run
+come back in their order, with their unsaved marks; the tab that was shown is read in the background.
+A damaged `tabs.json` starts with an empty Capture tab and the warning `host.tabs_file_damaged`; a tab
+whose data are missing comes back empty with the notice `notice-tab-restore-failed` naming it.
+Temporary files no tab names are deleted at start.
+
+### Closing
+
+`RequestClose` and `Quit` ask nothing. They drop an open question, stop a running capture (its data
+stay in the Capture tab), cancel a load or a cut, let a save of the user's file finish, then write
+every unsaved tab that is in memory to its temporary file (`Activity::Closing { done, total }`), write
+`tabs.json`, set `State::closing_done` and report `QUIT`. When a write fails the answer is
+`Guarded::CloseFailed { tabs }`: `Decide(Discard)` closes anyway, `Decide(Cancel)` goes back to work,
+`Decide(Save)` shows the first of those tabs and saves it (`Ignored(needs_path)` when it has no file).
 
 ## Polling
 
@@ -340,7 +390,13 @@ signal data, channel names or marker names.
 
 ## Compatibility
 
-Version 1.0 is the first; 1.1 adds the decoder commands, state and plan parts; 1.2 adds the channel
+Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
+`KeepCapture`, `ShowTab`, `NextTab`, `PreviousTab`, `CopyToTab`, `CloseTab`, `Changes::TABS`,
+`Activity::Closing`, `Shell::unloading`, `ShellConfig::tabs_dir` and `persist_tabs`, the error codes
+`host.tab_unload_failed` and `host.tabs_file_damaged`) and breaks 2.x: `RequestClose` and `Quit`
+no longer ask (`Guarded::Close` and `Guarded::Quit` are gone, `Guarded::CloseFailed` is new),
+`OpenSession` opens a new tab and is never guarded (`Guarded::OpenSession` is gone), and
+`Guarded::CloseTab` and `Guarded::OverwriteOpenFile` are new. Version 1.0 is the first; 1.1 adds the decoder commands, state and plan parts; 1.2 adds the channel
 height, the side panel, the scroll to an edge and the recent files commands, the `LAYT` section and
 the edge flags of the plan; 2.1 adds the height and the moving of decoder lanes (`SetDecoderLaneHeight`,
 `MoveLane`, the fields of `LanePlan`, `LAYT` version 2); 2.2 widens captures to up to 160 channels: the

@@ -285,7 +285,10 @@ fn a_new_capture_or_an_opened_file_drops_a_placement_and_adds_nothing() {
     done(&mut shell, Command::BeginPlacement(Kind::Pair));
     done(&mut shell, Command::FixPlacement { pointer: over(100) });
     assert!(shell.state().placement.is_some());
-    done(&mut shell, Command::OpenSession(path));
+    // Another file: it opens in a new tab, without the placement of the tab that was shown.
+    let other = dir.path().join("b.lasession");
+    std::fs::copy(&path, &other).unwrap();
+    done(&mut shell, Command::OpenSession(other));
     wait_operation(&mut shell);
     assert_eq!(shell.state().placement, None);
     assert!(shell.state().markers.list.is_empty());

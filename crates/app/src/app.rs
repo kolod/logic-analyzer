@@ -61,6 +61,14 @@ pub enum Message {
     MenuToggled(usize),
     /// The open menu is dismissed.
     MenuClosed,
+    /// A right click on a tab: its menu opens (or closes when open).
+    TabMenu(u32),
+    /// The pointer came over the row of tabs (`true`) or left it.
+    TabRowHover(bool),
+    /// The pointer moved, to this place of the window, while over the row of tabs.
+    TabPointer(iced::Point),
+    /// A **Copy to** submenu of the open tab menu is opened or closed.
+    TabCopyMenu(la_host::tabs::CopyWhat),
     /// A device was chosen.
     DevicePicked(DeviceChoice),
     /// A number of channels was chosen.
@@ -246,6 +254,9 @@ const SCALE_STEPS: [u16; 6] = [75, 100, 125, 150, 175, 200];
 const SCALE_MIN: u16 = 75;
 const SCALE_MAX: u16 = 200;
 
+/// How long reading a tab back goes on without its progress dialog.
+const READING_QUIET: Duration = Duration::from_secs(2);
+
 /// What a file chooser was opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileIntent {
@@ -340,6 +351,9 @@ fn key_name(key: &keyboard::Key) -> Option<String> {
                 Named::ArrowRight => "Right",
                 Named::Home => "Home",
                 Named::End => "End",
+                Named::PageUp => "PageUp",
+                Named::PageDown => "PageDown",
+                Named::Tab => "Tab",
                 Named::Delete => "Delete",
                 Named::Escape => "Escape",
                 _ => return None,
@@ -445,6 +459,19 @@ pub fn entry_for<'a>(
                 && a.alt == pressed.alt
         })
     });
+    // Ctrl+Tab and Ctrl+Shift+Tab move between the tabs, as Ctrl+PageDown and Ctrl+PageUp do in
+    // the table (the browsers' pair; the table keeps one accelerator per entry).
+    let tabs = (name == "Tab" && pressed.ctrl && !pressed.alt).then(|| {
+        let alias = if pressed.shift { "PageUp" } else { "PageDown" };
+        table.iter().find(|entry| {
+            entry
+                .accelerator
+                .is_some_and(|a| a.key == alias && a.ctrl && !a.shift && !a.alt)
+        })
+    });
+    if let Some(found) = exact.or(tabs.flatten()) {
+        return Some(found);
+    }
     // The plus key is a shifted `=` on many layouts: either one stands for the other, with
     // Shift not counting.
     exact.or_else(|| {
@@ -499,6 +526,15 @@ pub struct App {
     open_menu: Option<usize>,
     /// The entry of the open menu (its index in the table) whose submenu is open.
     open_submenu: Option<usize>,
+    /// The open menu of a tab.
+    tab_menu: Option<crate::tab_bar::Menu>,
+    /// Whether the pointer is over the row of tabs, and where it was last seen there.
+    tab_row_hover: bool,
+    tab_pointer: iced::Point,
+    /// The tab the row of tabs was last scrolled to.
+    scrolled_tab: Option<u32>,
+    /// Since when the shown tab is being read back.
+    reading_since: Option<Instant>,
     rate_text: String,
     /// The widest the elapsed time, the samples and the memory of the status line have been in
     /// this capture, in columns: they are padded to it so the line does not shift.
@@ -668,6 +704,11 @@ impl App {
             cache_key: (0, variant, la_i18n::Language::En, false),
             open_menu: None,
             open_submenu: None,
+            tab_menu: None,
+            tab_row_hover: false,
+            tab_pointer: iced::Point::ORIGIN,
+            scrolled_tab: None,
+            reading_since: None,
             rate_text: String::new(),
             status_widths: std::cell::Cell::new([0; 3]),
             length_text: String::new(),
@@ -1094,9 +1135,21 @@ impl App {
         } else {
             Subscription::none()
         };
+        // Only while the pointer is over the row of tabs: where a tab menu is to open.
+        let tab_pointer = if self.tab_row_hover {
+            iced::event::listen_with(|event, _status, _window| match event {
+                iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => {
+                    Some(Message::TabPointer(position))
+                }
+                _ => None,
+            })
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             frames,
             splitter,
+            tab_pointer,
             keyboard::listen().map(Message::Key),
             iced::time::every(period).map(Message::Tick),
             // The clock of the automatic zoom runs only while a marker is placed or dragged.
@@ -1245,9 +1298,29 @@ impl App {
         self.after(&outcome)
     }
 
+    /// Scrolls the row of tabs to the shown tab when it changed.
+    fn follow_shown_tab(&mut self) -> Task<Message> {
+        let shown = self.shell.state().shown_tab;
+        if self.scrolled_tab == Some(shown) {
+            return Task::none();
+        }
+        self.scrolled_tab = Some(shown);
+        match crate::tab_bar::scroll_fraction(self.shell.state()) {
+            Some(x) => iced::widget::operation::snap_to(
+                crate::tab_bar::ROW_ID,
+                iced::widget::scrollable::RelativeOffset {
+                    x: Some(x),
+                    y: None,
+                },
+            ),
+            None => Task::none(),
+        }
+    }
+
     fn after(&mut self, outcome: &Outcome) -> Task<Message> {
         self.sync_after_command();
-        match outcome {
+        let follow = self.follow_shown_tab();
+        let task = match outcome {
             Outcome::Done(changes) if changes.contains(Changes::QUIT) => {
                 // What is only kept in memory while running (the window place) is remembered.
                 self.shell.save_settings();
@@ -1258,12 +1331,44 @@ impl App {
                 self.choose_file(FileIntent::SaveAs)
             }
             _ => Task::none(),
-        }
+        };
+        Task::batch([follow, task])
     }
 
     fn sync_after_command(&mut self) {
         self.variant = Variant::resolve(self.shell.state().settings.theme, self.system_mode);
         self.refresh();
+        let reading = self.reading_tab();
+        match (reading, self.reading_since) {
+            (true, None) => self.reading_since = Some(Instant::now()),
+            (false, Some(_)) => self.reading_since = None,
+            _ => {}
+        }
+    }
+
+    /// Whether the shown tab is being read back (it was out of memory; its last frame is drawn).
+    fn reading_tab(&self) -> bool {
+        let state = self.shell.state();
+        state
+            .operation
+            .is_some_and(|o| o.kind == la_host::OperationKind::Load)
+            && state
+                .tabs
+                .iter()
+                .any(|t| t.id == state.shown_tab && !t.resident)
+    }
+
+    /// Whether the progress of the running operation is shown. Reading a tab back is quick and its
+    /// last frame is already drawn: its progress appears only if it lasts longer than
+    /// [`READING_QUIET`] (then it can still be cancelled).
+    fn shows_progress(&self) -> bool {
+        if self.shell.state().operation.is_none() {
+            return false;
+        }
+        !self.reading_tab()
+            || self
+                .reading_since
+                .is_some_and(|since| since.elapsed() >= READING_QUIET)
     }
 
     /// Handles one message.
@@ -1298,17 +1403,25 @@ impl App {
             }
             Message::Tick(now) => {
                 let changes = self.shell.poll(now);
+                // Closing ends in the background: the tabs are kept, then the window goes.
+                if changes.contains(Changes::QUIT) {
+                    self.shell.save_settings();
+                    return iced::exit();
+                }
                 if changes.contains(Changes::CONFIG) || changes.contains(Changes::DEVICES) {
                     self.sync_texts();
                 }
                 self.sync_after_command();
+                // A tab read in the background may be shown now.
+                let follow = self.follow_shown_tab();
                 // A number that was typed and not applied is applied once its field has lost the focus.
-                Task::batch(self.number_drafts.keys().map(|(id, option)| {
+                let drafts = Task::batch(self.number_drafts.keys().map(|(id, option)| {
                     let (id, option) = (*id, option.clone());
                     iced::widget::operation::is_focused(number_field_id(id, &option)).map(
                         move |focused| Message::DecoderNumberFocus(id, option.clone(), focused),
                     )
-                }))
+                }));
+                Task::batch([follow, drafts])
             }
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -1376,6 +1489,10 @@ impl App {
                     }
                     Some(Action::ToggleSnap) => {
                         self.update(Message::MarkerAction(MarkerAction::ToggleSnap))
+                    }
+                    Some(Action::CloseShownTab) => {
+                        let shown = self.shell.state().shown_tab;
+                        self.run(Command::CloseTab(shown))
                     }
                     _ => Task::none(),
                 }
@@ -1638,6 +1755,7 @@ impl App {
             Message::Run(command) => {
                 self.open_menu = None;
                 self.open_submenu = None;
+                self.tab_menu = None;
                 // A marker being dragged rests like one being placed.
                 if let Command::MoveMarkerEnd { pointer, .. } = &command {
                     self.dwell.moved(Some(*pointer), Instant::now());
@@ -1754,6 +1872,7 @@ impl App {
             }),
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
+                self.tab_menu = None;
                 self.open_menu = if self.open_menu == Some(index) {
                     None
                 } else {
@@ -1764,6 +1883,34 @@ impl App {
             Message::MenuClosed => {
                 self.open_menu = None;
                 self.open_submenu = None;
+                self.tab_menu = None;
+                Task::none()
+            }
+            Message::TabMenu(tab) => {
+                self.open_menu = None;
+                self.open_submenu = None;
+                self.tab_menu = match self.tab_menu {
+                    Some(menu) if menu.tab == tab => None,
+                    _ => Some(crate::tab_bar::Menu {
+                        tab,
+                        copy: None,
+                        at: self.tab_pointer,
+                    }),
+                };
+                Task::none()
+            }
+            Message::TabRowHover(over) => {
+                self.tab_row_hover = over;
+                Task::none()
+            }
+            Message::TabPointer(at) => {
+                self.tab_pointer = at;
+                Task::none()
+            }
+            Message::TabCopyMenu(what) => {
+                if let Some(menu) = &mut self.tab_menu {
+                    menu.copy = (menu.copy != Some(what)).then_some(what);
+                }
                 Task::none()
             }
             Message::DevicePicked(choice) => {
@@ -2019,6 +2166,25 @@ impl App {
         bar.into()
     }
 
+    /// The width of the window in layout units (the interface scale divided out), once known.
+    fn layout_width(&self) -> Option<f32> {
+        let width = self.window_rect[2];
+        #[allow(clippy::cast_precision_loss)]
+        (width > 0).then(|| width as f32 / self.scale_factor().max(0.1))
+    }
+
+    /// The texts of the menu of a tab.
+    fn tab_menu_texts(&self) -> crate::tab_bar::MenuTexts {
+        crate::tab_bar::MenuTexts {
+            close: self.t("tabs-close"),
+            clear: self.t("tabs-clear"),
+            copy: self.t("tabs-copy"),
+            decoders: self.t("tabs-copy-decoders"),
+            channels: self.t("tabs-copy-channels"),
+            all: self.t("tabs-copy-all"),
+        }
+    }
+
     /// The open menu as a column of entries (shown above the content).
     fn open_menu_view(&self) -> Option<Element<'_, Message>> {
         let index = self.open_menu?;
@@ -2088,6 +2254,10 @@ impl App {
                     }
                     Action::ToggleSnap => {
                         item = item.on_press(Message::MarkerAction(MarkerAction::ToggleSnap));
+                    }
+                    Action::CloseShownTab => {
+                        let shown = self.shell.state().shown_tab;
+                        item = item.on_press(Message::Run(Command::CloseTab(shown)));
                     }
                     Action::AddDecoder => {
                         item = item.on_press(Message::SubmenuToggled(table_index));
@@ -3333,6 +3503,33 @@ impl App {
             .into()
     }
 
+    /// A question with a dangerous confirmation (`Decide(Discard)`) and Cancel.
+    fn confirm_dialog(
+        &self,
+        title: String,
+        message: String,
+        confirm: String,
+    ) -> Element<'_, Message> {
+        let body = column![
+            text(title).size(18),
+            text(message),
+            row![
+                button(text(confirm))
+                    .style(button::danger)
+                    .on_press(Message::Run(Command::Decide(Decision::Discard))),
+                button(text(self.t("dialog-cancel")))
+                    .style(button::secondary)
+                    .on_press(Message::Run(Command::Decide(Decision::Cancel))),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12)
+        .max_width(420);
+        container(container(body).padding(20).style(container::bordered_box))
+            .center(Fill)
+            .into()
+    }
+
     fn unsaved_dialog(&self) -> Element<'_, Message> {
         if let Some(la_host::Guarded::Crop(plan)) = self.shell.state().pending_decision {
             return self.crop_dialog(plan);
@@ -3358,9 +3555,86 @@ impl App {
                 .center(Fill)
                 .into();
         }
+        // Tabs that could not be kept when the program closed.
+        if let Some(la_host::Guarded::CloseFailed { tabs }) = &self.shell.state().pending_decision {
+            let labels: Vec<String> = self
+                .shell
+                .state()
+                .tabs
+                .iter()
+                .filter(|t| tabs.contains(&t.id))
+                .map(|t| t.label.clone())
+                .collect();
+            let message = self.shell.text(
+                &Key::from_static("dialog-close-failed-body"),
+                &Args::new().text("text", &labels.join(", ")),
+            );
+            let body = column![
+                text(self.t("dialog-close-failed-title")).size(18),
+                text(message),
+                row![
+                    button(text(self.t("dialog-save")))
+                        .on_press(Message::Run(Command::Decide(Decision::Save))),
+                    button(text(self.t("dialog-close-anyway")))
+                        .style(button::danger)
+                        .on_press(Message::Run(Command::Decide(Decision::Discard))),
+                    button(text(self.t("dialog-cancel")))
+                        .style(button::secondary)
+                        .on_press(Message::Run(Command::Decide(Decision::Cancel))),
+                ]
+                .spacing(8),
+            ]
+            .spacing(12)
+            .max_width(420);
+            return container(container(body).padding(20).style(container::bordered_box))
+                .center(Fill)
+                .into();
+        }
+        // Saving onto a file another tab shows.
+        if let Some(la_host::Guarded::OverwriteOpenFile(path)) =
+            &self.shell.state().pending_decision
+        {
+            let name = path.file_name().map_or_else(
+                || path.display().to_string(),
+                |n| n.to_string_lossy().into_owned(),
+            );
+            let message = self.shell.text(
+                &Key::from_static("dialog-overwrite-open-body"),
+                &Args::new().text("text", &name),
+            );
+            return self.confirm_dialog(
+                self.t("dialog-overwrite-open-title"),
+                message,
+                self.t("dialog-overwrite-open-confirm"),
+            );
+        }
+        // Closing an unsaved tab names it; the other questions are about the capture shown.
+        let (title, message) = match &self.shell.state().pending_decision {
+            Some(la_host::Guarded::CloseTab(id)) => {
+                let label = self
+                    .shell
+                    .state()
+                    .tabs
+                    .iter()
+                    .find(|t| t.id == *id)
+                    .map(|t| t.label.clone())
+                    .unwrap_or_default();
+                (
+                    self.t("dialog-close-tab-title"),
+                    self.shell.text(
+                        &Key::from_static("dialog-close-tab-body"),
+                        &Args::new().text("text", &label),
+                    ),
+                )
+            }
+            _ => (
+                self.t("dialog-unsaved-title"),
+                self.t("dialog-unsaved-body"),
+            ),
+        };
         let body = column![
-            text(self.t("dialog-unsaved-title")).size(18),
-            text(self.t("dialog-unsaved-body")),
+            text(title).size(18),
+            text(message),
             checkbox(self.remember_choice)
                 .label(self.t("settings-remember-choice"))
                 .size(14)
@@ -3437,12 +3711,23 @@ impl App {
             None => signal.into(),
         };
 
-        let mut content = column![self.menu_bar()];
+        // The panel at the right runs from the menu bar down to the status line; the messages and
+        // the row of tabs are as wide as the signals; the status line is as wide as the window.
+        let tab_texts = crate::tab_bar::Texts {
+            keep: self.t("tabs-keep"),
+            locked: self.t("tabs-locked"),
+        };
+        let mut left = column![];
         if let Some(banner) = self.banner() {
-            content = content.push(banner);
+            left = left.push(banner);
         }
+        let left = left
+            .push(signal)
+            .push(crate::tab_bar::view(self.shell.state(), &tab_texts))
+            .width(Fill)
+            .height(Fill);
         let side = self.shell.state().side_panel;
-        let mut body = row![signal].height(Fill);
+        let mut body = row![left].height(Fill);
         let panel: Option<Element<'_, Message>> = match side {
             la_host::SidePanel::Capture => Some(self.capture_panel()),
             la_host::SidePanel::Decoders => Some(scrollable(self.decoders_panel()).into()),
@@ -3460,7 +3745,7 @@ impl App {
                 self.t("panel-view-markers"),
             ],
         ));
-        let content = content.push(body).push(self.status_bar());
+        let content = column![self.menu_bar(), body, self.status_bar()];
 
         let mut layers: Vec<Element<'_, Message>> = vec![content.into()];
         if let Some(menu) = self.open_menu_view() {
@@ -3471,7 +3756,28 @@ impl App {
             );
             layers.push(menu);
         }
-        if let Some(progress) = self.shell.state().operation {
+        if let Some(menu) = self.tab_menu {
+            // A tab that was closed meanwhile takes its menu with it.
+            if self.shell.state().tabs.iter().any(|t| t.id == menu.tab) {
+                layers.push(
+                    mouse_area(Space::new().width(Fill).height(Fill))
+                        .on_press(Message::MenuClosed)
+                        .into(),
+                );
+                layers.push(crate::tab_bar::menu_view(
+                    self.shell.state(),
+                    menu,
+                    &self.tab_menu_texts(),
+                    self.layout_width(),
+                ));
+            }
+        }
+        if let Some(progress) = self
+            .shell
+            .state()
+            .operation
+            .filter(|_| self.shows_progress())
+        {
             layers.push(
                 mouse_area(container(Space::new().width(Fill).height(Fill)).style(backdrop)).into(),
             );
@@ -3605,6 +3911,29 @@ mod tests {
         assert_eq!(start.action, Action::Command(Command::StartCapture));
         let stop = entry_for(&table, &Key::Named(Named::F5), Modifiers::SHIFT).unwrap();
         assert_eq!(stop.action, Action::Command(Command::StopCapture));
+    }
+
+    #[test]
+    fn ctrl_tab_and_ctrl_page_keys_move_between_the_tabs_and_ctrl_w_closes_one() {
+        let table = table();
+        let action = |key: Key, modifiers: Modifiers| {
+            entry_for(&table, &key, modifiers).map(|e| e.action.clone())
+        };
+        let next = Some(Action::Command(Command::NextTab));
+        let previous = Some(Action::Command(Command::PreviousTab));
+        assert_eq!(action(Key::Named(Named::Tab), Modifiers::CTRL), next);
+        assert_eq!(action(Key::Named(Named::PageDown), Modifiers::CTRL), next);
+        assert_eq!(
+            action(Key::Named(Named::Tab), Modifiers::CTRL | Modifiers::SHIFT),
+            previous
+        );
+        assert_eq!(action(Key::Named(Named::PageUp), Modifiers::CTRL), previous);
+        // Tab alone still moves the focus.
+        assert_eq!(action(Key::Named(Named::Tab), Modifiers::empty()), None);
+        assert_eq!(
+            action(Key::Character("w".into()), Modifiers::CTRL),
+            Some(Action::CloseShownTab)
+        );
     }
 
     #[test]
@@ -3815,6 +4144,300 @@ mod tests {
         let _ = app.update(Message::AreaResized(1000.0));
         let _ = std::fs::remove_dir_all(&dir);
         app
+    }
+
+    #[test]
+    fn the_tab_row_shows_the_capture_tab_then_a_kept_tab_that_can_be_shown() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("tabs-row");
+        assert_eq!(app.shell.state().tabs.len(), 1);
+        let capture_label = app.t("tabs-capture");
+        let _ = app.update(Message::Run(Command::KeepCapture));
+        assert_eq!(app.shell.state().tabs.len(), 2);
+        let kept = app.shell.state().tabs[1].clone();
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        assert!(ui.find(capture_label.as_str()).is_ok());
+        let kept_label = format!("{} \u{2022}", kept.label);
+        assert!(ui.find(kept_label.as_str()).is_ok(), "{kept_label}");
+        let _ = ui.click(kept_label.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::ShowTab(id)) if *id == kept.id)),
+            "{}",
+            messages.len()
+        );
+    }
+
+    #[test]
+    fn reading_a_tab_back_shows_no_progress_unless_it_takes_long() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("tabs-reading");
+        let _ = app.update(Message::Run(Command::EditConfig(ConfigEdit::Length(
+            10_000,
+        ))));
+        let settle = |app: &mut App| {
+            let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+            while app.shell.state().activity != Activity::Idle
+                || app.shell.unloading()
+                || app.shell.operation_running()
+            {
+                let _ = app.update(Message::Tick(Instant::now()));
+                assert!(Instant::now() < deadline, "the tabs did not settle");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        };
+        while app.shell.state().tabs.len() < 4 {
+            let _ = app.update(Message::Run(Command::KeepCapture));
+            let _ = app.update(Message::Run(Command::StartCapture));
+            settle(&mut app);
+        }
+        // The oldest kept tabs leave memory once nothing else runs.
+        let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        while app.shell.state().tabs.iter().all(|t| t.resident) {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "no tab left memory");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        settle(&mut app);
+        let out = app
+            .shell
+            .state()
+            .tabs
+            .iter()
+            .find(|t| !t.resident)
+            .map(|t| t.id)
+            .expect("a tab out of memory");
+        let _ = app.update(Message::Run(Command::ShowTab(out)));
+        assert_eq!(app.shell.state().shown_tab, out);
+        // The read ends only at a later tick.
+        assert!(app.shell.operation_running());
+        assert!(app.reading_tab());
+        assert!(!app.shows_progress());
+        // A read that lasts shows its progress (and its Cancel).
+        app.reading_since = Instant::now().checked_sub(READING_QUIET);
+        assert!(app.shows_progress());
+        settle(&mut app);
+        assert!(!app.reading_tab());
+        assert_eq!(app.reading_since, None);
+        let _ = std::fs::remove_dir_all(
+            std::env::temp_dir().join(format!("la-app-tabs-reading-{}", std::process::id())),
+        );
+    }
+
+    #[test]
+    fn with_twelve_tabs_the_row_scrolls_to_the_tab_that_is_shown() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("tabs-twelve");
+        let _ = app.update(Message::Run(Command::EditConfig(ConfigEdit::Length(
+            10_000,
+        ))));
+        while app.shell.state().tabs.len() < 12 {
+            let _ = app.update(Message::Run(Command::KeepCapture));
+            let _ = app.update(Message::Run(Command::StartCapture));
+            let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+            while app.shell.state().activity != Activity::Idle || app.shell.unloading() {
+                let _ = app.update(Message::Tick(Instant::now()));
+                assert!(Instant::now() < deadline, "the capture did not end");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let state = app.shell.state();
+        assert_eq!(state.tabs.len(), 12);
+        // The Capture tab is outside the row: nothing to scroll.
+        assert_eq!(crate::tab_bar::scroll_fraction(state), None);
+
+        // Previous from the Capture tab wraps to the last tab, at the right end of the row.
+        let _ = app.update(Message::Run(Command::PreviousTab));
+        let last = app.shell.state().tabs[11].id;
+        assert_eq!(app.shell.state().shown_tab, last);
+        assert_eq!(app.scrolled_tab, Some(last));
+        assert_eq!(
+            crate::tab_bar::scroll_fraction(app.shell.state()),
+            Some(1.0)
+        );
+        // The newest kept tab, right after the Capture tab, is at the left end.
+        let first = app.shell.state().tabs[1].id;
+        let _ = app.update(Message::Run(Command::ShowTab(first)));
+        let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        while app.shell.state().shown_tab != first || app.shell.operation_running() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the tab was not shown");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(app.scrolled_tab, Some(first));
+        assert_eq!(
+            crate::tab_bar::scroll_fraction(app.shell.state()),
+            Some(0.0)
+        );
+        let _ = std::fs::remove_dir_all(
+            std::env::temp_dir().join(format!("la-app-tabs-twelve-{}", std::process::id())),
+        );
+    }
+
+    #[test]
+    fn the_tab_menu_opens_where_the_pointer_was_upwards_and_leftwards_near_the_right_edge() {
+        let _turn = render_turn();
+        let app = app_with_capture("tabs-menu-place");
+        let texts = app.tab_menu_texts();
+        let size = iced::Size::new(1180.0, 720.0);
+        let tab = app.shell.state().tabs[0].id;
+        let bounds_of_clear = |at: iced::Point| {
+            let menu = crate::tab_bar::Menu {
+                tab,
+                copy: None,
+                at,
+            };
+            let mut ui = iced_test::Simulator::with_size(
+                crate::fonts::settings(),
+                size,
+                crate::tab_bar::menu_view(app.shell.state(), menu, &texts, Some(size.width)),
+            );
+            ui.find(texts.clear.as_str())
+                .expect("Clear is in the menu")
+                .bounds()
+        };
+        // In the left half: the menu's left edge and its bottom edge are at the pointer.
+        let at = iced::Point::new(300.0, 690.0);
+        let clear = bounds_of_clear(at);
+        assert!(clear.x >= at.x && clear.x < at.x + 40.0, "{clear:?}");
+        assert!(
+            clear.y + clear.height <= at.y && clear.y > at.y - 200.0,
+            "{clear:?}"
+        );
+        // In the right half it opens to the left of the pointer, so it stays in the window.
+        let at = iced::Point::new(1100.0, 690.0);
+        let clear = bounds_of_clear(at);
+        assert!(clear.x < at.x && clear.x > at.x - 400.0, "{clear:?}");
+        assert!(clear.y + clear.height <= at.y, "{clear:?}");
+    }
+
+    #[test]
+    fn the_tab_menu_closes_a_kept_tab_clears_the_capture_tab_and_copies_to_another() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("tabs-menu");
+        let _ = app.update(Message::Run(Command::KeepCapture));
+        let capture = app.shell.state().tabs[0].clone();
+        let kept = app.shell.state().tabs[1].clone();
+        let texts = app.tab_menu_texts();
+        let size = iced::Size::new(1180.0, 720.0);
+
+        // The menu of the kept tab, right-clicked where the pointer is: Close, and the three
+        // Copy submenus.
+        let at = iced::Point::new(300.0, 690.0);
+        let _ = app.update(Message::TabRowHover(true));
+        let _ = app.update(Message::TabPointer(at));
+        let _ = app.update(Message::TabMenu(kept.id));
+        assert_eq!(
+            app.tab_menu,
+            Some(crate::tab_bar::Menu {
+                tab: kept.id,
+                copy: None,
+                at,
+            })
+        );
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(ui.find(texts.clear.as_str()).is_err());
+        let _ = ui.click(texts.close.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::CloseTab(id)) if *id == kept.id))
+        );
+
+        // Copy to → Decoders lists the Capture tab; choosing it sends the copy.
+        // (The menu alone: the row of tabs below has the same label.)
+        let _ = app.update(Message::TabCopyMenu(la_host::tabs::CopyWhat::Decoders));
+        let menu = app.tab_menu.expect("the menu is open");
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            size,
+            crate::tab_bar::menu_view(app.shell.state(), menu, &texts, Some(size.width)),
+        );
+        let _ = ui.click(capture.label.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(messages.iter().any(|m| matches!(
+            m,
+            Message::Run(Command::CopyToTab { from, to, what: la_host::tabs::CopyWhat::Decoders })
+                if *from == kept.id && *to == capture.id
+        )));
+
+        // The menu of the Capture tab has Clear instead of Close.
+        let _ = app.update(Message::TabMenu(capture.id));
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(ui.find(texts.close.as_str()).is_err());
+        let _ = ui.click(texts.clear.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::NewCapture)))
+        );
+
+        // Pressing it again, or running a command, closes it.
+        let _ = app.update(Message::TabMenu(capture.id));
+        assert!(app.tab_menu.is_none());
+        let _ = app.update(Message::TabMenu(capture.id));
+        let _ = app.update(Message::Run(Command::ShowTab(kept.id)));
+        assert!(app.tab_menu.is_none());
+    }
+
+    /// Ticks until no save or load runs.
+    fn finish_operation(app: &mut App) {
+        let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        while app.shell.operation_running() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the operation did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = app.update(Message::Tick(Instant::now()));
+    }
+
+    #[test]
+    fn open_adds_a_tab_and_saving_onto_its_file_asks_first() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("tabs-open");
+        let dir = std::env::temp_dir().join(format!("la-app-tabs-open-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let a = dir.join("a.lasession");
+        let _ = app.update(Message::Run(Command::SaveSessionAs(a.clone())));
+        finish_operation(&mut app);
+        let b = dir.join("b.lasession");
+        std::fs::copy(&a, &b).unwrap();
+        let _ = app.update(Message::Run(Command::OpenSession(b.clone())));
+        finish_operation(&mut app);
+        assert_eq!(app.shell.state().tabs.len(), 2);
+        assert_eq!(app.shell.state().tabs[1].label, "b.lasession");
+        let capture = app.shell.state().tabs[0].id;
+        let _ = app.update(Message::Run(Command::ShowTab(capture)));
+        let _ = app.update(Message::Run(Command::SaveSessionAs(b.clone())));
+        assert!(matches!(
+            app.shell.state().pending_decision,
+            Some(la_host::Guarded::OverwriteOpenFile(_))
+        ));
+        let confirm = app.t("dialog-overwrite-open-confirm");
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        assert!(ui.find(confirm.as_str()).is_ok());
+        let _ = ui.click(confirm.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::Decide(Decision::Discard)))),
+            "{}",
+            messages.len()
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -5818,17 +6441,37 @@ mod tests {
     }
 
     #[test]
-    fn closing_with_unsaved_data_shows_the_question_with_its_three_answers() {
-        let _turn = render_turn();
+    fn closing_with_unsaved_data_asks_nothing_and_exits_once_the_tabs_are_kept() {
         let mut app = app_with_capture("close");
         let _ = app.update(Message::CloseRequested);
-        assert!(app.shell.state().pending_decision.is_some());
+        assert!(app.shell.state().pending_decision.is_none());
+        let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        while !app.shell.state().closing_done {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(app.shell.state().pending_decision.is_none());
+            assert!(Instant::now() < deadline, "closing did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn closing_an_unsaved_tab_shows_the_question_with_its_three_answers() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("close-tab");
+        let _ = app.update(Message::Run(Command::KeepCapture));
+        let kept = app.shell.state().tabs[1].clone();
+        let _ = app.update(Message::Run(Command::CloseTab(kept.id)));
+        assert_eq!(
+            app.shell.state().pending_decision,
+            Some(la_host::Guarded::CloseTab(kept.id))
+        );
+        let title = app.t("dialog-close-tab-title");
         let mut ui = iced_test::Simulator::with_size(
             crate::fonts::settings(),
             iced::Size::new(1180.0, 720.0),
             app.view(),
         );
-        for label in ["Unsaved capture", "Save", "Discard", "Cancel"] {
+        for label in [title.as_str(), "Save", "Discard", "Cancel"] {
             assert!(ui.find(label).is_ok(), "{label}");
         }
         let snapshot = ui.snapshot(&app.theme()).unwrap();
@@ -5836,6 +6479,30 @@ mod tests {
             snapshot
                 .matches_image(std::path::Path::new(&directory).join("unsaved"))
                 .unwrap();
+        }
+    }
+
+    #[test]
+    fn tabs_that_cannot_be_kept_on_close_show_save_close_anyway_and_cancel() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("close-failed");
+        let capture = app.shell.state().tabs[0].id;
+        app.shell.force_decision(la_host::Guarded::CloseFailed {
+            tabs: vec![capture],
+        });
+        let anyway = app.t("dialog-close-anyway");
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        for label in [
+            app.t("dialog-close-failed-title").as_str(),
+            "Save",
+            anyway.as_str(),
+            "Cancel",
+        ] {
+            assert!(ui.find(label).is_ok(), "{label}");
         }
     }
 

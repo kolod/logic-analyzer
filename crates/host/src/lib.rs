@@ -13,6 +13,7 @@
 
 pub mod axis;
 pub mod capture;
+mod closing;
 mod command;
 pub mod config;
 mod decoder_sessions;
@@ -23,8 +24,10 @@ pub mod layout_section;
 mod marker_ops;
 pub mod markers;
 pub mod notices;
+mod persist;
 pub mod plan;
 pub mod presentation;
+mod residency;
 pub mod sample_marks;
 pub mod sanitize;
 pub mod sessions;
@@ -34,6 +37,7 @@ pub mod shortcuts;
 mod snap;
 mod state;
 pub mod status;
+pub mod tabs;
 pub mod view_section;
 pub mod window;
 
@@ -50,4 +54,4 @@ pub use state::{
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,
 /// events or their meaning changes this value together with the document.
-pub const HOST_API_VERSION: &str = "2.8";
+pub const HOST_API_VERSION: &str = "3.0";

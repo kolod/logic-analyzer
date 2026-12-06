@@ -52,6 +52,14 @@ pub enum Activity {
     Loading,
     /// A cut or a trim of the capture is running (a cropped copy is being built).
     Cropping,
+    /// The program is closing: the unsaved tabs are written to their temporary files; `done` of
+    /// `total` are written.
+    Closing {
+        /// Tabs written so far.
+        done: u32,
+        /// Tabs to write.
+        total: u32,
+    },
 }
 
 /// Whether data would be lost by discarding the current capture.
@@ -130,6 +138,8 @@ pub struct Versions {
     pub notices: u64,
     /// Decoder instances, their state and the annotation selection.
     pub decoders: u64,
+    /// The tab row.
+    pub tabs: u64,
 }
 
 impl Versions {
@@ -143,6 +153,7 @@ impl Versions {
             (Changes::THEME, &mut self.theme),
             (Changes::NOTICES, &mut self.notices),
             (Changes::DECODERS, &mut self.decoders),
+            (Changes::TABS, &mut self.tabs),
         ];
         for (part, counter) in parts {
             if changes.contains(part) {
@@ -216,4 +227,16 @@ pub struct State {
     pub decoders: DecoderState,
     /// The view of the panel at the right edge.
     pub side_panel: SidePanel,
+    /// The tabs, in order, the Capture tab first. The fields above that belong to one capture
+    /// (`capture`, `presentation`, `markers`, `window`, `session_path`, `unsaved`, the decoder
+    /// instances, ...) are those of the shown tab.
+    pub tabs: Vec<crate::tabs::TabView>,
+    /// The id of the shown tab.
+    pub shown_tab: u32,
+    /// While true (a capture, a save, a load or a cut runs), tabs cannot be switched.
+    pub tabs_locked: bool,
+    /// Set once closing has kept every tab: the application may exit.
+    pub closing_done: bool,
+    /// The tabs that are not shown.
+    pub(crate) strip: crate::tabs::TabStrip,
 }

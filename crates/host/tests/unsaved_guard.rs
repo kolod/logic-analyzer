@@ -137,14 +137,7 @@ fn a_clean_capture_lets_every_command_run_at_once() {
 
 #[test]
 fn an_unsaved_or_running_capture_asks_before_any_command_that_would_lose_it() {
-    let expected = [
-        ("new", Guarded::NewCapture),
-        ("open", Guarded::OpenSession(PathBuf::new())),
-        ("quit", Guarded::Quit),
-        ("close", Guarded::Close),
-    ];
-    let dir = TempDir::new("guard-ask");
-    let file = good_file(&dir);
+    let expected = [("new", Guarded::NewCapture)];
     for state in ["dirty", "running"] {
         for (name, guarded) in &expected {
             let work = TempDir::new("guard-ask-s");
@@ -156,7 +149,6 @@ fn an_unsaved_or_running_capture_asks_before_any_command_that_would_lose_it() {
             let started = started_at(&shell);
             let command = match *name {
                 "new" => Command::NewCapture,
-                "open" => Command::OpenSession(file.clone()),
                 "quit" => Command::Quit,
                 _ => Command::RequestClose,
             };
@@ -164,10 +156,7 @@ fn an_unsaved_or_running_capture_asks_before_any_command_that_would_lose_it() {
             let Outcome::NeedsDecision(got) = outcome else {
                 panic!("{state} {name}: {outcome:?}");
             };
-            match (guarded, &got) {
-                (Guarded::OpenSession(_), Guarded::OpenSession(_)) => {}
-                (a, b) => assert_eq!(a, b, "{state} {name}"),
-            }
+            assert_eq!(guarded, &got, "{state} {name}");
             // Nothing changed, and a running capture was stopped with its data kept.
             settle(&mut shell);
             assert_eq!(
@@ -233,14 +222,6 @@ fn discard_runs_the_command() {
     done(&mut shell, Command::Decide(Decision::Discard));
     assert!(shell.state().capture.is_none());
 
-    let mut shell = dirty_shell(&TempDir::new("guard-discard-q"));
-    assert!(matches!(
-        shell.apply(Command::Quit),
-        Outcome::NeedsDecision(_)
-    ));
-    let changes = done(&mut shell, Command::Decide(Decision::Discard));
-    assert!(changes.contains(Changes::QUIT));
-
     let running_dir = TempDir::new("guard-discard-r");
     let mut running = running_shell(&running_dir);
     assert!(matches!(
@@ -288,8 +269,8 @@ fn save_without_a_path_asks_for_one_and_the_command_runs_after_that_save() {
     let dir = TempDir::new("guard-nopath");
     let mut shell = dirty_shell(&dir);
     assert!(matches!(
-        shell.apply(Command::Quit),
-        Outcome::NeedsDecision(Guarded::Quit)
+        shell.apply(Command::NewCapture),
+        Outcome::NeedsDecision(Guarded::NewCapture)
     ));
     assert_eq!(
         shell.apply(Command::Decide(Decision::Save)),
@@ -357,30 +338,29 @@ fn cancelling_the_question_while_the_save_runs_does_not_run_the_command() {
 }
 
 #[test]
-fn discarding_a_running_capture_leaves_the_shell_idle_and_able_to_open_a_file() {
-    let dir = TempDir::new("guard-discard-running");
+fn discarding_a_running_capture_leaves_the_shell_idle() {
+    let work = TempDir::new("guard-discard-running-s");
+    let mut shell = running_shell(&work);
+    let outcome = shell.apply(Command::NewCapture);
+    assert!(matches!(outcome, Outcome::NeedsDecision(_)));
+    done(&mut shell, Command::Decide(Decision::Discard));
+    // Not stuck in "capturing".
+    assert_eq!(shell.state().activity, Activity::Idle);
+    wait_operation(&mut shell);
+    assert!(shell.state().capture.is_none());
+}
+
+#[test]
+fn a_file_cannot_be_opened_while_a_capture_runs() {
+    let dir = TempDir::new("guard-open-running");
     let file = good_file(&dir);
-    for command in ["open", "quit"] {
-        let work = TempDir::new("guard-discard-running-s");
-        let mut shell = running_shell(&work);
-        let outcome = match command {
-            "open" => shell.apply(Command::OpenSession(file.clone())),
-            _ => shell.apply(Command::Quit),
-        };
-        assert!(matches!(outcome, Outcome::NeedsDecision(_)), "{command}");
-        done(&mut shell, Command::Decide(Decision::Discard));
-        // Not stuck in "capturing", whatever the command was.
-        assert_eq!(shell.state().activity, Activity::Idle, "{command}");
-        wait_operation(&mut shell);
-        if command == "open" {
-            assert_eq!(shell.state().unsaved, Unsaved::Clean);
-            assert!(shell.state().session_path.is_some());
-        } else {
-            // Quitting keeps the data on screen, now unsaved and no longer running.
-            assert_eq!(shell.state().unsaved, Unsaved::Dirty);
-            assert!(shell.state().capture.is_some());
-        }
-    }
+    let work = TempDir::new("guard-open-running-s");
+    let mut shell = running_shell(&work);
+    let outcome = shell.apply(Command::OpenSession(file));
+    assert!(matches!(outcome, Outcome::Ignored(_)), "{outcome:?}");
+    assert_eq!(shell.state().activity, Activity::Capturing);
+    done(&mut shell, Command::StopCapture);
+    settle(&mut shell);
 }
 
 // ---- a random walk -----------------------------------------------------------------------
@@ -408,28 +388,33 @@ fn no_sequence_of_commands_discards_unsaved_data_without_a_decision() {
         .unwrap_or(2026);
     let mut rng = Lcg(seed);
     let mut history: Vec<String> = Vec::new();
-    let mut discard_open = false;
     let mut steps_with_risk = 0_u32;
+    let capture_tab = shell.state().tabs[0].id;
     for step in 0..20_000_u32 {
+        // Opening a file shows its own tab: the walk watches the Capture tab, so it goes back to
+        // it as soon as tabs can be switched.
+        if shell.state().shown_tab != capture_tab
+            && !shell.state().tabs_locked
+            && shell.state().pending_decision.is_none()
+        {
+            done(&mut shell, Command::ShowTab(capture_tab));
+            history.push(format!("{step}: back to the Capture tab"));
+        }
+        let on_capture_tab = shell.state().shown_tab == capture_tab;
         let before = started_at(&shell);
-        let at_risk = before.is_some() && shell.state().unsaved != Unsaved::Clean;
+        let at_risk = on_capture_tab && before.is_some() && shell.state().unsaved != Unsaved::Clean;
         let saving_before = shell
             .state()
             .operation
             .is_some_and(|o| o.kind == la_host::OperationKind::Save);
         let errors_before = error_codes(&shell).len();
-        let was_operating = shell.operation_running();
-        if !was_operating {
-            discard_open = false;
-        }
-        let pending_before = shell.state().pending_decision.clone();
 
         let command = match rng.below(16) {
             0 => Command::NewCapture,
             1 | 2 => Command::StartCapture,
             3 => Command::OpenSession(file.clone()),
-            4 => Command::Quit,
-            5 => Command::RequestClose,
+            4 => Command::NextTab,
+            5 => Command::PreviousTab,
             6 => Command::Decide(Decision::Save),
             7 => Command::Decide(Decision::Discard),
             8 => Command::Decide(Decision::Cancel),
@@ -453,11 +438,6 @@ fn no_sequence_of_commands_discards_unsaved_data_without_a_decision() {
             shell.state().unsaved,
             shell.state().pending_decision
         ));
-        if discarding && matches!(outcome, Outcome::Done(_)) {
-            if let Some(Guarded::OpenSession(_)) = pending_before {
-                discard_open = true;
-            }
-        }
         // Let background work move on a little, often enough to finish things.
         if rng.below(3) == 0 {
             shell.poll(Instant::now());
@@ -473,11 +453,11 @@ fn no_sequence_of_commands_discards_unsaved_data_without_a_decision() {
         let saved_now = saving_before
             && !shell.operation_running()
             && error_codes(&shell).len() <= errors_before;
-        if at_risk {
+        if at_risk && shell.state().shown_tab == capture_tab {
             steps_with_risk += 1;
             let replaced = after != before;
             assert!(
-                !replaced || discarded_now || discard_open || saved_now,
+                !replaced || discarded_now || saved_now,
                 "step {step}: unsaved data was replaced without a decision or a save; last steps: {:#?}",
                 &history[history.len().saturating_sub(8)..]
             );
