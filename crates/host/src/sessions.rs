@@ -44,13 +44,26 @@ pub(crate) enum Operation {
         path: PathBuf,
         then: Option<Guarded>,
     },
-    /// Reading `path`.
-    Load { op: LoadOperation, path: PathBuf },
+    /// Reading `path` into `target`.
+    Load {
+        op: LoadOperation,
+        path: PathBuf,
+        target: LoadTarget,
+    },
     /// Building the cropped copy of the capture on screen.
     Crop {
         op: crate::marker_ops::CropOperation,
         plan: crate::command::CropPlan,
     },
+}
+
+/// Where a loaded session goes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoadTarget {
+    /// A new tab at the end of the row, shown once the file is read (`OpenSession`).
+    NewTab,
+    /// The tab with this id, whose capture was not in memory; shown once it is read.
+    Tab(u32),
 }
 
 /// How an operation ended.
@@ -142,7 +155,7 @@ fn view_state(state: &State) -> Option<ViewState> {
 }
 
 /// What to save for the capture on screen.
-fn session_data(shell: &Shell, state: &State) -> Result<SessionData, Error> {
+pub(crate) fn session_data(shell: &Shell, state: &State) -> Result<SessionData, Error> {
     let capture = state
         .capture
         .as_ref()
@@ -218,6 +231,7 @@ impl Shell {
         &mut self,
         state: &mut State,
         path: PathBuf,
+        target: LoadTarget,
     ) -> Result<Executed, Reject> {
         if self.operation.is_some() || self.running.is_some() || state.activity != Activity::Idle {
             return Err(Reject::Ignored(error::INVALID_COMMAND));
@@ -234,7 +248,7 @@ impl Shell {
         );
         #[cfg(not(feature = "test-support"))]
         let op = la_session::start_load(path.clone(), limits);
-        self.operation = Some(Operation::Load { op, path });
+        self.operation = Some(Operation::Load { op, path, target });
         state.operation = Some(OperationView {
             kind: OperationKind::Load,
             done_bytes: 0,
@@ -272,12 +286,11 @@ impl Shell {
             }
             // A cut is confirmed by `Decide(Discard)` and never waits for a save.
             Guarded::Crop(_) => {}
-            Guarded::Close | Guarded::Quit => changes.insert(Changes::QUIT),
-            Guarded::OpenSession(path) => {
-                if let Executed::Changed(started) = self.begin_load(state, path)? {
-                    changes.insert(started);
-                }
-            }
+            // Answered in `decide`, never through a save.
+            Guarded::CloseFailed { .. } => {}
+            // Answered in `decide`, never through a save.
+            Guarded::OverwriteOpenFile(_) => {}
+            Guarded::CloseTab(id) => changes.insert(self.close_shown_tab(state, id)?),
         }
         Ok(changes)
     }
@@ -308,6 +321,8 @@ impl Shell {
         changes.insert(Changes::ACTIVITY);
         match (finished, done) {
             (Operation::Save { path, then, .. }, Done::Saved) => {
+                // Saved to a file of its own: its temporary copy is not needed any more.
+                crate::tabs::discard_temp(state.strip.shown_temp.take().as_deref());
                 state.unsaved = Unsaved::Clean;
                 state.session_path = Some(path.clone());
                 changes.insert(self.add_recent(state, &path));
@@ -331,8 +346,34 @@ impl Shell {
                     }
                 }
             }
-            (Operation::Load { path, .. }, Done::Loaded(session)) => {
-                changes.insert(self.apply_loaded(state, &session, &path));
+            (Operation::Load { path, target, .. }, Done::Loaded(session)) => match target {
+                LoadTarget::NewTab => {
+                    changes.insert(self.open_new_tab(state));
+                    changes.insert(self.apply_loaded(state, &session, &path, true));
+                }
+                LoadTarget::Tab(id) => {
+                    changes.insert(self.apply_reloaded(state, id, &session, &path));
+                }
+            },
+            (
+                Operation::Load {
+                    target: LoadTarget::Tab(id),
+                    ..
+                },
+                Done::Failed(e),
+            ) if e.code() != la_session::error::CANCELLED
+                && e.code() != la_storage::error::CANCELLED =>
+            {
+                changes.insert(self.reload_failed(state, id, &e));
+            }
+            (
+                Operation::Load {
+                    target: LoadTarget::Tab(id),
+                    ..
+                },
+                Done::Failed(_),
+            ) => {
+                changes.insert(self.reload_cancelled(state, id));
             }
             (Operation::Crop { plan, .. }, Done::Cropped(snapshot)) => {
                 changes.insert(self.apply_crop(state, plan, snapshot));
@@ -357,7 +398,13 @@ impl Shell {
     }
 
     /// Puts an opened session on screen.
-    fn apply_loaded(&mut self, state: &mut State, session: &Session, path: &Path) -> Changes {
+    pub(crate) fn apply_loaded(
+        &mut self,
+        state: &mut State,
+        session: &Session,
+        path: &Path,
+        recent: bool,
+    ) -> Changes {
         let snapshot = session.snapshot();
         let bounds = Bounds {
             channels: snapshot.channels(),
@@ -503,7 +550,9 @@ impl Shell {
         if notices {
             changes.insert(Changes::NOTICES);
         }
-        changes.insert(self.add_recent(state, path));
+        if recent {
+            changes.insert(self.add_recent(state, path));
+        }
         changes
     }
 

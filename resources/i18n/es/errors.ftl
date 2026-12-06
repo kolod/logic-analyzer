@@ -109,3 +109,5 @@ error-rp2350b-timeout = El analizador lógico no respondió a tiempo. Compruebe 
 error-rp2350b-disconnected = Se desconectó el analizador lógico. Todo lo capturado hasta ahora se conserva. Vuelva a conectar el dispositivo y empiece de nuevo.
 error-rp2350b-chain_incomplete = Falta una placa de la cadena de analizadores lógicos o no respondió. Compruebe que todas las placas de la cadena están conectadas a un puerto USB, vuelva a conectarla e inténtelo de nuevo.
 error-rp2350b-chain_mismatch = Las placas de la cadena tienen versiones de firmware distintas. Actualice el firmware de todas a la misma versión (menú Captura, Reiniciar en el cargador) e inténtelo de nuevo.
+error-host-tab_unload_failed = No se pudo conservar una pestaña en el disco, así que sigue en memoria. Compruebe que hay espacio libre en la carpeta de datos; el programa lo intentará más tarde.
+error-host-tabs_file_damaged = No se pudieron restaurar las pestañas de la sesión anterior, así que el programa empieza con una pestaña Captura vacía. Los archivos que guardó no se ven afectados; ábralos de nuevo.

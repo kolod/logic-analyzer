@@ -12,6 +12,7 @@ status-capturing = Триває захоплення
 status-saving = Збереження
 status-loading = Завантаження
 status-cropping = Видалення даних
+status-closing = Закриття
 status-memory = { $used } / { $limit }
 end-reason-completed = Захоплення завершено
 end-reason-stopped = Зупинено вами
@@ -26,12 +27,14 @@ notice-device-removed = Вибраний пристрій «{ $text }» біль
 
 menu-file = Файл
 menu-file-new = Нове захоплення
+menu-file-close-tab = Закрити вкладку
 menu-file-quit = Вийти
 menu-capture = Захоплення
 menu-capture-start = Почати
 menu-capture-stop = Зупинити
 menu-capture-restart-device = Перезапустити пристрій
 menu-capture-bootloader = Перезапуск у завантажувач
+menu-capture-keep = Залишити в новій вкладці
 
 ### Панель інструментів, вигляд і діалоги
 
@@ -196,6 +199,8 @@ notice-view-newer = Налаштування вигляду в цьому фай
 
 menu-file-settings = Налаштування…
 menu-view-scale-up = Збільшити інтерфейс
+menu-view-next-tab = Наступна вкладка
+menu-view-previous-tab = Попередня вкладка
 menu-view-scale-down = Зменшити інтерфейс
 menu-view-sample-marks = Показувати мітки відліків
 menu-help-about = Про програму
@@ -508,3 +513,25 @@ notice-decoders-newer = У цьому файлі є декодери з нові
 notice-layout-newer = Цей файл містить висоту сигналів, збережену новішою версією застосунку. Її збережено без змін і не показано; захоплення відкривається з автоматичною висотою.
 settings-save-decoder-results = Зберігати результати декодування разом із сеансом
 settings-save-decoder-results-note = Файл стає більшим. Без цього декодери запускаються знову, коли файл відкривають.
+
+### Tabs
+tabs-capture = Захоплення
+tabs-unsaved-capture = { $rate }, { $length }
+tabs-untitled = Без імені { $number }
+tabs-keep = Залишити це захоплення в окремій вкладці
+tabs-close = Закрити
+tabs-clear = Очистити
+tabs-copy = Копіювати до
+tabs-copy-decoders = Декодери
+tabs-copy-channels = Налаштування каналів
+tabs-copy-all = Усі налаштування
+tabs-locked = Вкладки не можна перемикати, поки триває захоплення або робота з файлом
+notice-tab-restore-failed = Вкладку з попереднього запуску не вдалося відновити, її показано порожньою: { $text }
+dialog-close-tab-title = Закрити вкладку?
+dialog-close-tab-body = Вкладку «{ $text }» не збережено. Що з нею зробити?
+dialog-close-failed-title = Вкладки не вдалося зберегти
+dialog-close-failed-body = Ці вкладки не вдалося зберегти для наступного запуску: { $text }. Збережіть їх у файли, закрийте все одно й втратьте їх або поверніться.
+dialog-close-anyway = Закрити все одно
+dialog-overwrite-open-title = Замінити відкритий файл?
+dialog-overwrite-open-body = Файл «{ $text }» відкрито в іншій вкладці. Збереження сюди замінить його; та вкладка й далі показує свої дані.
+dialog-overwrite-open-confirm = Замінити

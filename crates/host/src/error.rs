@@ -25,8 +25,14 @@ pub const INTERNAL: &str = "host.internal";
 /// A command is not valid in the current state.
 pub const INVALID_COMMAND: &str = "host.invalid_command";
 
+/// A tab could not be written to its temporary file and stays in memory.
+pub const TAB_UNLOAD_FAILED: &str = "host.tab_unload_failed";
+/// The list of tabs of the previous run cannot be read; the program starts with an empty Capture
+/// tab.
+pub const TABS_FILE_DAMAGED: &str = "host.tabs_file_damaged";
+
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 8] = [
+pub const ALL_CODES: [&str; 10] = [
     SETTINGS_UNREADABLE,
     SETTINGS_INVALID,
     SETTINGS_WRITE,
@@ -35,7 +41,21 @@ pub const ALL_CODES: [&str; 8] = [
     RENDER_FAILED,
     INTERNAL,
     INVALID_COMMAND,
+    TAB_UNLOAD_FAILED,
+    TABS_FILE_DAMAGED,
 ];
+
+/// A tab could not be written to its temporary file.
+#[must_use]
+pub fn tab_unload_failed(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Io, TAB_UNLOAD_FAILED, detail)
+}
+
+/// The list of tabs of the previous run cannot be read.
+#[must_use]
+pub fn tabs_file_damaged(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Corrupt, TABS_FILE_DAMAGED, detail)
+}
 
 /// The settings file cannot be read.
 #[must_use]
@@ -95,7 +115,7 @@ mod tests {
         assert!(codes.iter().all(|c| c.starts_with("host.")));
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 8);
+        assert_eq!(codes.len(), ALL_CODES.len());
         assert_eq!(SETTINGS_WRITE, "host.settings_write");
         assert_eq!(INVALID_COMMAND, "host.invalid_command");
     }

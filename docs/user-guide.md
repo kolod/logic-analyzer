@@ -75,7 +75,8 @@ dots are either all drawn or none, and the menu entry stays ticked.
 
 ## The panel at the right edge
 
-A strip of icons is always at the right edge: **Capture**, **Decoders** and **Markers** at the top, and a cog at the bottom that opens the **Settings**. Click
+The panel and its strip of icons run from the menus down to the status line, which is as wide as the window; the
+messages and the row of tabs are as wide as the signals. A strip of icons is always at the right edge: **Capture**, **Decoders** and **Markers** at the top, and a cog at the bottom that opens the **Settings**. Click
 an icon to show that view in the panel next to it; click the icon of the view that is shown to hide the
 panel and give the signals the room. Only one view is shown at a time. Drag the thin bar between the signals and the panel to make the
 panel narrower or wider (220 to 480 pixels). The view and the width are remembered for the next start.
@@ -360,6 +361,43 @@ version keeps decoders this version does not have, and they are written back unc
 Decoding never changes the capture. A dashed line along the bottom of a lane means that its results
 are not whole (the decoder was cancelled or stopped).
 
+## Tabs
+
+Several captures can be open at once, each in a tab of the row under the signals, above the
+status line.
+
+- The first tab, **Capture**, receives every new capture. Starting a capture while another tab is
+  shown switches to it first.
+- The **»** button next to it keeps the capture: it moves into a new tab right after **Capture**,
+  with its names, markers, zoom, decoders and file, and **Capture** is empty again, ready for the next
+  one. Its channel names and decoder setups stay for that next capture.
+- Every file you open gets a tab of its own at the right end. Opening a file that is already open
+  just shows its tab.
+- A tab shows **Capture**, the file name, or (no file yet) **Untitled 1**, **Untitled 2** and so on,
+  with a dot `•` while it has unsaved changes. A tab keeps its number; a number frees up when its tab
+  is closed. Hover over a tab to see the full path, or the sample rate and length of its capture.
+- A right click on a tab opens its menu. **Close** closes the tab (asking
+  **Save**, **Discard** or **Cancel** when it is unsaved); the **Capture** tab cannot be closed, its
+  menu has **Clear** instead. **Copy to → Decoders**, **Channel settings** or **All settings** copies
+  to another tab: the decoders replace that tab's decoders; the channel settings (names, colours,
+  heights, order and which channels are shown) are matched by the analyzer input, so channel 3 goes to
+  channel 3. The other tab is shown and marked unsaved; its markers, zoom and samples do not change.
+- Ctrl+Tab or Ctrl+PageDown shows the next tab, Ctrl+Shift+Tab or Ctrl+PageUp the previous one, and
+  Ctrl+W closes the tab on screen. With many tabs the row scrolls sideways and follows the tab shown.
+
+While a capture runs, or a file is being saved or read, the tabs cannot be switched; their tooltip
+says so.
+
+Only the two tabs you used last keep their capture in memory, so many large files can be open
+without running out of it. A tab that leaves memory and has its file saved is simply read again
+from that file when you show it. A tab with unsaved changes is first written to a temporary file in
+the program's data folder (`%LOCALAPPDATA%\logic-analyzer\data\tabs` on Windows,
+`~/.local/share/logic-analyzer/tabs` on Debian) and read back from there. Such a tab keeps the
+picture it showed last: when you show it, that picture appears at once, and the tab can be used
+when its data have been read back, usually a moment later. Only if reading takes longer than two
+seconds does the usual progress dialog appear; **Cancel** there takes you back to the tab you came
+from.
+
 ## Saving and opening
 
 The program saves a capture with its channel names, colours, order, markers and the zoom in a
@@ -377,14 +415,23 @@ had open stays open. If only the part of the file that stores your channel names
 damaged, the capture still opens with the defaults and a warning. Files saved before markers had two
 kinds open without their markers (and with that warning).
 
-You are never silently asked to lose data: a new capture, opening a file or closing the window while
-the capture is unsaved or still running first asks **Save**, **Discard** or **Cancel**. A running
-capture is stopped and its data kept while you decide. The window title shows the file name and a
-`*` while there are unsaved changes.
+**Save** and **Save as…** save the tab on screen and nothing else. Saving as a file that is open in
+another tab asks first: that tab then loses its file and keeps its data as unsaved.
+
+You are never silently asked to lose data: a new capture over an unsaved **Capture** tab, **Clear**,
+or closing an unsaved tab first asks **Save**, **Discard** or **Cancel**. A running capture is
+stopped and its data kept while you decide. The window title shows the file name and a `*` while
+there are unsaved changes.
+
+Closing the window asks nothing. A running capture is stopped and kept, every unsaved tab is written
+to its temporary file (the status line shows how far it is), and at the next start all the tabs come
+back in the same order, with their unsaved marks, and the tab you had on screen is shown. If a tab
+cannot be written (a full disk, for example), the program asks instead: **Save** it to a file,
+**Close anyway** and lose it, or **Cancel** and go back.
 
 Tick **Remember my choice** in that question and press **Save** or **Discard** to stop being asked:
 that answer is applied from then on (a remembered **Save** still asks for a name when the capture
-has no file yet). **Cancel** is never remembered: the box does nothing for it. The same box and the
+has no file yet). It is never used for closing the window, which asks nothing anyway. **Cancel** is never remembered: the box does nothing for it. The same box and the
 two answers are in the **Settings**; untick it there to be asked again. Be careful with a
 remembered **Discard**: it throws unsaved data away without a question.
 
@@ -426,6 +473,7 @@ contains signal data, channel names or marker names.
 | F5 / Shift+F5 | start / stop |
 | F6 | follow latest data |
 | Ctrl+N, Ctrl+O, Ctrl+S, Ctrl+Shift+S | new, open, save, save as |
+| Ctrl+Tab / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+PageUp, Ctrl+W | next tab, previous tab, close the tab |
 | Ctrl+, | settings |
 | F1 | about |
 | `+` `-` Ctrl+0 Home End Left Right (with Shift: a whole view) | the view |

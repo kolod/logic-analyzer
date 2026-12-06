@@ -172,14 +172,19 @@ pub enum Guarded {
     NewCapture,
     /// Starting a capture while one is on screen.
     StartCapture,
-    /// Opening a session file.
-    OpenSession(PathBuf),
+    /// Closing an unsaved tab (the one shown).
+    CloseTab(u32),
+    /// Saving onto this file, which another tab shows: that tab keeps its data without the file.
+    /// The answer `Discard` is "replace", `Cancel` keeps the file.
+    OverwriteOpenFile(PathBuf),
     /// Removing a decoder that other decoders are stacked on (they go with it).
     RemoveDecoder(u32),
-    /// Closing the window.
-    Close,
-    /// Quitting.
-    Quit,
+    /// Closing found tabs that could not be kept for the next start. `Discard` closes anyway and
+    /// loses them, `Cancel` goes back, `Save` shows the first of them and saves it.
+    CloseFailed {
+        /// The ids of those tabs.
+        tabs: Vec<u32>,
+    },
 }
 
 /// Which annotation `GoToAnnotation` moves to.
@@ -525,9 +530,35 @@ pub enum Command {
     DismissNotice(NoticeId),
     /// Removes every notice.
     DismissAllNotices,
-    /// The window close button.
+    /// Keeps the capture of the Capture tab in a new tab right after it (the `>>` button); the
+    /// Capture tab becomes empty and stays shown.
+    KeepCapture,
+    /// Shows the tab with this id.
+    ShowTab(u32),
+    /// Shows the next tab (after the last, the first).
+    NextTab,
+    /// Shows the previous tab (before the first, the last).
+    PreviousTab,
+    /// Copies the channel settings (names, colours, visibility, heights and order, matched by the
+    /// analyzer input), the decoders (which replace those of the target), or both, from one tab to
+    /// another; the target is shown (read first when its capture is not in memory) and becomes
+    /// unsaved. Markers, view and samples do not change.
+    CopyToTab {
+        /// The tab copied from.
+        from: u32,
+        /// The tab copied to.
+        to: u32,
+        /// What is copied.
+        what: crate::tabs::CopyWhat,
+    },
+    /// Closes the tab with this id (not the Capture tab); an unsaved one is shown and asked about
+    /// first. When the shown tab closes, its left neighbour is shown.
+    CloseTab(u32),
+    /// The window close button: closes without asking (`Quit` does the same). A running capture
+    /// is stopped and kept, the unsaved tabs are kept for the next start; `closing_done` and
+    /// `Changes::QUIT` follow when everything is written.
     RequestClose,
-    /// Quits the application.
+    /// Quits the application; the same as `RequestClose`.
     Quit,
     /// Provokes a panic inside the command executor (tests and failure checks only).
     #[cfg(feature = "test-support")]
@@ -550,6 +581,12 @@ impl Command {
             self,
             Command::StartCapture
                 | Command::NewCapture
+                | Command::KeepCapture
+                | Command::ShowTab(_)
+                | Command::NextTab
+                | Command::PreviousTab
+                | Command::CloseTab(_)
+                | Command::CopyToTab { .. }
                 | Command::SaveSession
                 | Command::SaveSessionAs(_)
                 | Command::OpenSession(_)
@@ -677,6 +714,12 @@ impl Command {
             Command::SetWindowGeometry(_) => "set_window_geometry",
             Command::DismissNotice(_) => "dismiss_notice",
             Command::DismissAllNotices => "dismiss_all_notices",
+            Command::KeepCapture => "keep_capture",
+            Command::ShowTab(_) => "show_tab",
+            Command::NextTab => "next_tab",
+            Command::PreviousTab => "previous_tab",
+            Command::CloseTab(_) => "close_tab",
+            Command::CopyToTab { .. } => "copy_to_tab",
             Command::RequestClose => "request_close",
             Command::Quit => "quit",
             #[cfg(feature = "test-support")]
@@ -724,6 +767,8 @@ impl Changes {
     pub const QUIT: Changes = Changes(1 << 13);
     /// Decoder instances, their state, results or the annotation selection.
     pub const DECODERS: Changes = Changes(1 << 14);
+    /// The tab row: tabs added, removed, shown, renamed or marked.
+    pub const TABS: Changes = Changes(1 << 15);
 
     /// Whether nothing changed.
     #[must_use]

@@ -20,6 +20,7 @@ mod marker_marks;
 mod marker_view;
 mod side_panel;
 mod signal_view;
+mod tab_bar;
 mod theme;
 
 use iced::{Point, Size, window};

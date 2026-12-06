@@ -109,3 +109,5 @@ error-rp2350b-timeout = L'analyseur logique n'a pas répondu à temps. Vérifiez
 error-rp2350b-disconnected = L'analyseur logique a été débranché. Tout ce qui a été acquis est conservé. Reconnectez l'appareil et recommencez.
 error-rp2350b-chain_incomplete = Une carte de la chaîne d'analyseurs logiques est absente ou n'a pas répondu. Vérifiez que toutes les cartes de la chaîne sont branchées à un port USB, rebranchez-la et réessayez.
 error-rp2350b-chain_mismatch = Les cartes de la chaîne n'ont pas la même version de micrologiciel. Mettez à jour toutes les cartes à la même version (menu Capture, Redémarrer en bootloader) et réessayez.
+error-host-tab_unload_failed = Un onglet n'a pas pu être conservé sur le disque et reste en mémoire. Vérifiez qu'il reste de la place dans le dossier des données ; le programme réessaiera plus tard.
+error-host-tabs_file_damaged = Les onglets de la session précédente n'ont pas pu être restaurés ; le programme démarre avec un onglet Capture vide. Les fichiers que vous avez enregistrés ne sont pas affectés ; rouvrez-les.

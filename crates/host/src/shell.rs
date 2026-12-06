@@ -50,6 +50,12 @@ pub struct ShellConfig {
     pub system_languages: Vec<String>,
     /// Where the log files are, if known (shown to the user on request).
     pub log_location: Option<PathBuf>,
+    /// Where the tabs of a run are kept: `tabs.json` and the temporary files of unsaved tabs
+    /// (`specs/026-capture-tabs/research.md` R4).
+    pub tabs_dir: PathBuf,
+    /// Whether the tabs are written to `tabs.json` and restored at the next start (tests that
+    /// make several shells in one folder leave it off).
+    pub persist_tabs: bool,
 }
 
 impl ShellConfig {
@@ -61,10 +67,16 @@ impl ShellConfig {
             || std::env::temp_dir().join("logic-analyzer"),
             |dirs| dirs.config_dir().to_path_buf(),
         );
+        let tabs_dir = directories::ProjectDirs::from("", "", "logic-analyzer").map_or_else(
+            || std::env::temp_dir().join("logic-analyzer"),
+            |dirs| dirs.data_local_dir().to_path_buf(),
+        );
         Self {
             settings_path: directory.join("settings.json"),
             system_languages: Language::system_tags(),
             log_location: Some(la_diagnostics::LogConfig::default().directory),
+            tabs_dir: tabs_dir.join("tabs"),
+            persist_tabs: true,
         }
     }
 
@@ -75,6 +87,8 @@ impl ShellConfig {
             settings_path: directory.join("settings.json"),
             system_languages: Vec::new(),
             log_location: None,
+            tabs_dir: directory.join("tabs"),
+            persist_tabs: false,
         }
     }
 }
@@ -109,6 +123,16 @@ pub struct Shell {
     pub(crate) decoders: DecoderRuntime,
     /// While set, a cut waits before it copies anything (tests: a cut that is under way).
     pub(crate) crop_hold: Arc<std::sync::atomic::AtomicBool>,
+    /// The tab being written to its temporary file, so that its capture can leave memory.
+    pub(crate) unload: Option<crate::residency::Unload>,
+    /// Whether a failed unload was reported in this run (it is reported once).
+    pub(crate) unload_reported: bool,
+    /// Closing under way.
+    pub(crate) closing: Option<crate::closing::Closing>,
+    /// A copy that waits for its target tab to be read.
+    pub(crate) pending_copy: Option<crate::tabs::CopySource>,
+    /// What `tabs.json` says now (it is written again only when this changes).
+    pub(crate) tabs_written: Option<String>,
     #[cfg(feature = "test-support")]
     pub(crate) session_fs: Arc<dyn la_session::harness::FileSystem>,
     #[cfg(feature = "test-support")]
@@ -217,6 +241,11 @@ impl Shell {
             settings: loaded.settings,
             decoders: decoder_state,
             side_panel: crate::state::SidePanel::default(),
+            tabs: Vec::new(),
+            shown_tab: 0,
+            tabs_locked: false,
+            closing_done: false,
+            strip: crate::tabs::TabStrip::new(),
         };
         if let Some(text) = state.settings.side_panel.as_deref() {
             state.side_panel = crate::state::SidePanel::from_setting(text);
@@ -226,7 +255,7 @@ impl Shell {
         if let Some(problem) = loaded.problem {
             report_into(&mut state, Severity::Warning, &problem);
         }
-        Shell {
+        let mut shell = Shell {
             state,
             localizer,
             config,
@@ -237,11 +266,27 @@ impl Shell {
             operation: None,
             decoders,
             crop_hold: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            unload: None,
+            unload_reported: false,
+            closing: None,
+            pending_copy: None,
+            tabs_written: None,
             #[cfg(feature = "test-support")]
             session_fs: Arc::new(la_session::harness::RealFileSystem),
             #[cfg(feature = "test-support")]
             test_failures: Vec::new(),
+        };
+        let mut state = shell.state.clone();
+        if shell.config.persist_tabs {
+            let _ = shell.refresh_tabs(&mut state);
+            if shell.restore_tabs(&mut state) {
+                shell.remove_orphans(&state);
+            }
         }
+        let _ = shell.refresh_tabs(&mut state);
+        shell.write_tabs_file(&state);
+        shell.state = state;
+        shell
     }
 
     /// The current state.
@@ -283,7 +328,11 @@ impl Shell {
     /// How often the shell wants to be polled.
     #[must_use]
     pub fn wants_ticks(&self) -> Tick {
-        if self.running.is_some() || self.operation.is_some() || self.decoders_running() {
+        if self.running.is_some()
+            || self.operation.is_some()
+            || self.unload.is_some()
+            || self.decoders_running()
+        {
             Tick::Fast
         } else {
             Tick::Slow
@@ -334,6 +383,18 @@ impl Shell {
     #[must_use]
     pub fn frame_plan(&self, size: ViewSize) -> FramePlan {
         let pixels = size.pixels.clamp(1, MAX_PLAN_PIXELS);
+        // A tab being read back shows the frame it showed last, if it was made for this width.
+        if self.state.capture.is_none() {
+            if let Some(frame) = self
+                .state
+                .strip
+                .shown_frame
+                .as_ref()
+                .filter(|f| f.pixels == pixels)
+            {
+                return FramePlan::clone(frame);
+            }
+        }
         let capture = self.state.capture.as_ref();
         let length = capture.map_or(0, |c| c.snapshot.length());
         let limits = window_limits(length, pixels);
@@ -487,6 +548,7 @@ impl Shell {
                 if !changes.is_empty() {
                     working.version = working.version.saturating_add(1);
                     working.versions.bump(changes);
+                    self.write_tabs_file(&working);
                     self.state = working;
                 }
                 changes
@@ -504,9 +566,43 @@ impl Shell {
         let mut changes = self.poll_devices(state);
         changes.insert(self.poll_device_action(state));
         changes.insert(self.poll_operation(state));
+        changes.insert(self.poll_residency(state));
+        changes.insert(self.poll_closing(state));
         changes.insert(self.poll_capture(state, now));
         changes.insert(self.poll_decoders(state));
+        changes.insert(self.refresh_tabs(state));
         changes
+    }
+
+    /// Rebuilds the tab row of `state` (labels, marks, the lock); `Changes::TABS` if it changed.
+    pub(crate) fn refresh_tabs(&self, state: &mut State) -> Changes {
+        let strip = &state.strip;
+        let without_file: Vec<u32> = strip
+            .order
+            .iter()
+            .copied()
+            .filter(|id| {
+                if *id == strip.shown {
+                    strip.shown_kind == crate::tabs::TabKind::Kept && state.session_path.is_none()
+                } else {
+                    strip.parked.get(id).is_some_and(|d| {
+                        d.kind == crate::tabs::TabKind::Kept && d.session_path.is_none()
+                    })
+                }
+            })
+            .collect();
+        state.strip.number_untitled(&without_file);
+        let views = crate::tabs::views(state, &self.localizer, None);
+        let locked =
+            self.running.is_some() || self.operation.is_some() || state.activity != Activity::Idle;
+        let shown = state.strip.shown;
+        if views == state.tabs && locked == state.tabs_locked && shown == state.shown_tab {
+            return Changes::NONE;
+        }
+        state.tabs = views;
+        state.tabs_locked = locked;
+        state.shown_tab = shown;
+        Changes::TABS
     }
 
     /// Tells the registry the chains of the settings and saves the settings.
@@ -677,11 +773,13 @@ impl Shell {
         match result {
             Ok(Ok(Executed::Changed(changes))) => {
                 // A marker that is gone cannot be dragged any more.
-                let changes = changes | marker_ops::drop_stale_drag(&mut working);
+                let mut changes = changes | marker_ops::drop_stale_drag(&mut working);
+                changes.insert(self.refresh_tabs(&mut working));
                 if !changes.is_empty() {
                     working.version = working.version.saturating_add(1);
                     working.versions.bump(changes);
                 }
+                self.write_tabs_file(&working);
                 self.state = working;
                 self.sync_decoders();
                 Outcome::Done(changes)
@@ -695,13 +793,26 @@ impl Shell {
                     .unsaved_choice
                     .as_deref()
                     .and_then(Decision::from_setting)
-                    .filter(|_| !matches!(guarded, Guarded::RemoveDecoder(_) | Guarded::Crop(_)))
+                    .filter(|_| {
+                        !matches!(
+                            guarded,
+                            Guarded::RemoveDecoder(_)
+                                | Guarded::Crop(_)
+                                | Guarded::OverwriteOpenFile(_)
+                                | Guarded::CloseFailed { .. }
+                        )
+                    })
                     // Only Save and Discard can be remembered: a remembered Cancel would silently
                     // stop quitting, closing and opening. A stale word in the file asks instead.
                     .filter(|decision| *decision != Decision::Cancel);
                 working.pending_decision = Some(guarded.clone());
+                let mut tabs = self.refresh_tabs(&mut working);
+                // A new capture from another tab shows the Capture tab before it asks.
+                if working.shown_tab != self.state.shown_tab {
+                    tabs.insert(crate::tabs::show_changes());
+                }
                 working.version = working.version.saturating_add(1);
-                working.versions.bump(Changes::DECISION);
+                working.versions.bump(Changes::DECISION | tabs);
                 self.state = working;
                 match remembered {
                     Some(decision) => {
@@ -834,7 +945,25 @@ impl Shell {
                 sync_visibility(state);
                 changed(Changes::CONFIG | Changes::PRESENTATION)
             }
-            Command::StartCapture => self.start_capture(state),
+            Command::StartCapture => {
+                let changes = self.show_capture_tab_to_start(state)?;
+                self.start_capture(state).map(|executed| match executed {
+                    Executed::Changed(more) => Executed::Changed(changes | more),
+                    needs @ Executed::Needs(_) => needs,
+                })
+            }
+            Command::KeepCapture => self.keep_capture(state),
+            Command::CloseTab(id) => self.close_tab(state, id),
+            Command::CopyToTab { from, to, what } => self.copy_to_tab(state, from, to, what),
+            Command::ShowTab(id) => self.show_tab(state, id),
+            Command::NextTab | Command::PreviousTab => {
+                let forward = matches!(command, Command::NextTab);
+                let id = state
+                    .strip
+                    .neighbour(forward)
+                    .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
+                self.show_tab(state, id)
+            }
             Command::StopCapture => {
                 let Some(run) = &self.running else {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
@@ -843,17 +972,17 @@ impl Shell {
                 changed(Changes::NONE)
             }
             Command::NewCapture => {
+                let shown = self.show_capture_tab_to_start(state)?;
                 if state.capture.is_none() && state.activity == Activity::Idle {
-                    return changed(Changes::NONE);
+                    return changed(shown);
                 }
                 if state.unsaved != Unsaved::Clean || self.running.is_some() {
                     return Ok(self.guard(Guarded::NewCapture));
                 }
                 clear_capture(state);
-                changed(Changes::CAPTURE | Changes::PROGRESS | Changes::WINDOW)
+                changed(shown | Changes::CAPTURE | Changes::PROGRESS | Changes::WINDOW)
             }
-            Command::RequestClose => self.quit_or_guard(state, Guarded::Close),
-            Command::Quit => self.quit_or_guard(state, Guarded::Quit),
+            Command::RequestClose | Command::Quit => self.request_close(state),
             Command::Decide(decision) => self.decide(state, decision),
             Command::SetLanguage(language) => {
                 self.localizer.set_language(language);
@@ -982,16 +1111,15 @@ impl Shell {
                     .ok_or(Reject::Ignored(crate::command::NEEDS_PATH))?;
                 self.begin_save(state, path)
             }
-            Command::SaveSessionAs(path) => self.begin_save(state, path),
-            Command::OpenSession(path) => {
-                if state.unsaved != Unsaved::Clean || self.running.is_some() {
-                    return Ok(self.guard(Guarded::OpenSession(path)));
+            Command::SaveSessionAs(path) => {
+                let elsewhere = crate::tabs::tab_with_path(state, &path)
+                    .is_some_and(|id| id != state.strip.shown);
+                if elsewhere && self.operation.is_none() && self.running.is_none() {
+                    return Ok(Executed::Needs(Guarded::OverwriteOpenFile(path)));
                 }
-                if state.activity != Activity::Idle {
-                    return Err(Reject::Ignored(error::INVALID_COMMAND));
-                }
-                self.begin_load(state, path)
+                self.begin_save(state, path)
             }
+            Command::OpenSession(path) => self.open_session(state, path),
             Command::CancelOperation => match &self.operation {
                 Some(operation) => {
                     operation.cancel();
@@ -1304,13 +1432,6 @@ impl Shell {
         Executed::Needs(guarded)
     }
 
-    fn quit_or_guard(&mut self, state: &State, guarded: Guarded) -> Result<Executed, Reject> {
-        if state.unsaved != Unsaved::Clean || self.running.is_some() {
-            return Ok(self.guard(guarded));
-        }
-        Ok(Executed::Changed(Changes::QUIT))
-    }
-
     fn decide(&mut self, state: &mut State, decision: Decision) -> Result<Executed, Reject> {
         let Some(guarded) = state.pending_decision.clone() else {
             return Err(Reject::Ignored(error::INVALID_COMMAND));
@@ -1329,6 +1450,26 @@ impl Shell {
                         return Err(Reject::Ignored(error::INVALID_COMMAND));
                     };
                     Ok(Executed::Changed(Changes::DECISION | started))
+                }
+            };
+        }
+        if let Guarded::CloseFailed { tabs } = guarded {
+            return self.decide_close_failed(state, tabs, decision);
+        }
+        if let Guarded::OverwriteOpenFile(path) = guarded {
+            state.pending_decision = None;
+            return match decision {
+                Decision::Cancel => Ok(Executed::Changed(Changes::DECISION)),
+                Decision::Save => {
+                    state.pending_decision = Some(Guarded::OverwriteOpenFile(path));
+                    Err(Reject::Ignored(error::INVALID_COMMAND))
+                }
+                Decision::Discard => {
+                    let detached = crate::tabs::detach_path(state, &path);
+                    let Executed::Changed(started) = self.begin_save(state, path)? else {
+                        return Err(Reject::Ignored(error::INVALID_COMMAND));
+                    };
+                    Ok(Executed::Changed(Changes::DECISION | detached | started))
                 }
             };
         }
@@ -1636,6 +1777,7 @@ fn edit_presentation(
 
 /// Removes the capture and everything about it.
 pub(crate) fn clear_capture(state: &mut State) {
+    crate::tabs::discard_temp(state.strip.shown_temp.take().as_deref());
     state.markers = Markers::new();
     state.placement = None;
     state.snap_zoom = None;

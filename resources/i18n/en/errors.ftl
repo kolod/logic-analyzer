@@ -174,3 +174,9 @@ error-rp2350b-timeout = The logic analyzer did not answer in time. Check the USB
 error-rp2350b-disconnected = The logic analyzer was unplugged. Everything captured so far is kept. Reconnect the device and start again.
 error-rp2350b-chain_incomplete = A board of the chain of logic analyzers is missing or did not answer. Check that every board of the chain is connected and on a USB port, reconnect it and try again.
 error-rp2350b-chain_mismatch = The boards of the chain run different firmware versions. Update the firmware of all of them to the same version (Capture menu, Restart into bootloader) and try again.
+
+### Tabs
+# A tab could not be written to its temporary file and stays in memory.
+error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in memory. Check that there is free space in the data folder; the program will try again later.
+# The list of tabs of the previous run could not be read.
+error-host-tabs_file_damaged = The tabs of the previous run could not be restored, so the program starts with an empty Capture tab. Files you saved yourself are not affected: Open them again from the File menu.

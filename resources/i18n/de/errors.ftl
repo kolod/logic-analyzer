@@ -109,3 +109,5 @@ error-rp2350b-timeout = Der Logikanalysator hat nicht rechtzeitig geantwortet. P
 error-rp2350b-disconnected = Der Logikanalysator wurde getrennt. Alles bisher Aufgenommene bleibt erhalten. Schließen Sie das Gerät erneut an und starten Sie neu.
 error-rp2350b-chain_incomplete = Eine Platine der Kette von Logikanalysatoren fehlt oder hat nicht geantwortet. Prüfen Sie, ob jede Platine der Kette an einem USB-Anschluss angeschlossen ist, schließen Sie sie erneut an und versuchen Sie es noch einmal.
 error-rp2350b-chain_mismatch = Die Platinen der Kette haben unterschiedliche Firmware-Versionen. Aktualisieren Sie die Firmware aller Platinen auf dieselbe Version (Menü Aufnahme, Neustart im Bootloader) und versuchen Sie es erneut.
+error-host-tab_unload_failed = Ein Tab konnte nicht auf dem Datenträger behalten werden und bleibt im Speicher. Prüfen Sie, ob im Datenordner Platz frei ist; das Programm versucht es später erneut.
+error-host-tabs_file_damaged = Die Tabs der letzten Sitzung konnten nicht wiederhergestellt werden, daher startet das Programm mit einem leeren Aufnahme-Tab. Selbst gespeicherte Dateien sind nicht betroffen; öffnen Sie sie erneut.

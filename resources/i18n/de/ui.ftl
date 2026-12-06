@@ -12,6 +12,7 @@ status-capturing = Aufnahme läuft
 status-saving = Wird gespeichert
 status-loading = Wird geladen
 status-cropping = Daten werden gelöscht
+status-closing = Wird geschlossen
 status-memory = { $used } / { $limit }
 end-reason-completed = Aufnahme abgeschlossen
 end-reason-stopped = Von Ihnen angehalten
@@ -26,12 +27,14 @@ notice-device-removed = Das ausgewählte Gerät „{ $text }“ ist nicht mehr v
 
 menu-file = Datei
 menu-file-new = Neue Aufnahme
+menu-file-close-tab = Tab schließen
 menu-file-quit = Beenden
 menu-capture = Aufnahme
 menu-capture-start = Starten
 menu-capture-stop = Anhalten
 menu-capture-restart-device = Gerät neu starten
 menu-capture-bootloader = Neustart im Bootloader
+menu-capture-keep = Aufnahme in neuem Tab behalten
 
 ### Werkzeugleiste, Ansicht und Dialoge
 
@@ -196,6 +199,8 @@ notice-view-newer = Die Ansichtseinstellungen dieser Datei stammen aus einer neu
 
 menu-file-settings = Einstellungen…
 menu-view-scale-up = Größere Oberfläche
+menu-view-next-tab = Nächster Tab
+menu-view-previous-tab = Vorheriger Tab
 menu-view-scale-down = Kleinere Oberfläche
 menu-view-sample-marks = Messpunkte anzeigen
 menu-help-about = Über
@@ -508,3 +513,25 @@ notice-decoders-newer = Diese Datei enthält Decoder einer neueren Version der A
 notice-layout-newer = Diese Datei enthält Signalhöhen, die von einer neueren Version der Anwendung gespeichert wurden. Sie bleiben unverändert erhalten und werden nicht angezeigt; die Aufnahme wird mit automatischen Höhen geöffnet.
 settings-save-decoder-results = Decodierte Ergebnisse mit der Sitzung speichern
 settings-save-decoder-results-note = Die Datei wird größer. Ohne dies laufen die Decoder beim Öffnen der Datei erneut.
+
+### Tabs
+tabs-capture = Aufnahme
+tabs-unsaved-capture = { $rate }, { $length }
+tabs-untitled = Unbenannt { $number }
+tabs-keep = Diese Aufnahme in einem eigenen Tab behalten
+tabs-close = Schließen
+tabs-clear = Leeren
+tabs-copy = Kopieren nach
+tabs-copy-decoders = Decoder
+tabs-copy-channels = Kanaleinstellungen
+tabs-copy-all = Alle Einstellungen
+tabs-locked = Tabs können nicht gewechselt werden, während eine Aufnahme oder ein Dateivorgang läuft
+notice-tab-restore-failed = Ein Tab der letzten Sitzung konnte nicht wiederhergestellt werden und wird leer angezeigt: { $text }
+dialog-close-tab-title = Tab schließen?
+dialog-close-tab-body = Der Tab „{ $text }“ wurde nicht gespeichert. Was möchten Sie damit tun?
+dialog-close-failed-title = Tabs konnten nicht behalten werden
+dialog-close-failed-body = Diese Tabs konnten für den nächsten Start nicht behalten werden: { $text }. Speichern Sie sie in Dateien, schließen Sie trotzdem und verlieren Sie sie, oder gehen Sie zurück.
+dialog-close-anyway = Trotzdem schließen
+dialog-overwrite-open-title = Geöffnete Datei ersetzen?
+dialog-overwrite-open-body = Die Datei „{ $text }“ ist in einem anderen Tab geöffnet. Beim Speichern wird sie ersetzt; jener Tab zeigt weiterhin seine eigenen Daten.
+dialog-overwrite-open-confirm = Ersetzen

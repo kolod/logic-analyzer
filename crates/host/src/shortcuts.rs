@@ -11,7 +11,8 @@ use crate::markers::Kind;
 use crate::state::{Activity, State};
 
 /// A keyboard shortcut. `key` is a name from a small fixed vocabulary: a letter or digit, `F1`..
-/// `F12`, `Left`, `Right`, `Home`, `End`, `Delete`, `Escape`, or one of `+ - = [ ] ,`.
+/// `F12`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `Tab`, `Delete`, `Escape`, or one
+/// of `+ - = [ ] ,`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Accelerator {
     /// Whether Ctrl (Command is not used) must be held.
@@ -105,6 +106,8 @@ pub enum Action {
     ToggleSampleMarks,
     /// Open the dialog that asks which decoder to add, then send `AddDecoder`.
     AddDecoder,
+    /// Close the shown tab: send `CloseTab` with its id.
+    CloseShownTab,
 }
 
 /// When an entry can be used.
@@ -132,6 +135,12 @@ pub enum EnabledWhen {
     CanDecode,
     /// An annotation is selected.
     AnnotationSelected,
+    /// There is more than one tab and tabs can be switched.
+    TabsFree,
+    /// The Capture tab is shown with a capture, and nothing runs (`>>`).
+    CanKeep,
+    /// A tab other than the Capture tab is shown and tabs can be switched.
+    CanCloseTab,
     /// Idle, nothing is being done to the device, and the selected device offers this action.
     DeviceOffers(DeviceAction),
 }
@@ -163,6 +172,15 @@ impl EnabledWhen {
                         .as_ref()
                         .and_then(|id| state.devices.iter().find(|d| d.id == *id))
                         .is_some_and(|d| d.capabilities.actions.contains(&action))
+            }
+            EnabledWhen::TabsFree => state.tabs.len() > 1 && !state.tabs_locked,
+            EnabledWhen::CanCloseTab => {
+                !state.tabs_locked && state.tabs.first().is_some_and(|t| t.id != state.shown_tab)
+            }
+            EnabledWhen::CanKeep => {
+                !state.tabs_locked
+                    && state.capture.is_some()
+                    && state.tabs.first().is_some_and(|t| t.id == state.shown_tab)
             }
             EnabledWhen::CanStart => {
                 state.activity == Activity::Idle
@@ -237,6 +255,12 @@ pub fn table() -> Vec<ShortcutEntry> {
             EnabledWhen::Always,
         ),
         ShortcutEntry::new(
+            Action::CloseShownTab,
+            ["menu-file", "menu-file-close-tab"],
+            Some(Accelerator::ctrl("W")),
+            EnabledWhen::CanCloseTab,
+        ),
+        ShortcutEntry::new(
             Action::Command(Command::Quit),
             ["menu-file", "menu-file-quit"],
             Some(Accelerator::ctrl("Q")),
@@ -253,6 +277,24 @@ pub fn table() -> Vec<ShortcutEntry> {
             ["menu-capture", "menu-capture-stop"],
             Some(Accelerator::shift("F5")),
             EnabledWhen::Capturing,
+        ),
+        ShortcutEntry::new(
+            Action::Command(Command::KeepCapture),
+            ["menu-capture", "menu-capture-keep"],
+            None,
+            EnabledWhen::CanKeep,
+        ),
+        ShortcutEntry::new(
+            Action::Command(Command::NextTab),
+            ["menu-view", "menu-view-next-tab"],
+            Some(Accelerator::ctrl("PageDown")),
+            EnabledWhen::TabsFree,
+        ),
+        ShortcutEntry::new(
+            Action::Command(Command::PreviousTab),
+            ["menu-view", "menu-view-previous-tab"],
+            Some(Accelerator::ctrl("PageUp")),
+            EnabledWhen::TabsFree,
         ),
         ShortcutEntry::new(
             Action::Command(Command::DeviceAction(DeviceAction::Restart)),

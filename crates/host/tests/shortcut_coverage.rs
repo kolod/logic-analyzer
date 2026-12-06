@@ -63,6 +63,7 @@ fn table_commands() -> BTreeSet<String> {
             Action::ToggleSnap => &["SetSnap"],
             Action::ToggleSampleMarks => &["SetShowSampleMarks"],
             Action::AddDecoder => &["AddDecoder"],
+            Action::CloseShownTab => &["CloseTab"],
             Action::UiScaleUp | Action::UiScaleDown => &["SetUiScale"],
             // The dialogs reach the settings commands; see `SETTINGS_DIALOG`.
             Action::Settings | Action::About | Action::ShowLog => &[],
@@ -82,8 +83,10 @@ const SETTINGS_DIALOG: [&str; 5] = [
 ];
 
 /// Controls of the side panels and the toolbar: reachable with Tab and the keyboard in them.
-const FOCUSABLE_CONTROLS: [&str; 36] = [
+const FOCUSABLE_CONTROLS: [&str; 38] = [
     "RefreshDevices",
+    "ShowTab",
+    "CopyToTab",
     "SelectDevice",
     "DefineChain",
     "RemoveChain",

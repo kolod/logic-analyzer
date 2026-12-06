@@ -20,6 +20,8 @@ status-saving = Saving
 status-loading = Loading
 # Data of the capture is being deleted (a cut or a trim of the capture).
 status-cropping = Deleting data
+# The program is closing and keeps the tabs for the next start.
+status-closing = Closing
 # Memory in use over the memory limit; both values are already formatted sizes.
 status-memory = { $used } / { $limit }
 # The capture reached its configured length.
@@ -45,6 +47,8 @@ notice-device-removed = The selected device "{ $text }" is no longer available, 
 menu-file = File
 # Start a new, empty capture.
 menu-file-new = New capture
+# File menu: close the tab that is shown.
+menu-file-close-tab = Close tab
 # Quit the application.
 menu-file-quit = Quit
 # The Capture menu.
@@ -55,6 +59,8 @@ menu-capture-start = Start
 menu-capture-stop = Stop
 menu-capture-restart-device = Restart the device
 menu-capture-bootloader = Restart into bootloader
+# Capture menu: keep the capture in a new tab (the >> button).
+menu-capture-keep = Keep capture in a new tab
 
 ### Toolbar, view and dialogs
 
@@ -313,6 +319,10 @@ notice-view-newer = The view settings in this file come from a newer version and
 menu-file-settings = Settings…
 # Make the whole interface larger.
 menu-view-scale-up = Larger interface
+# View menu: show the next tab.
+menu-view-next-tab = Next tab
+# View menu: show the previous tab.
+menu-view-previous-tab = Previous tab
 # Make the whole interface smaller.
 menu-view-scale-down = Smaller interface
 # Show or hide dots at the places where the signals were measured.
@@ -692,3 +702,45 @@ notice-decoders-newer = This file has decoders from a newer version of the appli
 notice-layout-newer = This file holds signal heights saved by a newer version of the application. They are kept as they are and not shown; the capture opens with automatic heights.
 settings-save-decoder-results = Save decoded results with the session
 settings-save-decoder-results-note = Makes the file larger. Without it the decoders run again when the file is opened.
+
+### Tabs
+# Label of the first tab, which receives every new capture.
+tabs-capture = Capture
+# Tooltip of a tab whose capture has no file: the sample rate and the length.
+tabs-unsaved-capture = { $rate }, { $length }
+# Label of a kept tab whose capture has no file; the number stays with the tab.
+tabs-untitled = Untitled { $number }
+# Tooltip of the >> button: keep the capture in a tab of its own.
+tabs-keep = Keep this capture in its own tab
+# Tab menu: close the tab.
+tabs-close = Close
+# Tab menu: empty the Capture tab.
+tabs-clear = Clear
+# Tab menu: a submenu that copies settings to another tab.
+tabs-copy = Copy to
+# Copy submenu: the decoders replace those of the other tab.
+tabs-copy-decoders = Decoders
+# Copy submenu: the names, colours, heights and order of the channels.
+tabs-copy-channels = Channel settings
+# Copy submenu: decoders and channel settings.
+tabs-copy-all = All settings
+# Tooltip of the tabs while they cannot be switched.
+tabs-locked = Tabs cannot be switched while a capture or a file operation runs
+# Notice: a tab of the previous run could not be restored; the text is its label.
+notice-tab-restore-failed = A tab of the previous run could not be restored and is shown empty: { $text }
+# Title of the question before an unsaved tab is closed.
+dialog-close-tab-title = Close the tab?
+# Question before an unsaved tab is closed; the text is its label.
+dialog-close-tab-body = The tab "{ $text }" has not been saved. What do you want to do with it?
+# Title of the question when tabs could not be kept for the next start.
+dialog-close-failed-title = Tabs could not be kept
+# Question when tabs could not be kept for the next start; the text lists their labels.
+dialog-close-failed-body = These tabs could not be kept for the next start: { $text }. Save them to files, close anyway and lose them, or go back.
+# Button: close the program and lose the tabs that could not be kept.
+dialog-close-anyway = Close anyway
+# Title of the question before a file open in another tab is replaced.
+dialog-overwrite-open-title = Replace the open file?
+# Question before a file open in another tab is replaced; the text is the file name.
+dialog-overwrite-open-body = The file "{ $text }" is open in another tab. Saving here replaces it; that tab keeps showing its own data.
+# Button: replace the file.
+dialog-overwrite-open-confirm = Replace

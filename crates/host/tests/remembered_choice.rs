@@ -170,47 +170,28 @@ fn the_words_of_the_settings_read_back() {
     assert_eq!(Decision::from_setting("Save"), None);
 }
 
-/// Polls until the save is over and says whether the shell then reports that it may quit.
-fn quits_after(shell: &mut Shell) -> bool {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
-    while std::time::Instant::now() < deadline {
-        let changes = shell.poll(std::time::Instant::now());
-        if changes.contains(la_host::Changes::QUIT) {
-            return true;
-        }
-        if shell.state().operation.is_none() && shell.state().pending_decision.is_none() {
-            return false;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    false
-}
-
 #[test]
-fn quit_and_close_work_with_a_remembered_discard_or_save() {
+fn quit_and_close_never_ask_whatever_answer_is_remembered() {
     for (name, command) in [("quit", Command::Quit), ("close", Command::RequestClose)] {
-        // Discard: the shell may quit at once.
-        let dir = TempDir::new(&format!("choice-{name}-discard"));
-        let mut shell = finished_shell(&dir, 0b1, 3_000, 8);
-        remember(&mut shell, Some(Decision::Discard));
-        let outcome = shell.apply(command.clone());
-        assert!(
-            matches!(&outcome, Outcome::Done(c) if c.contains(la_host::Changes::QUIT)),
-            "{name}: {outcome:?}"
-        );
-        // Save to the file of the session: it quits when the save is over.
-        let dir = TempDir::new(&format!("choice-{name}-save"));
-        let mut shell = finished_shell(&dir, 0b1, 3_000, 9);
-        let path = dir.path().join("kept.lasession");
-        shell.apply(Command::SaveSessionAs(path));
-        wait_operation(&mut shell);
-        shell.apply(Command::RenameChannel {
-            channel: 0,
-            name: "Clock".to_owned(),
-        });
-        remember(&mut shell, Some(Decision::Save));
-        let outcome = shell.apply(command.clone());
-        let quit_now = matches!(&outcome, Outcome::Done(c) if c.contains(la_host::Changes::QUIT));
-        assert!(quit_now || quits_after(&mut shell), "{name}: {outcome:?}");
+        for decision in [Decision::Discard, Decision::Save] {
+            let dir = TempDir::new(&format!("choice-{name}-{}", decision.as_setting()));
+            let mut shell = finished_shell(&dir, 0b1, 3_000, 8);
+            remember(&mut shell, Some(decision));
+            let outcome = shell.apply(command.clone());
+            assert!(matches!(&outcome, Outcome::Done(_)), "{name}: {outcome:?}");
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while !shell.state().closing_done {
+                shell.poll(std::time::Instant::now());
+                assert!(shell.state().pending_decision.is_none(), "{name}");
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "{name}: closing did not end"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            // The unsaved capture is kept for the next start, not thrown away nor saved over.
+            assert!(shell.state().closing_done);
+            assert!(dir.path().join("tabs").join("tab-0.lasession").exists());
+        }
     }
 }
