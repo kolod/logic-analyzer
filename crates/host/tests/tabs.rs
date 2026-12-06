@@ -296,8 +296,10 @@ fn open_adds_a_tab_at_the_end_shows_it_and_leaves_the_others_alone() {
     let ids: Vec<u32> = shell.state().tabs.iter().map(|t| t.id).collect();
     assert_eq!(ids.len(), 3);
     assert_eq!(shell.state().tabs[2].label, "b.lasession");
-    // The Capture tab kept its capture and its changes.
+    // The Capture tab kept its capture and its changes. It may have left memory (only the two tabs
+    // shown last stay), so it can be read back first.
     done(&mut shell, Command::ShowTab(ids[0]));
+    common::wait_operation(&mut shell);
     let state = shell.state();
     assert_eq!(state.capture.as_ref().unwrap().snapshot.length(), 5_000);
     assert_eq!(state.unsaved, Unsaved::Dirty);
