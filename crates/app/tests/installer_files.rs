@@ -271,3 +271,126 @@ fn the_release_executable_opens_no_console_window() {
         "main.rs must start with the windows_subsystem attribute"
     );
 }
+
+// ---- Feature 025: the `.lasession` association (contracts/file-association.md) ----
+
+/// The code lines of the `[Registry]` section.
+fn registry_lines(text: &str) -> Vec<String> {
+    let lines = code_lines(text);
+    let start = lines
+        .iter()
+        .position(|l| l == "[Registry]")
+        .expect("the script has a [Registry] section");
+    lines[start + 1..]
+        .iter()
+        .take_while(|l| !l.starts_with('['))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn the_installer_tells_windows_that_associations_changed_and_installs_the_file_icon() {
+    let text = script();
+    assert_eq!(
+        setting(&text, "ChangesAssociations").as_deref(),
+        Some("yes")
+    );
+    assert!(
+        code_lines(&text).iter().any(|l| l.starts_with("Source:")
+            && l.contains(r"assets\icon\session.ico")
+            && l.contains(r#"DestDir: "{app}""#)),
+        "session.ico is installed into the program folder"
+    );
+    assert!(root().join("crates/app/assets/icon/session.ico").is_file());
+}
+
+#[test]
+fn the_product_and_the_test_product_register_different_file_types() {
+    let text = script();
+    let lines = code_lines(&text);
+    let defines: Vec<&String> = lines
+        .iter()
+        .filter(|l| l.starts_with("#define ProgId"))
+        .collect();
+    assert_eq!(defines.len(), 2, "{defines:?}");
+    assert!(
+        defines
+            .iter()
+            .any(|l| l.contains(r#""LogicAnalyzerCheck.Session""#))
+    );
+    assert!(
+        defines
+            .iter()
+            .any(|l| l.contains(r#""LogicAnalyzer.Session""#))
+    );
+    let check = lines
+        .iter()
+        .position(|l| l.contains(r#""LogicAnalyzerCheck.Session""#))
+        .unwrap();
+    assert!(
+        lines[..check]
+            .iter()
+            .rev()
+            .find(|l| l.starts_with('#'))
+            .is_some_and(|l| l == "#ifdef TestBuild"),
+        "the check's ProgID is defined under #ifdef TestBuild"
+    );
+}
+
+#[test]
+fn the_registry_entries_register_the_session_type_for_the_user() {
+    let text = script();
+    let registry = registry_lines(&text);
+    let entry = |subkey: &str, value_name: &str| -> String {
+        registry
+            .iter()
+            .find(|l| {
+                l.contains(&format!(r#"Subkey: "Software\Classes\{subkey}";"#))
+                    && l.contains(&format!(r#"ValueName: "{value_name}";"#))
+            })
+            .unwrap_or_else(|| panic!("no entry for {subkey} / {value_name:?} in {registry:#?}"))
+            .clone()
+    };
+    for line in &registry {
+        if !line.starts_with('#') {
+            assert!(line.starts_with("Root: HKA;"), "{line}");
+        }
+    }
+    let progid = entry("{#ProgId}", "");
+    assert!(
+        progid.contains(r#"ValueData: "{#FileTypeName}""#),
+        "{progid}"
+    );
+    assert!(progid.contains("uninsdeletekey"), "{progid}");
+    let icon = entry(r"{#ProgId}\DefaultIcon", "");
+    assert!(icon.contains(r#"ValueData: "{app}\session.ico""#), "{icon}");
+    let command = entry(r"{#ProgId}\shell\open\command", "");
+    assert!(
+        command.contains(r#"ValueData: """{app}\logic-analyzer.exe"" ""%1""""#),
+        "{command}"
+    );
+    let open_with = entry(r".lasession\OpenWithProgids", "{#ProgId}");
+    assert!(open_with.contains(r#"ValueData: """#), "{open_with}");
+    assert!(open_with.contains("uninsdeletevalue"), "{open_with}");
+    let default = entry(".lasession", "");
+    assert!(default.contains(r#"ValueData: "{#ProgId}""#), "{default}");
+    assert!(default.contains("uninsdeletevalue"), "{default}");
+    // The test product never takes the default of `.lasession` from the developer's installation.
+    let at = registry.iter().position(|l| *l == default).unwrap();
+    assert_eq!(
+        registry[..at]
+            .iter()
+            .rev()
+            .find(|l| l.starts_with('#'))
+            .map(String::as_str),
+        Some("#ifndef TestBuild"),
+        "the default of .lasession is written only by the product"
+    );
+    assert_eq!(
+        registry[at + 1..]
+            .iter()
+            .find(|l| l.starts_with('#'))
+            .map(String::as_str),
+        Some("#endif")
+    );
+}

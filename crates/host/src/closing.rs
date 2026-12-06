@@ -31,6 +31,8 @@ impl Shell {
         }
         // A question that is open is dropped: closing asks nothing.
         state.pending_decision = None;
+        // Files handed in from outside are not opened any more.
+        self.clear_open_queue(state);
         if let Some(run) = &self.running {
             run.acquisition.stop();
         }

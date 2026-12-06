@@ -30,6 +30,16 @@
   #define AppName "Logic Analyzer"
 #endif
 
+; The file type of saved sessions (spec 025, contracts/file-association.md). The test product registers a file type of
+; its own and only offers itself in "Open with": it never takes `.lasession` from the developer's installation.
+#ifdef TestBuild
+  #define ProgId "LogicAnalyzerCheck.Session"
+  #define FileTypeName "Logic Analyzer session (installer check)"
+#else
+  #define ProgId "LogicAnalyzer.Session"
+  #define FileTypeName "Logic Analyzer session"
+#endif
+
 [Setup]
 #ifdef TestBuild
 AppId={{3B6E1C58-6F0A-4D7E-9A41-5C2D8E7B0F13}
@@ -63,6 +73,8 @@ CloseApplications=yes
 RestartApplications=no
 ShowLanguageDialog=auto
 UsePreviousLanguage=no
+; The installer and the uninstaller tell Explorer that file associations changed, so icons and "Open with" update.
+ChangesAssociations=yes
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -75,6 +87,7 @@ Name: "ukrainian"; MessagesFile: "compiler:Languages\Ukrainian.isl"
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "logic-analyzer.exe"; Flags: ignoreversion
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\crates\app\assets\icon\session.ico"; DestDir: "{app}"; Flags: ignoreversion
 
 [Tasks]
 #ifndef TestBuild
@@ -85,6 +98,17 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Name: "{group}\{#AppName}"; Filename: "{app}\logic-analyzer.exe"
 #ifndef TestBuild
 Name: "{autodesktop}\{#AppName}"; Filename: "{app}\logic-analyzer.exe"; Tasks: desktopicon
+#endif
+
+[Registry]
+; HKA is the current user's classes for a per-user installation. A double click on a `.lasession` file starts the
+; program with the file; a running program takes it into a new tab (spec 025).
+Root: HKA; Subkey: "Software\Classes\{#ProgId}"; ValueType: string; ValueName: ""; ValueData: "{#FileTypeName}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#ProgId}\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: "{app}\session.ico"
+Root: HKA; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\logic-analyzer.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.lasession\OpenWithProgids"; ValueType: string; ValueName: "{#ProgId}"; ValueData: ""; Flags: uninsdeletevalue
+#ifndef TestBuild
+Root: HKA; Subkey: "Software\Classes\.lasession"; ValueType: string; ValueName: ""; ValueData: "{#ProgId}"; Flags: uninsdeletevalue
 #endif
 
 [Run]

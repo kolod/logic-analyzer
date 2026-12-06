@@ -27,6 +27,13 @@ allow = [
 ]
 # Allowed licenses that no current dependency uses are not an error.
 unused-allowed-license = "allow"
+# Two small helpers of `interprocess` (the local socket of the single running copy, spec 025, research R3) are
+# BSD Zero Clause only: more permissive than MIT, OSI approved, compatible with GPL-3.0. Allowed for these crates,
+# not in general.
+exceptions = [
+  { crate = "doctest-file", allow = ["0BSD"] },
+  { crate = "recvmsg", allow = ["0BSD"] },
+]
 
 # The project's own crates (publish = false) are GPL-3.0-only and are not checked.
 [licenses.private]

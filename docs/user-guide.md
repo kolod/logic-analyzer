@@ -435,6 +435,33 @@ has no file yet). It is never used for closing the window, which asks nothing an
 two answers are in the **Settings**; untick it there to be asked again. Be careful with a
 remembered **Discard**: it throws unsaved data away without a question.
 
+### Opening files from outside the program
+
+After installing (the Windows installer or the Debian package), `.lasession` files show as **Logic Analyzer
+session** with their own icon. A double click opens the file in the program, in a tab of its own; **Open with** lists
+the program too. Selecting several files and opening them opens each in its own tab, in order, and the last one is
+shown.
+
+From a terminal:
+
+```text
+logic-analyzer capture.lasession other.lasession
+logic-analyzer -- -odd-name.lasession
+```
+
+Each file named opens in a tab of its own; a relative name is taken from the folder you are in; after `--` a name that
+starts with `-` is a file too. An option the program does not know (anything else starting with `-`) is not opened: a
+warning in the message area names it, and the files still open. A file that is already open in a tab is not opened
+twice: its tab is shown. A file that is missing or damaged gives the same message as **File → Open…**, and the other
+files still open. Without a file the program starts as usual, with the tabs of the last run.
+
+Only one copy of the program runs for you at a time. Opening a file while it runs (a double click, **Open with**, or
+the command again) hands the file to the running window: it opens in a new tab and the window comes to the front, even
+from the task bar; nothing is asked and no other tab changes. While a capture, a save or a load runs, the files wait
+(the status line shows how many) and open when it ends. Starting the program again without a file only brings its
+window to the front. If the running copy does not answer, the new start says so and opens nothing: switch to the
+window, or close it (or end it in the task manager) and try again.
+
 ## Language and settings
 
 **File → Settings…** (Ctrl+,) opens the settings:

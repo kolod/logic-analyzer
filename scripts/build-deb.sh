@@ -135,6 +135,13 @@ for size in 16 32 48 64 128 256; do
     put 0644 "crates/app/assets/icon/app-$size.png" "usr/share/icons/hicolor/${size}x${size}/apps/logic-analyzer.png"
 done
 put 0644 crates/app/assets/icon/app.svg usr/share/icons/hicolor/scalable/apps/logic-analyzer.svg
+# The session file type and its icon (spec 025); the triggers of shared-mime-info and hicolor-icon-theme update their
+# caches on install and removal.
+put 0644 packaging/linux/logic-analyzer-session.xml usr/share/mime/packages/logic-analyzer.xml
+for size in 16 32 48 64 128 256; do
+    put 0644 "crates/app/assets/icon/session-$size.png" "usr/share/icons/hicolor/${size}x${size}/mimetypes/application-x-logic-analyzer-session.png"
+done
+put 0644 crates/app/assets/icon/session.svg usr/share/icons/hicolor/scalable/mimetypes/application-x-logic-analyzer-session.svg
 put 0644 packaging/linux/60-logic-analyzer-weact.rules usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
 
 DOC=usr/share/doc/logic-analyzer

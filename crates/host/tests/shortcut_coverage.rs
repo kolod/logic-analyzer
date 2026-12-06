@@ -138,10 +138,13 @@ const POINTER_WITH_EQUIVALENT: [(&str, &str); 4] = [
 
 /// Not something a person triggers: the window reports, the close button (the same as Quit) and
 /// the commands that exist only to provoke failures in tests.
-const NOT_USER_TRIGGERED: [&str; 5] = [
+const NOT_USER_TRIGGERED: [&str; 7] = [
     "SetViewSize",
     "SetWindowGeometry",
     "RequestClose",
+    // Sent for the command line and for files handed in by a later start (feature 025).
+    "OpenFiles",
+    "ReportUnknownArguments",
     "TestPanic",
     "TestError",
 ];

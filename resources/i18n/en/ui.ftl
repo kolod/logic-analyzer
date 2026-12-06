@@ -744,3 +744,15 @@ dialog-overwrite-open-title = Replace the open file?
 dialog-overwrite-open-body = The file "{ $text }" is open in another tab. Saving here replaces it; that tab keeps showing its own data.
 # Button: replace the file.
 dialog-overwrite-open-confirm = Replace
+
+# Notice: arguments of the command line that are not file names and were not understood; the text lists them.
+notice-unknown-option = These command-line options are not known and were ignored: { $text }. Files named on the command line are still opened.
+# Status line: files given from outside wait until the running capture or file operation ends.
+status-files-waiting = { $count ->
+    [one] 1 file waiting
+   *[other] { FORMAT_NUMBER($count) } files waiting
+}
+# Message box of a second start: the program is already running but does not take the files.
+instance-unreachable-title = Logic Analyzer is already running
+# Body of that message box.
+instance-unreachable-body = Logic Analyzer is already running but does not answer, so the file could not be opened in it. Switch to its window, or close it (or end it in the task manager) and try again.

@@ -5,12 +5,14 @@
 .DESCRIPTION
     Makes a quick build, packs it into the installer (as the test product, which Windows sees as another program than
     the real one), installs it silently into a temporary folder, installs it again over the first, starts the
-    installed program, and uninstalls. Reports each step with its time and ends with PASS or FAIL.
+    installed program, checks the .lasession file type it registered, uninstalls, and checks that the file type is gone.
+    Reports each step with its time and ends with PASS or FAIL.
 
     It never touches an installation of the real product, never stops a program by name (only the one it started)
     and never waits for input. Exit code 0 means every step that was meant to run passed; otherwise the exit code is
     the one of the first failed step: 10 prerequisites, 11 build, 12 pack, 13 install, 14 reinstall, 15 start,
-    16 uninstall. The contract is specs/022-windows-installer/contracts/check-script.md.
+    16 uninstall, 17 association, 18 association-gone. The contract is
+    specs/022-windows-installer/contracts/check-script.md (the file type: specs/025-open-files-association).
 
 .PARAMETER Release
     Build the release profile instead of the quick one.
@@ -123,12 +125,29 @@ function Invoke-Step([string]$Name, [int]$Code, [scriptblock]$Body, [switch]$Alw
     $seconds = $timer.Elapsed.TotalSeconds
     $note = if ($script:Detail) { '  (' + $script:Detail + ')' } else { '' }
     if ($failure) {
-        Write-Line ('[FAIL] {0,-14}{1,6:N1} s  {2}' -f $Name, $seconds, $failure)
+        Write-Line ('[FAIL] {0,-17}{1,6:N1} s  {2}' -f $Name, $seconds, $failure)
         # The first failure decides the exit code; a later one (the cleanup after it) is only printed.
         if (-not $script:Failed) { $script:Failed = @{ Name = $Name; Code = $Code } }
     } else {
-        Write-Line ('[ok]   {0,-14}{1,6:N1} s{2}' -f $Name, $seconds, $note)
+        Write-Line ('[ok]   {0,-17}{1,6:N1} s{2}' -f $Name, $seconds, $note)
     }
+}
+
+# The file type the test product registers (installer\logic-analyzer.iss, TestBuild).
+$ProgId = 'LogicAnalyzerCheck.Session'
+$ClassesKey = 'HKCU:\Software\Classes'
+
+# The default value of a registry key, or $null.
+function Get-DefaultValue([string]$Key) {
+    if (-not (Test-Path -LiteralPath $Key)) { return $null }
+    return (Get-Item -LiteralPath $Key).GetValue('')
+}
+
+# Whether .lasession\OpenWithProgids lists the test product.
+function Test-OpenWith {
+    $key = Join-Path $ClassesKey '.lasession\OpenWithProgids'
+    if (-not (Test-Path -LiteralPath $key)) { return $false }
+    return $null -ne (Get-Item -LiteralPath $key).GetValue($ProgId, $null)
 }
 
 function Find-Iscc {
@@ -258,6 +277,18 @@ try {
             }
         }
 
+        Invoke-Step 'association' 17 {
+            $progKey = Join-Path $ClassesKey $ProgId
+            if (-not (Test-Path -LiteralPath $progKey)) { throw "the file type $ProgId was not registered" }
+            $expected = '"' + (Join-Path $AppDir 'logic-analyzer.exe') + '" "%1"'
+            $command = Get-DefaultValue (Join-Path $progKey 'shell\open\command')
+            if ($command -ne $expected) { throw "the open command is '$command', expected '$expected'" }
+            $icon = Get-DefaultValue (Join-Path $progKey 'DefaultIcon')
+            if (-not $icon -or -not (Test-Path -LiteralPath $icon)) { throw "the icon of the file type is missing: '$icon'" }
+            if (-not (Test-OpenWith)) { throw ".lasession\OpenWithProgids does not list $ProgId" }
+            Set-Detail $ProgId
+        }
+
         Invoke-Step 'start' 15 {
             $installed = Join-Path $AppDir 'logic-analyzer.exe'
             $process = Start-Process -FilePath $installed -PassThru -WorkingDirectory $AppDir
@@ -265,7 +296,10 @@ try {
             $waited = [System.Diagnostics.Stopwatch]::StartNew()
             while ($waited.Elapsed.TotalSeconds -lt 15) {
                 $process.Refresh()
-                if ($process.HasExited) { throw ('the program ended on its own with exit code ' + $process.ExitCode) }
+                if ($process.HasExited) {
+                    # One copy runs per user: a start while Logic Analyzer runs hands over to it and ends with 0.
+                    throw ('the program ended on its own with exit code ' + $process.ExitCode + ' (close a running Logic Analyzer first)')
+                }
                 if ($process.MainWindowHandle -ne [IntPtr]::Zero) { break }
                 Start-Sleep -Milliseconds 100
             }
@@ -302,6 +336,11 @@ finally {
             if (Test-Path -LiteralPath $AppDir) { throw "the folder is still there after the uninstallation: $AppDir" }
             if (@(Get-UninstallKeys).Count -ne 0) { throw 'the uninstall entry of the test product is still there' }
             Set-Detail 'folder and entry removed'
+        } -Always
+        Invoke-Step 'association-gone' 18 {
+            if (Test-Path -LiteralPath (Join-Path $ClassesKey $ProgId)) { throw "the file type $ProgId is still registered" }
+            if (Test-OpenWith) { throw ".lasession\OpenWithProgids still lists $ProgId" }
+            Set-Detail 'file type removed'
         } -Always
     } elseif ($script:Installed) {
         Write-Line ('kept: ' + $AppDir)

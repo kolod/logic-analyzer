@@ -1,6 +1,6 @@
 # Host API
 
-Version: 3.0
+Version: 3.1
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -127,6 +127,8 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Sessions | `SaveSession` | to the current file; `Ignored(needs_path)` when there is none |
 | | `SaveSessionAs(PathBuf)` | background save of the shown tab; atomic; the old file survives any failure; onto a file open in another tab it returns `NeedsDecision(Guarded::OverwriteOpenFile(path))`: `Discard` saves (the other tab loses its file and becomes unsaved), `Cancel` keeps all |
 | | `OpenSession(PathBuf)` | when a tab already has that file, shows it; otherwise opens it in a new tab at the right end (background load, never guarded, the other tabs untouched); the tab is added when the file has been read, so a failure adds no tab and leaves the shown tab unchanged; ignored while `tabs_locked` |
+| | `OpenFiles(Vec<PathBuf>)` | files handed in from outside (the command line, the file association): the absolute paths are appended to the open queue in order and opened one at a time as `OpenSession`, each in a tab of its own, whenever tabs can be switched (see **Opening files from outside**); a relative path is dropped; `Done(ACTIVITY)`, or `Ignored` when nothing was queued or the program is closing; never rejected while something runs |
+| | `ReportUnknownArguments(Vec<String>)` | the warning notice `notice-unknown-option` naming the arguments of the command line that were not understood (sanitized, at most 10, then "…"); `Ignored` for an empty list |
 | | `CancelOperation` | cancels a running save or load |
 | | `Decide(Decision)` | `Save`, `Discard` or `Cancel` for a command that waits; `Save` runs the command only after the save succeeded |
 | Settings | `SetLanguage(Language)` | effective at once everywhere; remembered |
@@ -219,6 +221,16 @@ come back in their order, with their unsaved marks; the tab that was shown is re
 A damaged `tabs.json` starts with an empty Capture tab and the warning `host.tabs_file_damaged`; a tab
 whose data are missing comes back empty with the notice `notice-tab-restore-failed` naming it.
 Temporary files no tab names are deleted at start.
+
+### Opening files from outside
+
+`OpenFiles` fills a queue; `State::queued_files` is the number of files waiting (not counting the one
+being read). In `poll`, when tabs can be switched (no capture, save, load, cut or closing, no open
+question), the first path is taken and opened as `OpenSession`: the tab with that file is shown, or the
+file is read into a new tab at the end. One file at a time; the next starts when the load of the previous
+one ended, so the last file opened is the tab shown. A file that cannot be opened gives its usual notice
+and the queue goes on. Opening this way asks nothing and changes no other tab. `RequestClose` and `Quit`
+empty the queue; `OpenFiles` is ignored from then on.
 
 ### Closing
 
@@ -390,7 +402,8 @@ signal data, channel names or marker names.
 
 ## Compatibility
 
-Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
+Version 3.1 adds the opening of files from outside: `OpenFiles`, `ReportUnknownArguments`,
+`State::queued_files` and the notice `notice-unknown-option`. Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
 `KeepCapture`, `ShowTab`, `NextTab`, `PreviousTab`, `CopyToTab`, `CloseTab`, `Changes::TABS`,
 `Activity::Closing`, `Shell::unloading`, `ShellConfig::tabs_dir` and `persist_tabs`, the error codes
 `host.tab_unload_failed` and `host.tabs_file_damaged`) and breaks 2.x: `RequestClose` and `Quit`

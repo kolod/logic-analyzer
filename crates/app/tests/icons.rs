@@ -127,7 +127,7 @@ fn the_desktop_file_declares_the_application_and_the_session_type() {
     assert!(text.starts_with("[Desktop Entry]"));
     for line in [
         "Type=Application",
-        "Exec=logic-analyzer %f",
+        "Exec=logic-analyzer %F",
         "MimeType=application/x-logic-analyzer-session;",
     ] {
         assert!(text.lines().any(|l| l == line), "{line}");
@@ -145,13 +145,15 @@ fn the_mime_type_matches_the_extension_of_the_session_format() {
     assert!(text.contains("type=\"application/x-logic-analyzer-session\""));
     let glob = format!("<glob pattern=\"*.{}\"/>", la_session::FILE_EXTENSION);
     assert!(text.contains(&glob), "{glob}");
-    // The icon it names is one of the files.
+    // The icon it names is the installed name of `session.svg` (spec 025: the package installs it as a
+    // mimetype icon of that name).
     let name = text
         .split("<icon name=\"")
         .nth(1)
         .and_then(|rest| rest.split('"').next())
         .expect("an icon name");
-    assert!(icons().join(format!("{name}.svg")).exists(), "{name}");
+    assert_eq!(name, "application-x-logic-analyzer-session");
+    assert!(icons().join("session.svg").exists());
 }
 
 #[test]

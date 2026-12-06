@@ -516,6 +516,8 @@ fn steady_parts(widths: &mut [usize; 3], parts: [Option<String>; 3]) -> [Option<
 /// The application.
 pub struct App {
     shell: Shell,
+    /// The single running copy of this user: later starts hand their files to it (feature 025).
+    instance: Option<crate::instance::Running>,
     table: Vec<ShortcutEntry>,
     variant: Variant,
     system_mode: theme::Mode,
@@ -637,21 +639,87 @@ struct SplitterDrag {
 const RECENT_SUBMENU: usize = usize::MAX;
 
 /// How many entries of the menu `title` are in the table: the row where the extra entry follows.
+/// Restores the window if it is minimized, then gives it the focus; where the system refuses the
+/// focus, the task bar entry asks for attention instead (it has no effect on a focused window).
+fn bring_to_front() -> Task<Message> {
+    window::latest().and_then(|id| {
+        window::minimize(id, false)
+            .chain(window::gain_focus(id))
+            .chain(window::request_user_attention(
+                id,
+                Some(window::UserAttention::Informational),
+            ))
+    })
+}
+
 fn table_count_in(table: &[ShortcutEntry], title: &str) -> usize {
     table.iter().filter(|e| e.menu[0] == title).count()
 }
 
 impl App {
-    /// Builds the application with the host shell of the current user.
+    /// Builds the application with the host shell of the current user and opens what the command
+    /// line asked for (feature 025).
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new(
+        request: crate::cli::StartRequest,
+        instance: Option<crate::instance::Running>,
+    ) -> Self {
         let shell = Shell::new(ShellConfig::for_user());
         for provider in device_providers() {
             shell.add_provider(provider);
         }
         let mut app = Self::with_shell(shell);
+        app.instance = instance;
+        app.take_start_request(request);
         app.start_trace_capture();
         app
+    }
+
+    /// Hands the files and the unknown options of a start to the host: the files are opened in
+    /// tabs of their own (one at a time, on the ticks), the options named in a warning.
+    pub(crate) fn take_start_request(&mut self, request: crate::cli::StartRequest) {
+        if request.is_empty() {
+            return;
+        }
+        tracing::info!(
+            files = request.paths.len(),
+            unknown = ?request.unknown,
+            "start request"
+        );
+        if !request.unknown.is_empty() {
+            let _ = self
+                .shell
+                .apply(Command::ReportUnknownArguments(request.unknown));
+        }
+        if !request.paths.is_empty() {
+            let _ = self.shell.apply(Command::OpenFiles(request.paths));
+        }
+        self.sync_after_command();
+    }
+
+    /// Takes the files later starts handed over: each request is opened as `OpenFiles` (a request
+    /// without files only brings the window forward). Returns the task that brings the window to
+    /// the front when something arrived. While the host closes, later starts are told so.
+    fn take_handed_over(&mut self) -> Task<Message> {
+        let Some(instance) = &self.instance else {
+            return Task::none();
+        };
+        if matches!(self.shell.state().activity, Activity::Closing { .. })
+            || self.shell.state().closing_done
+        {
+            instance.set_closing();
+        }
+        let requests = instance.take_requests();
+        if requests.is_empty() {
+            return Task::none();
+        }
+        for paths in requests {
+            if !paths.is_empty() {
+                let _ = self.shell.apply(Command::OpenFiles(paths));
+            }
+        }
+        self.sync_after_command();
+        bring_to_front()
     }
 
     /// `LA_TRACE_CAPTURE=channels:rate_hz:length:seed` starts, at once, a capture of the simulated device of that
@@ -730,6 +798,7 @@ impl App {
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
             number_drafts: std::collections::BTreeMap::new(),
+            instance: None,
             pending_pan: None,
             messages_open: false,
             settings_open: false,
@@ -1402,6 +1471,7 @@ impl App {
                 Task::none()
             }
             Message::Tick(now) => {
+                let front = self.take_handed_over();
                 let changes = self.shell.poll(now);
                 // Closing ends in the background: the tabs are kept, then the window goes.
                 if changes.contains(Changes::QUIT) {
@@ -1421,7 +1491,7 @@ impl App {
                         move |focused| Message::DecoderNumberFocus(id, option.clone(), focused),
                     )
                 }));
-                Task::batch([follow, drafts])
+                Task::batch([front, follow, drafts])
             }
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -3347,6 +3417,15 @@ impl App {
                 .push(text(part).size(13).font(iced::Font::MONOSPACE));
         }
         let mut rest: Vec<String> = Vec::new();
+        // Files handed in from outside that wait for the capture (or a load) to end come first: the
+        // parts that do not fit are cut at the right edge, the bar stays one line.
+        let waiting = self.shell.state().queued_files;
+        if waiting > 0 {
+            rest.push(self.shell.text(
+                &Key::from_static("status-files-waiting"),
+                &Args::new().uint("count", u64::try_from(waiting).unwrap_or(u64::MAX)),
+            ));
+        }
         rest.extend(line.hint);
         rest.extend(line.end_reason);
         rest.extend(line.rate);
@@ -3360,7 +3439,11 @@ impl App {
             rest.push(self.t("status-unsaved"));
         }
         for part in rest {
-            cells = cells.push(separator()).push(text(part).size(13));
+            cells = cells.push(separator()).push(
+                text(part)
+                    .size(13)
+                    .wrapping(iced::widget::text::Wrapping::None),
+            );
         }
         container(cells)
             .padding([4, 10])
@@ -3809,7 +3892,7 @@ impl App {
 
 impl Default for App {
     fn default() -> Self {
-        Self::new()
+        Self::new(crate::cli::StartRequest::default(), None)
     }
 }
 
@@ -7274,5 +7357,210 @@ mod tests {
     fn accelerators_are_described_for_the_menu() {
         assert_eq!(describe(Accelerator::ctrl_shift("S")), "Ctrl+Shift+S");
         assert_eq!(describe(Accelerator::key("F5")), "F5");
+    }
+
+    // ---- Feature 025: files named on the command line ----
+
+    /// Two session files (10,000 and 20,000 samples) written by a host shell in `dir`.
+    fn two_session_files(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
+        let mut shell = Shell::new(ShellConfig::for_tests(dir));
+        let mut write = |length: u64, name: &str| {
+            for edit in [
+                ConfigEdit::Realtime(false),
+                ConfigEdit::Channels(la_devices::ChannelSet::from_u32(0b11)),
+                ConfigEdit::SampleRate(1_000_000),
+                ConfigEdit::Length(length),
+                ConfigEdit::Seed(Some(length)),
+            ] {
+                let _ = shell.apply(Command::EditConfig(edit));
+            }
+            let _ = shell.apply(Command::StartCapture);
+            let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+            while shell.state().activity != Activity::Idle {
+                shell.poll(Instant::now());
+                assert!(Instant::now() < deadline, "the capture did not end");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let path = dir.join(name);
+            let _ = shell.apply(Command::SaveSessionAs(path.clone()));
+            while shell.operation_running() {
+                shell.poll(Instant::now());
+                assert!(Instant::now() < deadline, "the save did not end");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            shell.poll(Instant::now());
+            path
+        };
+        let a = write(10_000, "a.lasession");
+        let b = write(20_000, "b.lasession");
+        (a, b)
+    }
+
+    fn tick_until_opened(app: &mut App) {
+        let deadline = Instant::now().checked_add(Duration::from_secs(20)).unwrap();
+        loop {
+            let _ = app.update(Message::Tick(Instant::now()));
+            let state = app.shell.state();
+            if state.queued_files == 0 && !app.shell.operation_running() {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the files were not opened");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = app.update(Message::Tick(Instant::now()));
+    }
+
+    #[test]
+    fn files_of_the_start_request_open_in_tabs_and_the_last_is_shown() {
+        let dir = std::env::temp_dir().join(format!("la-app-start-files-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = two_session_files(&dir);
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        app.take_start_request(crate::cli::StartRequest {
+            paths: vec![a, b],
+            unknown: Vec::new(),
+        });
+        tick_until_opened(&mut app);
+        let state = app.shell.state();
+        let labels: Vec<&str> = state.tabs.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Capture", "a.lasession", "b.lasession"]);
+        assert_eq!(state.shown_tab, state.tabs[2].id);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn unknown_options_of_the_start_request_give_a_warning() {
+        let dir = std::env::temp_dir().join(format!("la-app-start-unknown-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        app.take_start_request(crate::cli::StartRequest {
+            paths: Vec::new(),
+            unknown: vec!["-x".into()],
+        });
+        let notice = app.shell.state().notices.iter().next().unwrap();
+        assert!(
+            matches!(
+                &notice.content,
+                la_host::notices::NoticeContent::Info { key: "notice-unknown-option", text: Some(t) } if t == "-x"
+            ),
+            "{notice:?}"
+        );
+        assert!(app.shell.notice_text(notice).contains("-x"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_empty_start_request_changes_nothing() {
+        let dir = std::env::temp_dir().join(format!("la-app-start-empty-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        let version = app.shell.state().version;
+        app.take_start_request(crate::cli::StartRequest::default());
+        assert_eq!(app.shell.state().version, version);
+        assert_eq!(app.shell.state().tabs.len(), 1);
+        assert!(app.shell.state().notices.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn files_waiting_are_named_in_the_status_line_in_every_language() {
+        let _turn = render_turn();
+        let dir = std::env::temp_dir().join(format!("la-app-files-waiting-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        for edit in [
+            ConfigEdit::Realtime(true),
+            ConfigEdit::Channels(la_devices::ChannelSet::from_u32(0b1)),
+            ConfigEdit::SampleRate(1_000_000),
+            ConfigEdit::Length(100_000_000),
+            ConfigEdit::AcceptBudgetRisk(true),
+        ] {
+            let _ = app.update(Message::Run(Command::EditConfig(edit)));
+        }
+        let _ = app.update(Message::Run(Command::StartCapture));
+        app.take_start_request(crate::cli::StartRequest {
+            paths: vec![dir.join("a.lasession"), dir.join("b.lasession")],
+            unknown: Vec::new(),
+        });
+        assert_eq!(app.shell.state().queued_files, 2);
+        for language in la_i18n::Language::ALL {
+            let _ = app.update(Message::Run(Command::SetLanguage(language)));
+            let waiting = app.shell.text(
+                &la_i18n::Key::from_static("status-files-waiting"),
+                &Args::new().uint("count", 2),
+            );
+            let mut ui = iced_test::Simulator::with_size(
+                crate::fonts::settings(),
+                iced::Size::new(800.0, 560.0),
+                app.view(),
+            );
+            assert!(ui.find(waiting.as_str()).is_ok(), "{language:?}: {waiting}");
+            if let Ok(directory) = std::env::var("LA_SNAPSHOT_DIR") {
+                ui.snapshot(&app.theme())
+                    .unwrap()
+                    .matches_image(
+                        std::path::Path::new(&directory)
+                            .join(format!("files-waiting-{}", language.tag())),
+                    )
+                    .unwrap();
+            }
+        }
+        let _ = app.update(Message::Run(Command::StopCapture));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn test_instance(dir: &std::path::Path) -> crate::instance::InstanceConfig {
+        #[cfg(windows)]
+        let socket =
+            std::ffi::OsString::from(format!("logic-analyzer-app-test-{}", std::process::id()));
+        #[cfg(not(windows))]
+        let socket = dir.join("app-test.sock").into_os_string();
+        crate::instance::InstanceConfig {
+            data_dir: dir.join("instance"),
+            socket,
+        }
+    }
+
+    #[test]
+    fn files_handed_over_by_a_later_start_open_on_the_next_tick() {
+        let dir = std::env::temp_dir().join(format!("la-app-handed-over-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, _b) = two_session_files(&dir);
+        let config = test_instance(&dir);
+        let crate::instance::Instance::Running(running) =
+            crate::instance::acquire(config.clone()).unwrap()
+        else {
+            panic!("expected the running copy");
+        };
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        app.instance = Some(running);
+        let crate::instance::Instance::Second(second) =
+            crate::instance::acquire(config.clone()).unwrap()
+        else {
+            panic!("expected a second start");
+        };
+        assert_eq!(
+            second.hand_over(std::slice::from_ref(&a)),
+            Ok(crate::instance::HandOver::Taken)
+        );
+        tick_until_opened(&mut app);
+        let state = app.shell.state();
+        let labels: Vec<&str> = state.tabs.iter().map(|t| t.label.as_str()).collect();
+        assert_eq!(labels, ["Capture", "a.lasession"]);
+        assert_eq!(state.shown_tab, state.tabs[1].id);
+        // Once the program closes, later starts are told so.
+        let _ = app.update(Message::Run(Command::Quit));
+        let _ = app.update(Message::Tick(Instant::now()));
+        let crate::instance::Instance::Second(second) = crate::instance::acquire(config).unwrap()
+        else {
+            panic!("expected a second start");
+        };
+        assert_eq!(
+            second.hand_over(&[]),
+            Ok(crate::instance::HandOver::Closing)
+        );
+        drop(app);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
