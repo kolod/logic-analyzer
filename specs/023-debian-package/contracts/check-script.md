@@ -54,6 +54,8 @@ scripts/check-package.sh [--release] [--no-build] [--package-only] [--keep] [--n
 | 6 | `reinstall` | the same file again, then the `+check` version; one `dpkg -l` entry; the marker file in `~/.config/logic-analyzer/` kept | an exit not 0; zero or two entries; the marker lost | 15 |
 | 7 | `start` | `xvfb-run` the installed program; waits up to 20 s for a window "Logic Analyzer"; watches 3 s more; closes it by its process id | the process exits, or no window appears | 16 |
 | 8 | `remove` | `apt-get remove`, then `purge`; every path listed by `dpkg -L` before is gone; the marker is still there | something remains; user data lost | 17 |
+| 5a | `file-type` | (spec 025, after `install`) the MIME XML is installed, `globs2` maps `*.lasession` to `application/x-logic-analyzer-session`, `mimeinfo.cache` lists `logic-analyzer.desktop` for it, the 48×48 mimetype icon exists | one is missing | 19 |
+| 8a | `file-type-gone` | (spec 025, after `remove`) none of these remain | one remains | 20 |
 
 `--package-only` ends after step 4 (exit 0). `--keep` skips the removal of the container, not step 8. `--no-reinstall`
 skips step 6. Step 8 and the removal of the container run, in a `trap`, whenever step 5 happened, whatever happened
@@ -78,6 +80,6 @@ codes when the output is redirected.
 
 The steps are `prerequisites` (10), `package` (build, package and lint in one call of `build-deb.sh`, which passes
 through its own exit code 11, 12 or 13), `reproducible` (18: two builds, SHA-256 compared, then the `<version>+check`
-package), `install` (14), `reinstall` (15), `start` (16) and `remove` (17). The work folder defaults to
+package), `install` (14), `file-type` (19), `reinstall` (15), `start` (16), `remove` (17) and `file-type-gone` (20). The work folder defaults to
 `target/package-check/<time>` (it must be a folder the container engine can mount). The start step runs `Xvfb` itself
 (`xvfb-run` hides the display authority from the checking tools).

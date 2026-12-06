@@ -535,3 +535,8 @@ dialog-close-anyway = このまま閉じる
 dialog-overwrite-open-title = 開いているファイルを置き換えますか?
 dialog-overwrite-open-body = ファイル「{ $text }」は別のタブで開いています。ここに保存すると置き換えられます。そのタブには引き続き元のデータが表示されます。
 dialog-overwrite-open-confirm = 置き換える
+
+notice-unknown-option = 次のコマンドラインオプションは不明のため無視されました: { $text }。コマンドラインで指定したファイルは開かれます。
+status-files-waiting = 待機中のファイル: { FORMAT_NUMBER($count) } 件
+instance-unreachable-title = Logic Analyzer は既に実行中です
+instance-unreachable-body = Logic Analyzer は既に実行中ですが応答がないため、ファイルを開けませんでした。そのウィンドウに切り替えるか、終了して (またはタスク マネージャーで終了して) からもう一度お試しください。

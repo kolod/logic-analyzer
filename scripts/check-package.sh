@@ -4,14 +4,14 @@
 #   scripts/check-package.sh [--release] [--no-build] [--package-only] [--keep] [--no-reinstall] [--no-container]
 #                            [--work-dir <dir>]
 #
-# Steps: prerequisites, package (build, package, lint; scripts/build-deb.sh), reproducible, install, reinstall,
-# start, remove. The install stages run in a fresh debian:trixie container that is removed at the end.
-# Exit codes: 0 pass, 1 bad arguments, 10 prerequisites, 11 build, 12 package, 13 lint, 14 install,
-# 15 reinstall, 16 start, 17 remove, 18 reproducible.
+# Steps: prerequisites, package (build, package, lint; scripts/build-deb.sh), reproducible, install, file-type,
+# reinstall, start, remove, file-type-gone. The install stages run in a fresh debian:trixie container that is removed
+# at the end. Exit codes: 0 pass, 1 bad arguments, 10 prerequisites, 11 build, 12 package, 13 lint, 14 install,
+# 15 reinstall, 16 start, 17 remove, 18 reproducible, 19 file-type, 20 file-type-gone.
 set -euo pipefail
 
 usage() {
-    sed -n '2,10p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '2,11p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
 }
 
 RELEASE=()
@@ -137,7 +137,8 @@ step_install() {
     in_machine <<'EOF'
 apt-get update -qq
 # Test tools first, so that the package is installed on a system that has them but not the package.
-apt-get install -y -qq udev desktop-file-utils xvfb x11-utils >/dev/null
+# shared-mime-info, desktop-file-utils and hicolor-icon-theme update their caches through dpkg triggers (spec 025).
+apt-get install -y -qq udev desktop-file-utils shared-mime-info hicolor-icon-theme xvfb x11-utils >/dev/null
 apt-get install -y -qq "$PKG/logic-analyzer_${VERSION}_amd64.deb"
 dpkg-query -W -f='${Status}\n' logic-analyzer | grep -q 'install ok installed'
 check() { # check <mode> <path>
@@ -157,6 +158,34 @@ desktop-file-validate /usr/share/applications/logic-analyzer.desktop
 mkdir -p /root/.config/logic-analyzer
 echo '{}' > /root/.config/logic-analyzer/settings.json
 echo "installed $VERSION"
+EOF
+}
+
+# The session file type (specs/025-open-files-association/contracts/file-association.md).
+step_file_type() {
+    in_machine <<'EOF'
+FILE_TYPE=application/x-logic-analyzer-session
+[ -f /usr/share/mime/packages/logic-analyzer.xml ] || { echo "the MIME type is not installed"; exit 1; }
+grep -q ":$FILE_TYPE:\*\.lasession" /usr/share/mime/globs2 || { echo "globs2 does not map *.lasession"; exit 1; }
+grep -q "^$FILE_TYPE=.*logic-analyzer.desktop" /usr/share/applications/mimeinfo.cache \
+    || { echo "mimeinfo.cache does not list logic-analyzer.desktop for $FILE_TYPE"; exit 1; }
+[ -f /usr/share/icons/hicolor/48x48/mimetypes/application-x-logic-analyzer-session.png ] \
+    || { echo "the 48x48 icon of the file type is missing"; exit 1; }
+echo "*.lasession is $FILE_TYPE, opened by logic-analyzer.desktop"
+EOF
+}
+
+step_file_type_gone() {
+    in_machine <<'EOF'
+FILE_TYPE=application/x-logic-analyzer-session
+[ ! -e /usr/share/mime/packages/logic-analyzer.xml ] || { echo "the MIME type is still installed"; exit 1; }
+if grep -q ":$FILE_TYPE:" /usr/share/mime/globs2 2>/dev/null; then echo "globs2 still maps *.lasession"; exit 1; fi
+if grep -q "logic-analyzer.desktop" /usr/share/applications/mimeinfo.cache 2>/dev/null; then
+    echo "mimeinfo.cache still lists logic-analyzer.desktop"; exit 1
+fi
+[ ! -e /usr/share/icons/hicolor/48x48/mimetypes/application-x-logic-analyzer-session.png ] \
+    || { echo "the icon of the file type is still there"; exit 1; }
+echo "the file type is gone"
 EOF
 }
 
@@ -224,9 +253,11 @@ if [ "$PACKAGE_ONLY" = 1 ] && [ -z "$FAILED_STEP" ]; then
 else
     run_step reproducible 18 step_reproducible
     run_step install 14 step_install
+    run_step file-type 19 step_file_type
     run_step reinstall 15 step_reinstall
     run_step start 16 step_start
     run_step remove 17 step_remove
+    run_step file-type-gone 20 step_file_type_gone
 fi
 
 if [ -z "$FAILED_STEP" ]; then

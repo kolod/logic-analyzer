@@ -9,12 +9,14 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod cli;
 mod decoder_view;
 mod dialogs;
 mod dwell;
 mod fonts;
 mod frame_log;
 mod icons;
+mod instance;
 mod lane_layout;
 mod marker_marks;
 mod marker_view;
@@ -52,8 +54,21 @@ fn prefer_newest_picture() {
 
 fn main() -> iced::Result {
     prefer_newest_picture();
-    let _log = init_logging(LogConfig::default());
+    let log = init_logging(LogConfig::default());
     install_panic_hook();
+    // The files and options of the command line (feature 025); a relative file is taken from the
+    // folder the program was started in.
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let request = cli::parse(std::env::args_os().skip(1), &cwd);
+    // One running copy per user: a later start hands its files to it and ends.
+    let instance = match run_or_hand_over(&request) {
+        Ok(instance) => instance,
+        Err(code) => {
+            drop(log);
+            std::process::exit(code);
+        }
+    };
+    let instance = std::sync::Mutex::new(instance);
     // Where the window was last time (the settings are read again by the shell afterwards).
     let saved = Settings::load(&RealSettingsFs, &ShellConfig::for_user().settings_path)
         .settings
@@ -72,31 +87,102 @@ fn main() -> iced::Result {
         .map_or(window::Position::Default, |g| {
             window::Position::Specific(Point::new(g.x as f32, g.y as f32))
         });
-    iced::application(App::new, App::update, App::view)
-        // Without waiting for the display's refresh the hover line follows the pointer closely; the
-        // frames are drawn only when something changes, so this costs no power at rest.
-        // `LA_VSYNC=1` waits for the display instead: even frames, for comparing how smooth a drag is.
-        .settings(iced::Settings {
-            vsync: std::env::var("LA_VSYNC").is_ok_and(|v| v == "1"),
-            ..iced::Settings::default()
-        })
-        .title(App::title)
-        .theme(App::theme)
-        .scale_factor(App::scale_factor)
-        .font(fonts::JAPANESE)
-        // The arrows of the spin edit of a number option are glyphs of this font.
-        .font(fonts::SPIN_ARROWS)
-        .subscription(App::subscription)
-        .antialiasing(std::env::var("LA_AA").map_or(true, |v| v != "0"))
-        .window(window::Settings {
-            size,
-            position,
-            min_size: Some(minimum),
-            exit_on_close_request: false,
-            icon: window_icon(),
-            ..window::Settings::default()
-        })
-        .run()
+    iced::application(
+        move || {
+            // The toolkit builds the application once; the instance goes to that one.
+            let running = instance.lock().ok().and_then(|mut slot| slot.take());
+            App::new(request.clone(), running)
+        },
+        App::update,
+        App::view,
+    )
+    // Without waiting for the display's refresh the hover line follows the pointer closely; the
+    // frames are drawn only when something changes, so this costs no power at rest.
+    // `LA_VSYNC=1` waits for the display instead: even frames, for comparing how smooth a drag is.
+    .settings(iced::Settings {
+        vsync: std::env::var("LA_VSYNC").is_ok_and(|v| v == "1"),
+        ..iced::Settings::default()
+    })
+    .title(App::title)
+    .theme(App::theme)
+    .scale_factor(App::scale_factor)
+    .font(fonts::JAPANESE)
+    // The arrows of the spin edit of a number option are glyphs of this font.
+    .font(fonts::SPIN_ARROWS)
+    .subscription(App::subscription)
+    .antialiasing(std::env::var("LA_AA").map_or(true, |v| v != "0"))
+    .window(window::Settings {
+        size,
+        position,
+        min_size: Some(minimum),
+        exit_on_close_request: false,
+        icon: window_icon(),
+        ..window::Settings::default()
+    })
+    .run()
+}
+
+/// Takes the instance lock: the running copy goes on (with its listener, or without one when the
+/// lock cannot be taken at all); a second start hands its files to the running copy and ends with
+/// exit code 0, or shows a message and ends with 1 when it cannot (it never runs as a second
+/// writer of the tabs folder).
+fn run_or_hand_over(request: &cli::StartRequest) -> Result<Option<instance::Running>, i32> {
+    tracing::info!(
+        target: "la_app",
+        files = request.paths.len(),
+        unknown = ?request.unknown,
+        "start"
+    );
+    let second = match instance::acquire(instance::InstanceConfig::for_user()) {
+        Ok(instance::Instance::Running(running)) => return Ok(Some(running)),
+        Ok(instance::Instance::Second(second)) => second,
+        Err(error) => {
+            tracing::warn!(target: "la_app", %error, "the instance lock is not available; running without it");
+            return Ok(None);
+        }
+    };
+    if !request.unknown.is_empty() {
+        tracing::warn!(target: "la_app", unknown = ?request.unknown, "unknown options of a second start");
+    }
+    match second.hand_over(&request.paths) {
+        Ok(instance::HandOver::Taken) => {
+            tracing::info!(target: "la_app", "the files were handed to the running copy");
+            Err(0)
+        }
+        Ok(instance::HandOver::Closing) => {
+            tracing::info!(target: "la_app", "the running copy is closing; waiting for it to end");
+            match second.wait_for_lock(std::time::Duration::from_secs(120)) {
+                Ok(running) => Ok(Some(running)),
+                Err(reason) => {
+                    unreachable_message(&reason);
+                    Err(1)
+                }
+            }
+        }
+        Err(reason) => {
+            unreachable_message(&reason);
+            Err(1)
+        }
+    }
+}
+
+/// Tells the person that the program runs but did not take the files, in the language of the
+/// settings, and logs why.
+fn unreachable_message(reason: &str) {
+    tracing::error!(target: "la_app", reason, "a second start could not hand over its files");
+    let settings = Settings::load(&RealSettingsFs, &ShellConfig::for_user().settings_path).settings;
+    let system = la_i18n::Language::system_tags();
+    let system: Vec<&str> = system.iter().map(String::as_str).collect();
+    let localizer = la_i18n::Localizer::from_settings(settings.language.as_deref(), &system);
+    let text = |key: &'static str| {
+        localizer.message(&la_i18n::Key::from_static(key), &la_i18n::Args::new())
+    };
+    let _ = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title(text("instance-unreachable-title"))
+        .set_description(text("instance-unreachable-body"))
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
 }
 
 /// The icon of the window: 64 x 64 raw pixels embedded in the executable. A failure to build it is

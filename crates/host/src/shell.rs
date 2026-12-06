@@ -133,6 +133,8 @@ pub struct Shell {
     pub(crate) pending_copy: Option<crate::tabs::CopySource>,
     /// What `tabs.json` says now (it is written again only when this changes).
     pub(crate) tabs_written: Option<String>,
+    /// Files handed in from outside, opened one at a time when tabs are free (feature 025).
+    pub(crate) open_queue: std::collections::VecDeque<PathBuf>,
     #[cfg(feature = "test-support")]
     pub(crate) session_fs: Arc<dyn la_session::harness::FileSystem>,
     #[cfg(feature = "test-support")]
@@ -245,6 +247,7 @@ impl Shell {
             shown_tab: 0,
             tabs_locked: false,
             closing_done: false,
+            queued_files: 0,
             strip: crate::tabs::TabStrip::new(),
         };
         if let Some(text) = state.settings.side_panel.as_deref() {
@@ -271,6 +274,7 @@ impl Shell {
             closing: None,
             pending_copy: None,
             tabs_written: None,
+            open_queue: std::collections::VecDeque::new(),
             #[cfg(feature = "test-support")]
             session_fs: Arc::new(la_session::harness::RealFileSystem),
             #[cfg(feature = "test-support")]
@@ -570,6 +574,7 @@ impl Shell {
         changes.insert(self.poll_closing(state));
         changes.insert(self.poll_capture(state, now));
         changes.insert(self.poll_decoders(state));
+        changes.insert(self.poll_open_queue(state));
         changes.insert(self.refresh_tabs(state));
         changes
     }
@@ -1120,6 +1125,10 @@ impl Shell {
                 self.begin_save(state, path)
             }
             Command::OpenSession(path) => self.open_session(state, path),
+            Command::OpenFiles(paths) => self.queue_files(state, paths),
+            Command::ReportUnknownArguments(arguments) => {
+                crate::sessions::report_unknown_arguments(state, &arguments)
+            }
             Command::CancelOperation => match &self.operation {
                 Some(operation) => {
                     operation.cancel();

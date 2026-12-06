@@ -50,14 +50,16 @@ A version with a suffix (`-rc.1`, `-beta.1`) is a pre-release, for testing.
 Windows 10 and 11 (64-bit) have an installer, `logic-analyzer-setup-<version>.exe`. Run it and press Next: it
 installs for your own account, so it does not ask for administrator rights, puts the program in
 `%LOCALAPPDATA%\Programs\Logic Analyzer`, adds **Logic Analyzer** to the Start menu (a desktop shortcut is offered, off by
-default) and lists it under **Installed apps**. Its own pages are in the language of the system when that is one of
-English, German, French, Spanish, Japanese or Ukrainian, and in English otherwise.
+default), lists it under **Installed apps** and makes `.lasession` files open with it: they show with their own icon, a
+double click opens the file in a tab of the program (in the window that is already open, if there is one), and **Open
+with** lists it. Its own pages are in the language of the system when that is one of English, German, French, Spanish,
+Japanese or Ukrainian, and in English otherwise.
 
 - **Upgrading**: run the installer of a newer version, or of the same one to repair; it replaces the program in place and
   keeps your settings. Close the program first: if it is running, the installer lists it and asks you to close it, and a
   silent installation stops without changing anything. An older installer over a newer version asks before it goes on.
-- **Removing**: **Installed apps** → Logic Analyzer → Uninstall. Your settings, logs, captures and session files are
-  not deleted (they are outside the program folder, see the [user guide](docs/user-guide.md)).
+- **Removing**: **Installed apps** → Logic Analyzer → Uninstall. The `.lasession` association is removed too. Your
+  settings, logs, captures and session files are not deleted (they are outside the program folder, see the [user guide](docs/user-guide.md)).
 - **Silent installation**: `logic-analyzer-setup-<version>.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER
   /DIR="<folder>" /LOG="<file>"`; the exit codes are in
   [the installer contract](specs/022-windows-installer/contracts/installer-cli.md).
@@ -75,13 +77,16 @@ the libraries it needs and asks nothing:
 sudo apt install ./logic-analyzer_<version>_amd64.deb
 ```
 
-**Logic Analyzer** then appears in the applications menu with its icon, and `logic-analyzer` starts it from a terminal.
+**Logic Analyzer** then appears in the applications menu with its icon, and `logic-analyzer` starts it from a terminal
+(`logic-analyzer FILE…` opens session files, each in a tab of its own). `.lasession` files show as Logic Analyzer
+sessions with their icon and open with the program by a double click, in the window that is already open if there is
+one.
 The package also installs the access rule for the WeAct LogicAnalyzer V1, so the user who is logged in opens the board
 without `sudo`; if the board was already plugged in, unplug it and plug it in once more.
 
 - **Upgrading and reinstalling**: install the newer file (or the same one again) the same way; it replaces the program
   in place and keeps one entry in `dpkg -l logic-analyzer`.
-- **Removing**: `sudo apt remove logic-analyzer` (or `purge`) removes the program, the menu entry and the rule. Your
+- **Removing**: `sudo apt remove logic-analyzer` (or `purge`) removes the program, the menu entry, the file type and the rule. Your
   settings, logs, captures and session files are in your home folder and are not touched (see the
   [user guide](docs/user-guide.md)).
 - **Other systems**: the package is for Debian 13 only. On Debian 12 or Ubuntu 24.04 `apt` refuses it and names the

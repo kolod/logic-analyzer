@@ -32,6 +32,8 @@ installed program shows a window). It never waits for input.
 | 5 | `reinstall` | the same installer over the first install; checks exactly one uninstall key of the test product | exit code not 0; zero or two keys | 14 |
 | 6 | `start` | starts the installed program, waits up to 15 s for a window, watches 3 s more, closes it by its process id | the process exits, or no window appears | 15 |
 | 7 | `uninstall` | silent uninstall; checks that the folder and the key are gone | the uninstaller fails; something remains | 16 |
+| 4a | `association` | (spec 025, after step 5) the file type `LogicAnalyzerCheck.Session` is registered: its open command is `"<install dir>\logic-analyzer.exe" "%1"`, its icon file exists, `.lasession\OpenWithProgids` lists it | something is missing or different | 17 |
+| 7a | `association-gone` | (spec 025, after step 7) the file type and the `OpenWithProgids` value are gone | one remains | 18 |
 
 `-InstallerOnly` ends after step 3 (exit 0). `-NoUninstall` skips step 7. `-NoReinstall` skips step 5. Step 7 runs, in a
 `finally`, whenever step 4 happened, whatever happened between; a failure of an earlier step keeps its own exit code

@@ -535,3 +535,12 @@ dialog-close-anyway = Закрити все одно
 dialog-overwrite-open-title = Замінити відкритий файл?
 dialog-overwrite-open-body = Файл «{ $text }» відкрито в іншій вкладці. Збереження сюди замінить його; та вкладка й далі показує свої дані.
 dialog-overwrite-open-confirm = Замінити
+
+notice-unknown-option = Ці параметри командного рядка невідомі й пропущені: { $text }. Файли, названі в командному рядку, все одно відкриваються.
+status-files-waiting = { $count ->
+    [one] { FORMAT_NUMBER($count) } файл чекає
+    [few] { FORMAT_NUMBER($count) } файли чекають
+   *[many] { FORMAT_NUMBER($count) } файлів чекають
+}
+instance-unreachable-title = Logic Analyzer уже запущено
+instance-unreachable-body = Logic Analyzer уже запущено, але він не відповідає, тож файл не вдалося в ньому відкрити. Перейдіть до його вікна або закрийте його (чи завершіть у диспетчері завдань) і спробуйте ще раз.

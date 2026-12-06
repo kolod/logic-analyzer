@@ -237,6 +237,8 @@ pub struct State {
     pub tabs_locked: bool,
     /// Set once closing has kept every tab: the application may exit.
     pub closing_done: bool,
+    /// Files handed in from outside that wait to be opened (not counting the one being read).
+    pub queued_files: usize,
     /// The tabs that are not shown.
     pub(crate) strip: crate::tabs::TabStrip,
 }

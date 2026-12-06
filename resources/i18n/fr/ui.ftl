@@ -535,3 +535,11 @@ dialog-close-anyway = Fermer quand même
 dialog-overwrite-open-title = Remplacer le fichier ouvert ?
 dialog-overwrite-open-body = Le fichier « { $text } » est ouvert dans un autre onglet. L'enregistrer ici le remplace ; cet onglet continue d'afficher ses propres données.
 dialog-overwrite-open-confirm = Remplacer
+
+notice-unknown-option = Ces options de la ligne de commande sont inconnues et ont été ignorées : { $text }. Les fichiers indiqués sur la ligne de commande sont tout de même ouverts.
+status-files-waiting = { $count ->
+    [one] 1 fichier en attente
+   *[other] { FORMAT_NUMBER($count) } fichiers en attente
+}
+instance-unreachable-title = Logic Analyzer est déjà lancé
+instance-unreachable-body = Logic Analyzer est déjà en cours d'exécution mais ne répond pas : le fichier n'a pas pu y être ouvert. Passez à sa fenêtre, ou fermez-le (ou arrêtez-le dans le gestionnaire des tâches) et réessayez.

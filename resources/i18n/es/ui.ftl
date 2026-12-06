@@ -535,3 +535,11 @@ dialog-close-anyway = Cerrar de todos modos
 dialog-overwrite-open-title = ¿Reemplazar el archivo abierto?
 dialog-overwrite-open-body = El archivo «{ $text }» está abierto en otra pestaña. Guardar aquí lo reemplaza; esa pestaña sigue mostrando sus propios datos.
 dialog-overwrite-open-confirm = Reemplazar
+
+notice-unknown-option = Estas opciones de la línea de órdenes no se conocen y se han ignorado: { $text }. Los archivos indicados en la línea de órdenes se abren igualmente.
+status-files-waiting = { $count ->
+    [one] 1 archivo en espera
+   *[other] { FORMAT_NUMBER($count) } archivos en espera
+}
+instance-unreachable-title = Logic Analyzer ya se está ejecutando
+instance-unreachable-body = Logic Analyzer ya se está ejecutando pero no responde, así que el archivo no se pudo abrir en él. Cambie a su ventana, o ciérrelo (o finalícelo en el administrador de tareas) y vuelva a intentarlo.

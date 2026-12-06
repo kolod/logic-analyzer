@@ -511,6 +511,12 @@ pub enum Command {
     SaveSessionAs(PathBuf),
     /// Opens a session file.
     OpenSession(PathBuf),
+    /// Queues files handed in from outside (the command line, the file association): each is
+    /// opened as `OpenSession` in a tab of its own, in order, whenever tabs can be switched. A
+    /// relative path is dropped. Never rejected while something runs: the queue waits.
+    OpenFiles(Vec<PathBuf>),
+    /// Tells the user which arguments of the command line were not understood (a warning).
+    ReportUnknownArguments(Vec<String>),
     /// Cancels a running save or load.
     CancelOperation,
     /// Answers a question about unsaved data.
@@ -705,6 +711,8 @@ impl Command {
             Command::SaveSession => "save_session",
             Command::SaveSessionAs(_) => "save_session_as",
             Command::OpenSession(_) => "open_session",
+            Command::OpenFiles(_) => "open_files",
+            Command::ReportUnknownArguments(_) => "report_unknown_arguments",
             Command::CancelOperation => "cancel_operation",
             Command::Decide(_) => "decide",
             Command::SetLanguage(_) => "set_language",

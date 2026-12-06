@@ -535,3 +535,11 @@ dialog-close-anyway = Trotzdem schließen
 dialog-overwrite-open-title = Geöffnete Datei ersetzen?
 dialog-overwrite-open-body = Die Datei „{ $text }“ ist in einem anderen Tab geöffnet. Beim Speichern wird sie ersetzt; jener Tab zeigt weiterhin seine eigenen Daten.
 dialog-overwrite-open-confirm = Ersetzen
+
+notice-unknown-option = Diese Befehlszeilenoptionen sind unbekannt und wurden ignoriert: { $text }. Die in der Befehlszeile genannten Dateien werden trotzdem geöffnet.
+status-files-waiting = { $count ->
+    [one] 1 Datei wartet
+   *[other] { FORMAT_NUMBER($count) } Dateien warten
+}
+instance-unreachable-title = Logic Analyzer läuft bereits
+instance-unreachable-body = Logic Analyzer läuft bereits, antwortet aber nicht, daher konnte die Datei dort nicht geöffnet werden. Wechseln Sie zu seinem Fenster oder schließen Sie es (oder beenden Sie es im Task-Manager) und versuchen Sie es erneut.

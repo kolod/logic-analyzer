@@ -3,7 +3,6 @@
   <mime-type type="application/x-logic-analyzer-session">
     <comment>Logic analyzer session</comment>
     <glob pattern="*.lasession"/>
-    <icon name="session"/>
-    <generic-icon name="session"/>
+    <icon name="application-x-logic-analyzer-session"/>
   </mime-type>
 </mime-info>

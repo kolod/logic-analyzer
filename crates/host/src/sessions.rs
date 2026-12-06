@@ -632,3 +632,105 @@ impl Shell {
         self.operation.is_some()
     }
 }
+
+/// The most unknown arguments named in the notice; more are shown as "…".
+const MAX_UNKNOWN_SHOWN: usize = 10;
+/// The most characters kept of one unknown argument.
+const MAX_UNKNOWN_CHARS: usize = 64;
+/// The most files waiting in the open queue; more are dropped and logged.
+const MAX_QUEUED_FILES: usize = 1000;
+
+/// A warning naming the arguments of the command line that were not understood.
+pub(crate) fn report_unknown_arguments(
+    state: &mut State,
+    arguments: &[String],
+) -> Result<Executed, Reject> {
+    if arguments.is_empty() {
+        return Err(Reject::Ignored(error::INVALID_COMMAND));
+    }
+    let mut shown: Vec<String> = arguments
+        .iter()
+        .take(MAX_UNKNOWN_SHOWN)
+        .map(|a| crate::sanitize::sanitize_text(a, MAX_UNKNOWN_CHARS))
+        .collect();
+    if arguments.len() > MAX_UNKNOWN_SHOWN {
+        shown.push("…".to_owned());
+    }
+    let text = shown.join(" ");
+    tracing::warn!(target: "la_host", arguments = %text, "unknown command-line arguments");
+    state.notices.add(
+        Severity::Warning,
+        NoticeContent::info("notice-unknown-option", Some(text)),
+        crate::shell::now_seconds(),
+    );
+    Ok(Executed::Changed(Changes::NOTICES))
+}
+
+impl Shell {
+    /// Appends the absolute paths of `paths` to the open queue (`OpenFiles`).
+    pub(crate) fn queue_files(
+        &mut self,
+        state: &mut State,
+        paths: Vec<PathBuf>,
+    ) -> Result<Executed, Reject> {
+        if self.closing.is_some() || state.closing_done {
+            tracing::info!(target: "la_host", count = paths.len(), "files handed in while closing: dropped");
+            return Err(Reject::Ignored(error::INVALID_COMMAND));
+        }
+        let before = self.open_queue.len();
+        for path in paths {
+            if !path.is_absolute() {
+                tracing::warn!(target: "la_host", "a relative path handed in from outside: dropped");
+                continue;
+            }
+            if self.open_queue.len() >= MAX_QUEUED_FILES {
+                tracing::warn!(target: "la_host", "the open queue is full: a file was dropped");
+                break;
+            }
+            self.open_queue.push_back(path);
+        }
+        let added = self.open_queue.len().saturating_sub(before);
+        if added == 0 {
+            return Err(Reject::Ignored(error::INVALID_COMMAND));
+        }
+        tracing::info!(target: "la_host", added, waiting = self.open_queue.len(), "files queued to open");
+        state.queued_files = self.open_queue.len();
+        Ok(Executed::Changed(Changes::ACTIVITY))
+    }
+
+    /// Empties the open queue (closing).
+    pub(crate) fn clear_open_queue(&mut self, state: &mut State) {
+        if !self.open_queue.is_empty() {
+            tracing::info!(target: "la_host", dropped = self.open_queue.len(), "the open queue is emptied: closing");
+        }
+        self.open_queue.clear();
+        state.queued_files = 0;
+    }
+
+    /// Opens the next queued file when tabs can be switched.
+    pub(crate) fn poll_open_queue(&mut self, state: &mut State) -> Changes {
+        let mut changes = Changes::NONE;
+        while self.closing.is_none() && self.tabs_free(state) {
+            let Some(path) = self.open_queue.pop_front() else {
+                break;
+            };
+            state.queued_files = self.open_queue.len();
+            changes.insert(Changes::ACTIVITY);
+            match self.open_session(state, path) {
+                Ok(Executed::Changed(more)) => changes.insert(more),
+                Ok(Executed::Needs(_)) => {
+                    // Opening a file never asks (feature 026); kept safe if that changes.
+                    tracing::warn!(target: "la_host", "a queued file needed a decision: skipped");
+                }
+                Err(Reject::Failed(failure)) => {
+                    report_into(state, Severity::Error, &failure);
+                    changes.insert(Changes::NOTICES);
+                }
+                Err(Reject::Ignored(reason)) => {
+                    tracing::warn!(target: "la_host", reason, "a queued file was not opened");
+                }
+            }
+        }
+        changes
+    }
+}

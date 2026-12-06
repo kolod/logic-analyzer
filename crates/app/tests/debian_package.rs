@@ -151,7 +151,12 @@ fn the_desktop_entry_matches_the_name_the_package_installs() {
     assert_eq!(field_eq(&text, "Type").as_deref(), Some("Application"));
     assert_eq!(
         field_eq(&text, "Exec").as_deref(),
-        Some("logic-analyzer %f")
+        Some("logic-analyzer %F"),
+        "several files at once, each in a tab of its own (spec 025)"
+    );
+    assert_eq!(
+        field_eq(&text, "MimeType").as_deref(),
+        Some("application/x-logic-analyzer-session;")
     );
     assert_eq!(field_eq(&text, "Icon").as_deref(), Some("logic-analyzer"));
     assert!(field_eq(&text, "Categories").is_some_and(|c| c.ends_with(';')));
@@ -229,4 +234,59 @@ fn the_maintainer_scripts_reload_udev_safely_and_touch_no_user_file() {
     assert!(postinst.contains("idVendor=1d50") && postinst.contains("idProduct=608c"));
     syntax_check("sh", "packaging/debian/postinst");
     syntax_check("sh", "packaging/debian/postrm");
+}
+// ---- Feature 025: the session file type (contracts/file-association.md) ----
+
+const SESSION_ICON: &str = "application-x-logic-analyzer-session";
+
+#[test]
+fn the_mime_type_names_the_session_icon() {
+    let text = read("packaging/linux/logic-analyzer-session.xml");
+    assert!(
+        text.contains(r#"<mime-type type="application/x-logic-analyzer-session">"#),
+        "{text}"
+    );
+    assert!(text.contains(r#"<glob pattern="*.lasession"/>"#), "{text}");
+    assert!(
+        text.contains(&format!(r#"<icon name="{SESSION_ICON}"/>"#)),
+        "{text}"
+    );
+}
+
+#[test]
+fn the_package_installs_the_mime_type_and_its_icons() {
+    let script = read("scripts/build-deb.sh");
+    assert!(
+        script
+            .lines()
+            .any(|l| l.trim_start().starts_with("put 0644")
+                && l.contains("packaging/linux/logic-analyzer-session.xml")
+                && l.contains("usr/share/mime/packages/logic-analyzer.xml")),
+        "the MIME XML is installed"
+    );
+    assert!(
+        script
+            .lines()
+            .any(|l| l.trim_start().starts_with("put 0644")
+                && l.contains(r#""crates/app/assets/icon/session-$size.png""#)
+                && l.contains(&format!(
+                    r#""usr/share/icons/hicolor/${{size}}x${{size}}/mimetypes/{SESSION_ICON}.png""#
+                ))),
+        "the PNG mimetype icons are installed"
+    );
+    assert!(
+        script
+            .lines()
+            .any(|l| l.trim_start().starts_with("put 0644")
+                && l.contains("crates/app/assets/icon/session.svg")
+                && l.contains(&format!(
+                    "usr/share/icons/hicolor/scalable/mimetypes/{SESSION_ICON}.svg"
+                ))),
+        "the scalable mimetype icon is installed"
+    );
+    for size in [16, 32, 48, 64, 128, 256] {
+        let icon = format!("crates/app/assets/icon/session-{size}.png");
+        assert!(root().join(&icon).is_file(), "{icon} must exist");
+    }
+    assert!(root().join("crates/app/assets/icon/session.svg").is_file());
 }
