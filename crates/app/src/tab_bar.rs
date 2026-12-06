@@ -203,12 +203,12 @@ pub fn view<'a>(state: &State, texts: &Texts) -> Element<'a, Message> {
         }
     }
     let capture_shown = state.tabs.first().is_some_and(|t| t.id == state.shown_tab);
-    // Larger than the labels, so that it reads as a button; the line is kept tight so that the row
-    // does not grow.
-    let mut keep = button(text("\u{bb}").size(24).line_height(1.0))
-        .padding([0, 8])
+    // A drawn icon, not a glyph: it is centred on the tabs whatever the font.
+    let enabled = !locked && capture_shown && state.capture.is_some();
+    let mut keep = button(crate::icons::plain_icon(crate::icons::Icon::Keep, !enabled))
+        .padding([0, 6])
         .style(button::text);
-    if !locked && capture_shown && state.capture.is_some() {
+    if enabled {
         keep = keep.on_press(Message::Run(Command::KeepCapture));
     }
     let keep = tooltip(

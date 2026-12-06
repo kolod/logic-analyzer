@@ -30,6 +30,8 @@ pub enum Icon {
     ChevronRight,
     /// An arrow that points down: an expanded block.
     ChevronDown,
+    /// Two arrows that point right: keep the capture in a tab of its own.
+    Keep,
 }
 
 /// What an icon draws: the strokes and fills of one icon, in the unit square `0..SIZE`.
@@ -37,14 +39,31 @@ pub enum Icon {
 struct IconView {
     icon: Icon,
     active: bool,
+    dimmed: bool,
 }
 
 /// The icon as a widget, in a square of [`SIZE`] pixels; `active` draws it in the accent colour.
 pub fn icon<'a>(icon: Icon, active: bool) -> Element<'a, Message> {
-    canvas::Canvas::new(IconView { icon, active })
-        .width(SIZE)
-        .height(SIZE)
-        .into()
+    canvas::Canvas::new(IconView {
+        icon,
+        active,
+        dimmed: false,
+    })
+    .width(SIZE)
+    .height(SIZE)
+    .into()
+}
+
+/// The icon in the colour of the text, faint when `dimmed` (the control is disabled).
+pub fn plain_icon<'a>(icon: Icon, dimmed: bool) -> Element<'a, Message> {
+    canvas::Canvas::new(IconView {
+        icon,
+        active: false,
+        dimmed,
+    })
+    .width(SIZE)
+    .height(SIZE)
+    .into()
 }
 
 /// The paths of an icon, in the square `0..SIZE`: `(path, filled)`. Exposed for the tests, which
@@ -153,6 +172,10 @@ fn paths(icon: Icon) -> Vec<(Path, bool)> {
         }
         Icon::ChevronRight => vec![(chevron([(7.0, 4.0), (13.0, 10.0), (7.0, 16.0)]), false)],
         Icon::ChevronDown => vec![(chevron([(4.0, 7.0), (10.0, 13.0), (16.0, 7.0)]), false)],
+        Icon::Keep => vec![
+            (chevron([(4.0, 5.0), (9.0, 10.0), (4.0, 15.0)]), false),
+            (chevron([(11.0, 5.0), (16.0, 10.0), (11.0, 15.0)]), false),
+        ],
     }
 }
 
@@ -180,6 +203,8 @@ impl canvas::Program<Message> for IconView {
         let palette = theme.palette();
         let colour = if self.active {
             palette.primary
+        } else if self.dimmed {
+            palette.text.scale_alpha(0.4)
         } else {
             palette.text
         };
@@ -216,6 +241,7 @@ mod tests {
             Icon::Settings,
             Icon::ChevronRight,
             Icon::ChevronDown,
+            Icon::Keep,
         ] {
             let list = paths(icon);
             assert!(!list.is_empty(), "{icon:?}");
