@@ -62,3 +62,16 @@ another processor and is shipped as data; it is not linked into the program.
 | serialport (tests only) | the rig tests talk to an Arduino Nano | MPL-2.0 |
 | sha2 (tests only) | a test checks the checksum of the firmware image | MIT or Apache-2.0 |
 
+## Firmware of the mcupro Logic16 clone
+
+The USB controller of the mcupro Logic16 clone has no firmware of its own, so the application ships the FX2 part
+of the open-source firmware `la16fw` by Gregor Anich and loads it into the board when it first sees it
+(`crates/driver-logic16/firmware/`). The image is built from source, without changes in function, from commit
+`1dd24a0de974cc55848f2ab7fe3db038bec94217` of <https://github.com/gregani/la16fw> with its `fx2lib` submodule at
+commit `e015d5c64dba30edaa6b9ecb8aee2ff01877a68d`. It is licensed under the GNU GPL version 2 or later (the
+helper library `fx2lib` inside it under the GNU LGPL version 2.1 or later). The licence texts, the checksum of
+the image, the exact commits and the source are recorded in `crates/driver-logic16/firmware/SOURCE.md`. The
+image is loaded into another processor and is shipped as data; it is not linked into the program. The FPGA part
+of `la16fw` is not shipped. The driver uses the same libraries as the WeAct driver (the table above). "Logic16"
+only identifies the board the clone copies; nothing of the original maker's software is shipped or used.
+
