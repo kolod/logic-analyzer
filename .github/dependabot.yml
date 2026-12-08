@@ -24,6 +24,10 @@ updates:
       # Compatible updates arrive together, one pull request a week; a major version stays on its own.
       rust-minor-and-patch:
         update-types: [minor, patch]
+    ignore:
+      # A dev-dependency of la-app for one font test (`crates/app/src/fonts.rs`). It is kept at the version iced
+      # already pulls in through skrifa, so the tests add no copy of their own; it is raised by hand with iced.
+      - dependency-name: read-fonts
 
   # The firmware's own workspace: its logic crate is built and tested on the computer.
   - package-ecosystem: cargo
