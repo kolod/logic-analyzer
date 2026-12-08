@@ -352,6 +352,8 @@ struct Board {
     handshake_reply: Vec<u8>,
     register0: VecDeque<u8>,
     register0_last: u8,
+    /// Plain replies that replace the firmware's answer to these plain commands.
+    replies_for: Vec<(Vec<u8>, Vec<u8>)>,
     /// The replies the firmware wrote and the host has not read, oldest first: the firmware
     /// writes a reply only once the host took the one before, so they come out in order.
     replies: VecDeque<Vec<u8>>,
@@ -365,6 +367,13 @@ struct Board {
 impl Board {
     /// The plain reply of the firmware to a plain command.
     fn answer(&mut self, plain: &[u8]) -> Vec<u8> {
+        if let Some((_, reply)) = self
+            .replies_for
+            .iter()
+            .find(|(command, _)| command == plain)
+        {
+            return reply.clone();
+        }
         if plain == HANDSHAKE {
             return self.handshake_reply.clone();
         }
@@ -384,7 +393,8 @@ impl Board {
 struct World {
     boards: Vec<Board>,
     log: Vec<Request>,
-    faults: Vec<(Point, Fault)>,
+    /// The point, how many requests of that kind to let through first, and the fault.
+    faults: Vec<(Point, usize, Fault)>,
     list_fail: Option<Fail>,
     next_address: u8,
 }
@@ -481,6 +491,7 @@ impl RecordedUsb {
                 handshake_reply: vec![HANDSHAKE_REPLY],
                 register0: VecDeque::new(),
                 register0_last: 0x40,
+                replies_for: Vec::new(),
                 replies: VecDeque::new(),
                 late_replies: 0,
                 captures: VecDeque::new(),
@@ -570,7 +581,27 @@ impl RecordedUsb {
 
     /// Injects a fault at a point; it fires once, at the next request of that kind.
     pub fn inject(&self, point: Point, fault: Fault) {
-        self.with_world(|world| world.faults.push((point, fault)));
+        self.inject_after(point, 0, fault);
+    }
+
+    /// Injects a fault that fires once, at the request of that kind after `skip` more of them
+    /// went through (`skip` 1 lets the next one pass and hits the one after it).
+    pub fn inject_after(&self, point: Point, skip: usize, fault: Fault) {
+        self.with_world(|world| world.faults.push((point, skip, fault)));
+    }
+
+    /// Forgets the injected faults that have not fired.
+    pub fn clear_faults(&self) {
+        self.with_world(|world| world.faults.clear());
+    }
+
+    /// Makes the firmware answer the plain command `command` with the plain bytes `reply`
+    /// (another length than the driver reads makes a reply of the wrong length; empty: no reply).
+    pub fn set_reply(&self, key: &BoardKey, command: &[u8], reply: &[u8]) {
+        self.with_board(key, |board| {
+            board.replies_for.retain(|(c, _)| c != command);
+            board.replies_for.push((command.to_vec(), reply.to_vec()));
+        });
     }
 
     /// Releases every hang.
@@ -663,8 +694,13 @@ impl RecordedUsb {
     /// Applies an injected fault for `point`, if there is one. A hang waits for the release.
     fn fault(&self, point: Point) -> Result<(), Error> {
         let fault = self.with_world(|world| {
-            let at = world.faults.iter().position(|(p, _)| *p == point)?;
-            Some(world.faults.remove(at).1)
+            let at = world.faults.iter().position(|(p, _, _)| *p == point)?;
+            let entry = world.faults.get_mut(at)?;
+            if entry.1 > 0 {
+                entry.1 = entry.1.saturating_sub(1);
+                return None;
+            }
+            Some(world.faults.remove(at).2)
         });
         match fault {
             None => Ok(()),
