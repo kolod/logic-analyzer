@@ -245,18 +245,19 @@ no return, a wrong handshake, an unsupported board, refused access, no WinUSB, a
 
 ### Implementation for User Story 2
 
-- [ ] T020 [US2] `crates/driver-logic16/src/firmware.rs` and `tests/firmware.rs` (test first): the embedded image, its
+- [X] T020 [US2] `crates/driver-logic16/src/firmware.rs` and `tests/firmware.rs` (test first): the embedded image, its
   run-time check (`logic16.firmware_invalid`), a test-image constructor and `download(link, &Image)` as in WeAct
   `src/firmware.rs`, with chunking tests for 0, 1, 4,096, 4,097, 16,312 and 16,384 bytes; `tests/firmware.rs` checks the
   SHA-256 against `firmware/SOURCE.md` (read from the file) and the size.
-- [ ] T021 [US2] `crates/driver-logic16/src/boards.rs` (full) and `src/prepare.rs`: the states of the data model (`Found`,
+- [X] T021 [US2] `crates/driver-logic16/src/boards.rs` (full) and `src/prepare.rs`: the states of the data model (`Found`,
   `Preparing`, `Ready`, `Failed`, `Absent`) with "prepared in this run" tracked per key until the key leaves the bus; the
   preparation worker (a contained worker of `la-diagnostics` per board, as in WeAct, so a hung download cannot hold up
   another board; the clock seam): download, wait 300 ms,
   poll 100 ms up to 5 s, open, handshake, register 0 up to three reads, [priming if T004 added it]; listing rules as in
   WeAct (preparing boards stay listed while off the bus up to 5 s; failed boards while on the bus and 30 s after vanishing
   during preparation); `open` results per state; `info` logs of each step and its time and of the register-0 value.
-  T019 and T013 pass.
+  T019 and T013 pass. Done: written with T019 (the states are `Preparing`, `Ready` and `Failed` in the table; `Found` is a board
+  seen and not yet in it, `Absent` one dropped from it); T020 added `tests/firmware.rs`.
 
 **Checkpoint**: US1 + US2: any board becomes ready and is captured, in tests.
 
@@ -271,7 +272,7 @@ contained and typed, and the data stays.
 
 ### Tests for User Story 3 (write first; they must fail)
 
-- [ ] T022 [P] [US3] `crates/driver-logic16/tests/failures.rs`, through the registry and engine, as in WeAct
+- [X] T022 [P] [US3] `crates/driver-logic16/tests/failures.rs`, through the registry and engine, as in WeAct
   `tests/failures.rs`: unplug at start, before data, mid-stream and in stop → `device.disconnected` with stored samples
   kept and the capture incomplete; a bulk error → `device.transport`; an odd-length completion → `device.transport`; a
   stalled setup command → `device.transport` and nothing streamed; empty chunks and one timeout are not errors; the stream
@@ -281,16 +282,21 @@ contained and typed, and the data stays.
   `logic16.no_data`; replug and capture again without restart; panics and hangs at `scan`, `open`, `start`, `read`, `stop`
   and in preparation are contained, and a loop of 1,000 over varied points never crashes or freezes (SC-006);
   `logic16.in_use` at start reported without a capture; a failure while sending the stop commands is logged, not returned.
-- [ ] T023 [P] [US3] `crates/driver-logic16/tests/hostile.rs`: wrong data from the device never panics: replies of every
+- [X] T023 [P] [US3] `crates/driver-logic16/tests/hostile.rs`: wrong data from the device never panics: replies of every
   wrong length to `7D 55` and `81 01 00`, non-UTF-8 and huge strings, a 255-hop port chain, `u16::MAX` IDs, completions of
   length 0, odd, and longer than the buffer, 10,000 random chunk sequences (fixed seed).
+  Done: the 10,000 sequences go through the unpacker (odd chunks among them), and 200 random streams through the engine;
+  the double gained `inject_after` and `set_reply`. It found a panic: a thread name with a NUL byte (a bus name from
+  outside) made `std` panic inside `scan`; `la_diagnostics::spawn_worker` now replaces NUL in names, for every caller.
 
 ### Implementation for User Story 3
 
-- [ ] T024 [US3] `crates/driver-logic16/src/device.rs`: silence tracking with the clock (2 s to the first data, then the
+- [X] T024 [US3] `crates/driver-logic16/src/device.rs`: silence tracking with the clock (2 s to the first data, then the
   larger of 2 s and four transfer periods), `Lost`-then-error for a set length (counting the dropped partial round),
   error alone otherwise, every link error mapped, `stop` safe after a failed `read` and twice, `Drop` cancels and
   releases; fix what T023 finds. T022 and T023 pass.
+  Done: the behaviour was written with T013–T016; T022 (18 tests, the loop of 1,000 in about 3 s) passed at once, and
+  three mutations of `device.rs` (the loss count, the stop commands, a stream error) were each caught.
 
 **Checkpoint**: failures are contained and typed (US1–US3).
 
