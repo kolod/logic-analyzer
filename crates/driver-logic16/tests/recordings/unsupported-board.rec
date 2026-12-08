@@ -1,0 +1,10 @@
+la-recording 1 hand-written from the USB contract (the data lines packed by a script from the signal described below), not recorded from a board
+# After the download the board answers the handshake, but register 0 reads 00 three times:
+# not the supported variant (40 or 41). Opening gives logic16.unsupported_board.
+expect open logic16.unsupported_board
+appear blank WinUSB
+renumerate 1940
+cmd 7d55 -> aa
+cmd 810100 -> 00
+cmd 810100 -> 00
+cmd 810100 -> 00

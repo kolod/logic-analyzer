@@ -1,0 +1,6 @@
+la-recording 1 hand-written from the USB contract (the data lines packed by a script from the signal described below), not recorded from a board
+# The board is bound to the libusb0 driver, so the system refuses to open it for WinUSB access.
+# Opening gives logic16.driver_missing and the detail names the driver.
+expect open logic16.driver_missing libusb0
+appear blank libusb0
+fail-open driver_missing libusb0

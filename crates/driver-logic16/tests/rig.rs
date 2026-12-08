@@ -10,6 +10,7 @@
 //!
 //! Without `LA_RIG_PORT`, without the board, or without the `LA-RIG 2` sketch, each test prints
 //! `SKIPPED: <reason>` and passes. Every test ends with `STOP` and the analyzer idle.
+//! `LA_RIG_RECORD=<directory>` also writes the USB exchange of each test as a recording.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -21,12 +22,17 @@
 #[path = "rig/mod.rs"]
 mod support;
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use la_devices::{
     Acquisition, AcquisitionOptions, DeviceConfig, DeviceId, DeviceOptions, DeviceProvider,
     DeviceRegistry, EndReason, RegistryConfig,
 };
+
+use la_driver_logic16::Logic16Provider;
+use la_driver_logic16::recording::{RecordingBackend, Sink, recording_of};
+use la_driver_logic16::usb::SystemTimer;
 
 use support::patterns::{check_counter16, check_hold16, check_square16, check_walk16};
 use support::{Guard, RECORD_VARIABLE, Rig, skip};
@@ -41,11 +47,15 @@ struct Fixture {
     guard: Guard,
     registry: DeviceRegistry,
     id: DeviceId,
+    /// The name of the test, for the file of its recording.
+    name: &'static str,
+    /// The exchange with the board so far.
+    sink: Sink,
 }
 
 impl Fixture {
     /// `None` after printing why the test is skipped.
-    fn open() -> Option<Self> {
+    fn open(name: &'static str) -> Option<Self> {
         let mut rig = match Rig::connect() {
             Ok(rig) => rig,
             Err(reason) => {
@@ -58,15 +68,22 @@ impl Fixture {
             skip(&reason);
             return None;
         }
-        if std::env::var(RECORD_VARIABLE).is_ok() {
-            // The recording wrapper of the USB seam comes with task T028.
-            println!("{RECORD_VARIABLE} is set, but this driver does not record yet (task T028)");
-        }
+        // Every exchange goes through the recording wrapper; the file is written only when
+        // `LA_RIG_RECORD` names a directory.
+        let sink: Sink = Arc::default();
+        let backend = Arc::new(RecordingBackend::new(
+            la_driver_logic16::system_backend(),
+            Arc::clone(&sink),
+        ));
+        let provider = Arc::new(Logic16Provider::with_backend(
+            backend,
+            Arc::new(SystemTimer::new()),
+        ));
         let registry = DeviceRegistry::new(RegistryConfig {
             scan_interval: Duration::from_millis(200),
             scan_timeout: Duration::from_secs(2),
         });
-        registry.add_provider(la_driver_logic16::provider() as std::sync::Arc<dyn DeviceProvider>);
+        registry.add_provider(provider as Arc<dyn DeviceProvider>);
         // A board first seen in this run is prepared by the provider: allow for it.
         let started = Instant::now();
         let id = loop {
@@ -87,6 +104,8 @@ impl Fixture {
             guard: Guard { rig },
             registry,
             id,
+            name,
+            sink,
         })
     }
 
@@ -171,6 +190,26 @@ impl Fixture {
         Ok(samples)
     }
 
+    /// Writes the exchange of the test when `LA_RIG_RECORD` names a directory.
+    fn finish(self) {
+        let Ok(dir) = std::env::var(RECORD_VARIABLE) else {
+            return;
+        };
+        let recording = recording_of(
+            &self.sink,
+            &format!(
+                "recorded from a real board (mcupro Logic16 clone, la16fw) on the rig, test {}",
+                self.name
+            ),
+            "recorded",
+            None,
+        );
+        let path = std::path::Path::new(&dir).join(format!("{}.rec", self.name));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&path, recording.to_text()).unwrap();
+        println!("recording written to {}", path.display());
+    }
+
     fn command(&mut self, text: &str) {
         self.guard.rig.expect_ok(text).unwrap();
         // Let the pattern settle before the capture starts.
@@ -181,7 +220,7 @@ impl Fixture {
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn hold_on_each_of_the_sixteen_channels() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("hold_on_each_of_the_sixteen_channels") else {
         return;
     };
     for channel in 0..16_u16 {
@@ -191,46 +230,54 @@ fn hold_on_each_of_the_sixteen_channels() {
         check_hold16(&samples, value, 0xFFFF)
             .unwrap_or_else(|m| panic!("input {} (channel {channel}): {m}", channel + 1));
     }
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn walk_at_one_megasample_shows_every_channel_in_order() {
     // The check of the bit and channel order (research open item 2).
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("walk_at_one_megasample_shows_every_channel_in_order")
+    else {
         return;
     };
     fixture.command(&format!("WALK16 {STEP}"));
     let samples = fixture.capture(0xFFFF, MHZ, 40_000).unwrap();
     check_walk16(&samples, 0xFFFF, MHZ, STEP).unwrap();
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn counter_over_three_hundred_milliseconds_counts_up_without_skipping() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) =
+        Fixture::open("counter_over_three_hundred_milliseconds_counts_up_without_skipping")
+    else {
         return;
     };
     fixture.command(&format!("COUNTER16 {STEP}"));
     let samples = fixture.capture(0xFFFF, MHZ, 300_000).unwrap();
     check_counter16(&samples, MHZ, STEP).unwrap();
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn square_wave_at_500_khz_toggles_all_channels_together() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("square_wave_at_500_khz_toggles_all_channels_together")
+    else {
         return;
     };
     fixture.command(&format!("SQUARE16 {STEP}"));
     let samples = fixture.capture(0xFFFF, 500_000, 50_000).unwrap();
     check_square16(&samples, 0xFFFF, 500_000, STEP).unwrap();
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn the_lower_and_the_upper_eight_channels_alone() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("the_lower_and_the_upper_eight_channels_alone") else {
         return;
     };
     fixture.command(&format!("WALK16 {STEP}"));
@@ -243,12 +290,13 @@ fn the_lower_and_the_upper_eight_channels_alone() {
         let samples = fixture.capture(mask, MHZ, 2_000).unwrap();
         check_hold16(&samples, 0xA5C3, mask).unwrap_or_else(|m| panic!("{mask:#06x}: {m}"));
     }
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn every_second_channel_unpacks_with_gaps() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("every_second_channel_unpacks_with_gaps") else {
         return;
     };
     fixture.command(&format!("WALK16 {STEP}"));
@@ -256,6 +304,7 @@ fn every_second_channel_unpacks_with_gaps() {
         let samples = fixture.capture(mask, MHZ, 40_000).unwrap();
         check_walk16(&samples, mask, MHZ, STEP).unwrap_or_else(|m| panic!("{mask:#06x}: {m}"));
     }
+    fixture.finish();
 }
 
 #[test]
@@ -263,7 +312,7 @@ fn every_second_channel_unpacks_with_gaps() {
 fn three_channels_at_5_mhz_and_at_100_mhz() {
     // The rig cannot make steps much shorter than 100 µs (its loop adds about 13 µs), so the fast
     // captures use the same step and see many samples per step.
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("three_channels_at_5_mhz_and_at_100_mhz") else {
         return;
     };
     fixture.command(&format!("WALK16 {STEP}"));
@@ -272,12 +321,13 @@ fn three_channels_at_5_mhz_and_at_100_mhz() {
     fixture.command(&format!("SQUARE16 {STEP}"));
     let samples = fixture.capture(0x0007, 100 * MHZ, 3_000_000).unwrap();
     check_square16(&samples, 0x0007, 100 * MHZ, STEP).unwrap();
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn sixteen_channels_at_16_mhz_hold_their_value() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("sixteen_channels_at_16_mhz_hold_their_value") else {
         return;
     };
     for value in [0xA5C3_u16, 0x5A3C] {
@@ -285,12 +335,13 @@ fn sixteen_channels_at_16_mhz_hold_their_value() {
         let samples = fixture.capture(0xFFFF, 16 * MHZ, 1_000_000).unwrap();
         check_hold16(&samples, value, 0xFFFF).unwrap_or_else(|m| panic!("{value:04X}: {m}"));
     }
+    fixture.finish();
 }
 
 #[test]
 #[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]
 fn two_captures_in_a_row_give_the_same_structure() {
-    let Some(mut fixture) = Fixture::open() else {
+    let Some(mut fixture) = Fixture::open("two_captures_in_a_row_give_the_same_structure") else {
         return;
     };
     fixture.command(&format!("WALK16 {STEP}"));
@@ -299,4 +350,5 @@ fn two_captures_in_a_row_give_the_same_structure() {
         check_walk16(&samples, 0xFFFF, MHZ, STEP)
             .unwrap_or_else(|m| panic!("capture {round}: {m}"));
     }
+    fixture.finish();
 }
