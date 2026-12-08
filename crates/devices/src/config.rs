@@ -321,8 +321,13 @@ fn validate_around_trigger(
 /// hardware. It covers: enabled channels exist and at least one is enabled; the sample rate is
 /// supported (never rounded); the trigger kind is supported and its channel exists and is
 /// enabled; the capture length is positive, finite for devices with an on-board buffer and
-/// within the buffer depth; and the worst-case storage cost of a finite capture fits
-/// `limits.memory_budget_bytes` unless the caller accepts the risk.
+/// within the buffer depth; and, for a device with an on-board buffer, the worst-case storage
+/// cost of the capture fits `limits.memory_budget_bytes` unless the caller accepts the risk.
+///
+/// A streaming device is not refused for its worst case: storage costs memory per level
+/// change, so the worst case (every sample a change on every channel) overstates real signals
+/// by orders of magnitude, and the memory limit stops the capture while it runs, keeping what
+/// was stored.
 ///
 /// # Errors
 ///
@@ -450,8 +455,11 @@ pub fn validate(
         }
     }
 
-    // Memory budget (worst case), unless the caller accepts the risk.
-    if let (Some(length), false) = (config.capture_length, config.accept_budget_risk) {
+    // Memory budget (worst case) of a buffered device, unless the caller accepts the risk.
+    // A streaming capture is bounded by the memory limit while it runs instead.
+    if let (Some(length), Some(_), false) =
+        (config.capture_length, depth, config.accept_budget_risk)
+    {
         let budget = limits.memory_budget_bytes;
         match worst_case_bytes(length, enabled) {
             Some(cost) if cost <= budget => {}

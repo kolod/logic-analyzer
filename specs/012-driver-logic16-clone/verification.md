@@ -139,6 +139,16 @@ text only.
   The fix is in `crates/diagnostics/src/worker.rs` (the NUL is replaced), with the test
   `a_name_with_a_nul_byte_still_starts_the_worker`, so it covers every driver.
 - **Rig tests**: two cases were added to those of the plan, 16 × 16 MHz `HOLD16` and 3 × 100 MHz `SQUARE16`.
+- **The memory check before a capture (core and interface)**: preparing SC-008, the owner found that a 60-second
+  capture could not be started: the core refused it in advance because its worst case (every sample a change on
+  every channel, about 4 bytes each) was 58–68 GiB against the 1 GiB limit, while the store costs memory per change
+  and the signals of the procedure need a few megabytes. `la_devices::validate` now applies the worst-case check
+  only to a capture into a device's own buffer; a streaming capture is bounded by the memory limit while it runs (it
+  stops, keeps its data and is marked incomplete, as before). The text under **Start** that warned about it is
+  replaced by a bar of the memory limit in use (red from 90 %) with "used / limit". Tests:
+  `config_validation.rs` (the budget cases moved to the buffered device; a streaming case far over the budget is
+  valid), `capture_scenarios.rs::the_memory_limit_ends_the_capture_with_its_reason_and_keeps_the_data`, the unit
+  test of the gauge in `crates/app/src/app.rs`; `docs/user-guide.md` says so.
 - **Register map**: the board answers with the newer register map, not the one libsigrok uses for the mcupro
   board (research R3); the contract follows the board.
 

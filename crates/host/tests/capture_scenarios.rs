@@ -347,13 +347,8 @@ fn the_memory_limit_ends_the_capture_with_its_reason_and_keeps_the_data() {
     assert_eq!(shell.state().settings.memory_limit_bytes, 1_048_576);
     configure(&mut shell, 1_000_000, 4_000_000, 0xff, 9);
     edit(&mut shell, ConfigEdit::Profile(SignalProfile::Dense));
-    // The worst case does not fit the budget: a problem until the user accepts the risk.
-    assert_eq!(
-        shell.state().config_problems[0].code,
-        la_devices::error::MEMORY_BUDGET
-    );
-    assert_eq!(shell.state().config_problems[0].setting, Setting::Length);
-    edit(&mut shell, ConfigEdit::AcceptBudgetRisk(true));
+    // The worst case does not fit the budget, but the virtual device streams: nothing keeps
+    // Start from working, and the memory limit ends the capture while it runs.
     assert!(shell.state().config_problems.is_empty());
     shell.apply(Command::StartCapture);
     wait_idle(&mut shell, 30);

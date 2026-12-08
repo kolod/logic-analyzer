@@ -33,7 +33,11 @@ Set up a capture in the **Capture** view of the panel at the right edge (see bel
 
 A setting the device cannot do is explained under the settings and **Start** stays unavailable until
 it is fixed. **Start** (F5) begins; **Stop** (Shift+F5) ends a running capture early and keeps what
-was recorded. The status line shows the state, the length, the memory in use against the limit, how
+was recorded. Under **Start** a bar shows how much of the memory limit the capture uses (it turns
+red from 90 %); a capture that reaches the limit stops and keeps what it recorded. A long capture
+from a device that streams is never refused in advance: memory grows with the changes of the
+signal, not with the length, so only the limit decides. A capture into a device's own buffer
+(the RP2350B analyzer) is refused when it might not fit the limit. The status line shows the state, the length, the memory in use against the limit, how
 the capture ended, the sample rate, whether the data is simulated and whether there are unsaved
 changes. A capture that lost samples or ended with an error is shown with its data and marked as
 incomplete; it is never presented as a clean measurement.
