@@ -2522,7 +2522,7 @@ impl App {
                 .width(Fill)
                 .on_press(Message::Run(Command::StopCapture))
         };
-        let mut toolbar = column![start].spacing(4);
+        let mut toolbar = column![start, self.memory_gauge()].spacing(4);
         // "No channel is chosen" needs no message here: the channel buttons say it, and Start
         // stays unavailable.
         for problem in state
@@ -2537,6 +2537,27 @@ impl App {
             );
         }
         toolbar.into()
+    }
+
+    /// How full the memory limit of the capture is, under Start: the running capture (or the
+    /// last one, frozen at its end), else nothing used of the limit the next capture gets.
+    fn memory_gauge(&self) -> Element<'_, Message> {
+        let state = self.shell.state();
+        let (used, limit) = state
+            .progress
+            .as_ref()
+            .map_or((0, state.settings.memory_limit_bytes), |p| {
+                (p.memory_used, p.memory_limit)
+            });
+        let (fill, near_full) = memory_gauge_fill(used, limit);
+        let bar = progress_bar(0.0..=1.0, fill).girth(Length::Fixed(6.0));
+        let bar = if near_full {
+            bar.style(progress_bar::danger)
+        } else {
+            bar
+        };
+        let label = la_host::status::memory_text(self.shell.localizer(), used, limit);
+        column![bar, text(label).size(12)].spacing(2).into()
     }
 
     /// The Capture view: everything about the next capture.
@@ -3971,6 +3992,37 @@ fn describe(accelerator: Accelerator) -> String {
     }
     text.push_str(accelerator.key);
     text
+}
+
+/// The share of the memory limit at which the gauge under Start turns red.
+const MEMORY_GAUGE_WARN: f64 = 0.9;
+
+/// How full the memory gauge is (0 to 1) and whether it is near the limit. A limit of zero
+/// counts as full.
+#[allow(clippy::cast_precision_loss)]
+fn memory_gauge_fill(used: u64, limit: u64) -> (f32, bool) {
+    let share = if limit == 0 {
+        1.0
+    } else {
+        (used as f64 / limit as f64).clamp(0.0, 1.0)
+    };
+    (share as f32, share >= MEMORY_GAUGE_WARN)
+}
+
+#[cfg(test)]
+mod memory_gauge_tests {
+    use super::memory_gauge_fill;
+
+    #[test]
+    fn the_gauge_follows_the_share_of_the_limit_and_turns_red_near_it() {
+        assert_eq!(memory_gauge_fill(0, 1 << 30), (0.0, false));
+        assert_eq!(memory_gauge_fill(1 << 29, 1 << 30), (0.5, false));
+        assert_eq!(memory_gauge_fill(9 << 20, 10 << 20), (0.9, true));
+        assert_eq!(memory_gauge_fill(1 << 30, 1 << 30), (1.0, true));
+        // Over the limit (the last chunk) and a limit of zero are full, never past it.
+        assert_eq!(memory_gauge_fill(u64::MAX, 1 << 20), (1.0, true));
+        assert_eq!(memory_gauge_fill(5, 0), (1.0, true));
+    }
 }
 
 #[cfg(test)]
