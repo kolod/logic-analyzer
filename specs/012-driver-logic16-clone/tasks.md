@@ -312,15 +312,19 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
 
 ### Tests for User Story 4 (write first; they must fail)
 
-- [ ] T025 [P] [US4] `crates/driver-logic16/tests/recordings.rs`: the text format (header with version and origin; steps
+- [X] T025 [P] [US4] `crates/driver-logic16/tests/recordings.rs`: the text format (header with version and origin; steps
   as in WeAct plus `cmd <plain hex> -> <plain hex|none>` lines) round-trips; typed errors, never panics, for unknown
   steps, bad or odd hex, a missing header, an unknown version, a 1 MB line, 100,000 steps (limit), non-UTF-8; a
   property test (constitution III): 1,000 random valid recordings from a fixed-seed LCG (random steps, random plain
   command and reply bytes, random chunks) write then parse to the same steps.
-- [ ] T026 [P] [US4] `crates/driver-logic16/tests/replay.rs`: each file of `tests/recordings/` replays to the outcome in its
+  Done: the line limit is 1,000,000 bytes (the largest transfer, 375,296 bytes, fits) and the step limit 100,000.
+- [X] T026 [P] [US4] `crates/driver-logic16/tests/replay.rs`: each file of `tests/recordings/` replays to the outcome in its
   header: a blank board prepared and a 16 × 1 MHz capture of 100,000 samples equal to the described signal; 3 × 100 MHz;
   a stream that stops (balanced books, `logic16.stream_stopped`); an unplug mid-stream; an unsupported board (register 0
   `00`); a board without WinUSB; a held board.
+  Done: every `cmd` line of a file is also a command the driver must send, in the order of the file, so the hand-written
+  files check the command sequence of the contract; three mutations of `protocol.rs` (the high mask, the idle command,
+  the order of MODE and divisor) were each caught.
 - [X] T027 [P] [US4] `crates/driver-logic16/tests/rig/patterns.rs` (unit tests always run): pure checkers over a capture of
   16-bit words, a rate and a step: `check_walk16`, `check_counter16`, `check_hold16`, `check_square16`, with the tolerance of
   the rig contract and the rule that drops runs shorter than two samples; synthetic captures: correct ones pass; a missing
@@ -329,11 +333,15 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
 
 ### Implementation for User Story 4
 
-- [ ] T028 [US4] `crates/driver-logic16/src/recording.rs` (and `testing.rs`): parser/writer of T025, script construction
+- [X] T028 [US4] `crates/driver-logic16/src/recording.rs` (and `testing.rs`): parser/writer of T025, script construction
   from a recording, and `RecordingUsb`, a wrapper that writes the real exchange (commands decrypted) when
   `LA_RIG_RECORD=<dir>` is set. T025 passes.
-- [ ] T029 [US4] `crates/driver-logic16/tests/recordings/*.rec` for the scenarios of T026, **hand-written from the USB
+  Done: the wrapper is `RecordingBackend` (as in WeAct; the firmware download is not recorded). With `LA_RIG_RECORD` the
+  nine rig tests wrote their exchange on the real board (2026-12-08); its commands equal the sequence of the contract.
+- [X] T029 [US4] `crates/driver-logic16/tests/recordings/*.rec` for the scenarios of T026, **hand-written from the USB
   contract**, each header saying so and naming the signal and outcome in words. T026 passes.
+  Done: eight hand-written files (the data lines packed by a script from the described signal, written from the
+  contract, not from the driver) and one recorded on the rig, `rig-walk-1mhz.rec`, as in WeAct.
 - [X] T030 [P] [US4] The sketch `rig/arduino-nano/la_rig/la_rig.ino` and `rig/arduino-nano/README.md` per the rig contract:
   D10–D13 and A0–A3 as outputs; the 16-bit write order PORTD, PORTB, PORTC; `HOLD16`, `WALK16`, `COUNTER16`, `SQUARE16`;
   `STOP` clears sixteen pins; 8-bit commands leave the upper eight low; the LCD modes unchanged; greeting and `HELLO` answer
@@ -351,8 +359,8 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
   (so preparation runs); every test ends with `STOP` and the analyzer idle; `LA_RIG_RECORD` writes the exchange.
   Done (2026-12-08): all nine pass on the real board through `provider()` and the engine, also 16 × 16 MHz `HOLD16` and
   3 × 100 MHz `SQUARE16`, which were added. Deviation: the 5 MHz capture uses a 100 µs step, not 20 µs: the Nano's loop
-  adds about 13 µs to a step, so a 20 µs step is about 32 µs and outside the −20 %/+25 % tolerance. `LA_RIG_RECORD` only
-  prints a note until the recording wrapper of T028 exists.
+  adds about 13 µs to a step, so a 20 µs step is about 32 µs and outside the −20 %/+25 % tolerance. `LA_RIG_RECORD` writes the
+  exchange since T028.
 - [ ] T033 [US4] `docs/drivers/logic16-verification.md` on the model of `docs/drivers/weact-verification.md`: setup
   (the sixteen-input rig, or a known source), numbered steps with the expected result: list; preparation within a few
   seconds after a cold plug; 16 × 1 MHz, 16 × 16 MHz, 9 × 32 MHz, 3 × 100 MHz (with a source that reaches it); the walk on
