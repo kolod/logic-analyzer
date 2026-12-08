@@ -63,19 +63,29 @@ impl Unpacker {
         Ok(out.len().saturating_sub(before))
     }
 
-    /// Appends the 16 samples of the complete round.
+    /// Appends the 16 samples of the complete round: sixteen zero samples, then every set bit of
+    /// every word is set in its sample (bit 15 of a word is the first sample). The work follows
+    /// the set bits, not channels × samples.
     fn emit_round(&self, out: &mut Vec<u32>) {
-        for k in 0..SAMPLES_PER_WORD {
-            let shift = (SAMPLES_PER_WORD - 1).saturating_sub(k);
-            let sample = self
-                .channels
-                .iter()
-                .zip(&self.round)
-                .filter(|(_, word)| word.checked_shr(shift).unwrap_or(0) & 1 == 1)
-                .fold(0_u32, |acc, (channel, _)| {
-                    acc | 1_u32.checked_shl(u32::from(*channel)).unwrap_or(0)
-                });
-            out.push(sample);
+        let base = out.len();
+        out.resize(base.saturating_add(SAMPLES_PER_WORD as usize), 0);
+        let Some(samples) = out.get_mut(base..) else {
+            return;
+        };
+        for (channel, word) in self.channels.iter().zip(&self.round) {
+            let bit = 1_u32.checked_shl(u32::from(*channel)).unwrap_or(0);
+            let mut rest = *word;
+            while rest != 0 {
+                let position = (SAMPLES_PER_WORD - 1).saturating_sub(rest.trailing_zeros());
+                if let Some(sample) = usize::try_from(position)
+                    .ok()
+                    .and_then(|k| samples.get_mut(k))
+                {
+                    *sample |= bit;
+                }
+                // Clear the lowest set bit.
+                rest &= rest.wrapping_sub(1);
+            }
         }
     }
 }

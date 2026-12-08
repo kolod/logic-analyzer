@@ -421,34 +421,46 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T038 [P] `crates/driver-logic16/tests/random_scripts.rs`: 10,000 random scripts (fixed seed) through `scan`, `open`,
+- [X] T038 [P] `crates/driver-logic16/tests/random_scripts.rs`: 10,000 random scripts (fixed seed) through `scan`, `open`,
   `start`, `read`, `stop`: nothing panics outside contained workers, books balance, no board listed twice, every run ends
   released (as in WeAct).
-- [ ] T039 [P] `crates/driver-logic16/benches/unpack.rs` (`harness = false`, as `crates/devices/benches/`) with a
+  Done: one run opens the board about 6,440 times and runs about 4,848 captures (about 16 s); the script waits for the
+  background preparation (up to 200 rescans) before it opens.
+- [X] T039 [P] `crates/driver-logic16/benches/unpack.rs` (`harness = false`, as `crates/devices/benches/`) with a
   `baseline.json`: unpacking 16 channels and 3 channels; the measured rate is at least twice 37.5 MB/s on the CI machine;
   record the numbers in `verification.md`.
-- [ ] T040 Mutation checks for tests that passed at once (one cipher step, one rate-table row, the 300 MHz limit edge, the
+  Done: four cases (16 and 3 channels, random and all ones); baseline 196–249 MB/s on the maintainer's machine; the first
+  unpacker gave only 41–43 MB/s and was rewritten (`emit_round`); a step in `bench.yml` runs it and uploads the JSON.
+- [X] T040 Mutation checks for tests that passed at once (one cipher step, one rate-table row, the 300 MHz limit edge, the
   bit-15-first order, the split round, the register-0 mask, "prepared in this run", the silence limit, the `Lost`
   arithmetic with a partial round, the 5 s renumeration limit): break, see a test fail, restore; record in
   `specs/012-driver-logic16-clone/verification.md`.
-- [ ] T041 Localization review: ten codes in six languages with advice (`cargo test -p la-i18n`, the host error-code test);
+  Done: all ten mutations caught; the tests that caught each are in `verification.md`.
+- [X] T041 Localization review: ten codes in six languages with advice (`cargo test -p la-i18n`, the host error-code test);
   list in `verification.md` the messages most likely to be long or odd in Japanese and German; the device name is not
   translated.
-- [ ] T042 Principle I, XII and licence review: no `unwrap`/`expect`/indexing/unchecked arithmetic/`unsafe` (clippy
+  Done: both test runs pass; `stream_stopped` and `unsupported_board` are the ones to read first; the proper name
+  "mcupro Logic16" is never translated, the word "clone" is (recorded in `verification.md`).
+- [X] T042 Principle I, XII and licence review: no `unwrap`/`expect`/indexing/unchecked arithmetic/`unsafe` (clippy
   `-D warnings`), `cargo +1.85 check -p la-driver-logic16 --all-targets`; every parser of device data has hostile tests
   (T006, T023, T025); the third-party table of `plan.md` matches `docs/third-party-notices.md`, `firmware/SOURCE.md` and
   `packaging/debian/copyright`; `git ls-files` shows no Saleae file, no `.logicdata`, no `.pcapng`, no extracted firmware.
+  Done: all clean; the only firmware files are the la16fw build and the WeAct fx2lafw image.
 - [ ] T043 Verification on the real board (**needs the owner**): quickstart sections 2–4 (the board is on WinUSB through
   Saleae's INF; wire the sixteen inputs and load the `LA-RIG 2` sketch); settle open item 2 (bit and channel order) and
   the remaining **[verify]** items; correct the contracts if the board disagrees; add real recordings (`LA_RIG_RECORD`)
   next to the hand-written ones after review; run the WeAct rig tests with the new sketch; run the manual procedure of
   T033 on both systems as far as the owner's machines allow, with the record template.
-- [ ] T044 `specs/012-driver-logic16-clone/verification.md`: traceability of every FR and SC to its tests; SC-001, SC-008,
+- [X] T044 `specs/012-driver-logic16-clone/verification.md`: traceability of every FR and SC to its tests; SC-001, SC-008,
   SC-009, SC-011 measured or left to a person with the record of T043; mutation checks (T040); benchmark (T039);
   deviations from the plan; what is left to a person.
+  Done: written; the traceability found no test of FR-016 in this crate, so
+  `a_second_start_while_capturing_is_refused_and_stopping_twice_is_harmless` was added to `acquisition.rs`.
 - [ ] T045 Run quickstart sections 1 and 5 (and 2–4 where T043 was done), `cargo fmt --check`, `cargo clippy --workspace
   --all-targets -- -D warnings`, `cargo test --workspace`, and the pull request's CI on both systems; merge only when
   green, without `--admin`, and only when the owner asks.
+  Local part done (2026-12-08): fmt, clippy and the whole workspace test run pass on Windows; section 5 and the pull
+  request's CI are still to do.
 
 ---
 
