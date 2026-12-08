@@ -92,7 +92,7 @@ No sample data in any error or log. Run `cargo fmt` before the next edit. Python
 
 ## Phase 2: Foundational (blocks every story)
 
-- [ ] T004 **Needs the owner at the board** (research open item 1; do it as soon as T002 exists, before US2): with the
+- [X] T004 **Needs the owner at the board** (research open item 1; do it as soon as T002 exists, before US2): with the
   board unplugged and plugged in (cold start) and no other program open, use a throw-away probe outside the repository
   (the owner may reuse the planning probe) to download `firmware/la16fw-fx2.fw`, then run the capture sequence of the USB
   contract **without priming** for 16 channels at 1 MHz and 3 channels at 100 MHz. If data streams at the expected rate,
@@ -315,7 +315,7 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
   header: a blank board prepared and a 16 × 1 MHz capture of 100,000 samples equal to the described signal; 3 × 100 MHz;
   a stream that stops (balanced books, `logic16.stream_stopped`); an unplug mid-stream; an unsupported board (register 0
   `00`); a board without WinUSB; a held board.
-- [ ] T027 [P] [US4] `crates/driver-logic16/tests/rig/patterns.rs` (unit tests always run): pure checkers over a capture of
+- [X] T027 [P] [US4] `crates/driver-logic16/tests/rig/patterns.rs` (unit tests always run): pure checkers over a capture of
   16-bit words, a rate and a step: `check_walk16`, `check_counter16`, `check_hold16`, `check_square16`, with the tolerance of
   the rig contract and the rule that drops runs shorter than two samples; synthetic captures: correct ones pass; a missing
   channel, a swapped pair of channels, a skipped counter value, a stuck bit, 2× run lengths, an empty capture fail with a
@@ -328,21 +328,25 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
   `LA_RIG_RECORD=<dir>` is set. T025 passes.
 - [ ] T029 [US4] `crates/driver-logic16/tests/recordings/*.rec` for the scenarios of T026, **hand-written from the USB
   contract**, each header saying so and naming the signal and outcome in words. T026 passes.
-- [ ] T030 [P] [US4] The sketch `rig/arduino-nano/la_rig/la_rig.ino` and `rig/arduino-nano/README.md` per the rig contract:
+- [X] T030 [P] [US4] The sketch `rig/arduino-nano/la_rig/la_rig.ino` and `rig/arduino-nano/README.md` per the rig contract:
   D10–D13 and A0–A3 as outputs; the 16-bit write order PORTD, PORTB, PORTC; `HOLD16`, `WALK16`, `COUNTER16`, `SQUARE16`;
   `STOP` clears sixteen pins; 8-bit commands leave the upper eight low; the LCD modes unchanged; greeting and `HELLO` answer
   `LA-RIG 2`. README: the sixteen-input wiring table (with D13 = the Nano's LED), the common ground, the new commands, that
   both analyzers can be wired at once.
-- [ ] T031 [US4] `crates/driver-weact/tests/rig/mod.rs` and `tests/rig/patterns.rs`: accept the greeting `LA-RIG 1` **or**
+- [X] T031 [US4] `crates/driver-weact/tests/rig/mod.rs` and `tests/rig/patterns.rs`: accept the greeting `LA-RIG 1` **or**
   `LA-RIG 2` (and the error text names both); add the case to the unit test of `parse_answer`. This is the only change in
   the WeAct crate; `cargo test -p la-driver-weact` stays green.
-- [ ] T032 [US4] `crates/driver-logic16/tests/rig/mod.rs` (as in WeAct: `LA_RIG_PORT`, 115200, greeting `LA-RIG 2` within 5 s,
+- [X] T032 [US4] `crates/driver-logic16/tests/rig/mod.rs` (as in WeAct: `LA_RIG_PORT`, 115200, greeting `LA-RIG 2` within 5 s,
   an `LA-RIG 1` greeting skips with "the sketch must be updated", a `STOP` guard, the skip rule) and
   `crates/driver-logic16/tests/rig.rs`, all `#[ignore = "needs the rig: set LA_RIG_PORT and run with --ignored"]`:
   `HOLD16` on each channel; `WALK16` at 1 MHz, step 100 µs, 16 channels (the bit- and channel-order check of open item 2);
   `COUNTER16` at 1 MHz over 300 ms; `SQUARE16` at 500 kHz; channels 0–7 only and 8–15 only; every second channel; 3
   channels at 5 MHz with a 20 µs step; two captures in a row alike; every capture through `provider()` and the engine
   (so preparation runs); every test ends with `STOP` and the analyzer idle; `LA_RIG_RECORD` writes the exchange.
+  Done (2026-12-08): all nine pass on the real board through `provider()` and the engine, also 16 × 16 MHz `HOLD16` and
+  3 × 100 MHz `SQUARE16`, which were added. Deviation: the 5 MHz capture uses a 100 µs step, not 20 µs: the Nano's loop
+  adds about 13 µs to a step, so a 20 µs step is about 32 µs and outside the −20 %/+25 % tolerance. `LA_RIG_RECORD` only
+  prints a note until the recording wrapper of T028 exists.
 - [ ] T033 [US4] `docs/drivers/logic16-verification.md` on the model of `docs/drivers/weact-verification.md`: setup
   (the sixteen-input rig, or a known source), numbered steps with the expected result: list; preparation within a few
   seconds after a cold plug; 16 × 1 MHz, 16 × 16 MHz, 9 × 32 MHz, 3 × 100 MHz (with a source that reaches it); the walk on

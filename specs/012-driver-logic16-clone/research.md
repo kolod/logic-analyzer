@@ -171,6 +171,9 @@ firmware's default (off); a later change may add a "ready" heartbeat with `0x7A`
 the vendor software (the board was not power-cycled; the maintainer was away). The vendor exchange that was recorded
 did not include a start-up.
 
+**Settled (T004, 2026-12-08)**: after a cold power-up the board streams correct data at 16 × 16 MHz and 3 × 100 MHz with
+no priming (open item 1). The driver does not prime; the priming sequence above stays here only as a record.
+
 ## R10. USB library and the seam
 
 **Decision**: `nusb` 0.2 (already in the workspace for the WeAct driver), through a seam of the new crate's own:
@@ -251,9 +254,24 @@ can make one come late, so the tests show the shift without the drain and none w
 1. **Priming after a cold power-up**: with the board unplugged and plugged in, load `la16fw`, capture without priming;
    if no data streams, implement R9's priming and record the observed vendor start-up (a USBPcap capture of Saleae Logic
    starting with a freshly plugged board, kept outside the repository) in the contract. Needs the maintainer at the
-   board.
-2. **Bit order and channel mapping on live signals**: with the rig wired, `WALK16` must reach channel `i` as input
-   `i + 1`, and a 1 MHz capture of a 100 µs step must show about 100 samples per step (R6).
+   board. **Partly settled (2026-12-08)**: the board, re-plugged by the maintainer while wiring the rig, was found blank
+   (no strings, so the FX2 had lost its RAM); la16fw was loaded (back after about 1.9 s, `bcdDevice` `0000`), the
+   handshake answered `AA`, register 0 read `0x41`, and 16-channel 1 MHz captures streamed correct data with no
+   priming. **Settled (T004, 2026-12-08, 20:40–20:55)**: the maintainer re-plugged the board; the planning probe found
+   it blank (nusb reported no product string), loaded la16fw (back after 1.94 s, `bcdDevice` `0000`, product "Logic 16"
+   afterwards), the handshake answered `AA`, register 0 read `0x40`, and with no priming the captures of the USB contract
+   streamed at exactly their rates: 16 × 16 MHz 31.99 MB/s (32.0 expected), 16 × 1 MHz 2.00 MB/s, 3 × 100 MHz 37.49 MB/s
+   (37.5). With the rig: `HOLD16 A5C3` and `HOLD16 5A3C` gave that value on every one of 4,700,512 samples of a
+   16 × 16 MHz capture; `SQUARE16 20` on 3 × 100 MHz gave 30,023,680 samples of 0 and 7 only, in 9,240 runs of 3,229
+   to 3,872 samples (the Nano's step is about 32 µs at that setting), so nothing was lost at the highest rate. Priming
+   is not needed; R9's priming is not implemented and no priming task is added.
+2. **Bit order and channel mapping on live signals**: settled on the real board (2026-12-08, the planning probe with
+   the `LA-RIG 2` sketch on the Nano, la16fw loaded by the probe): `HOLD16` of each single bit `1 << i` gave exactly that
+   value on all 64,536 samples of a 16-channel 1 MHz capture, for every `i` in 0..15 (input `i + 1` is channel `i`, bit
+   15 of a word is the first sample); a `WALK16 100` capture at 1 MHz gave 1,793 runs, all one-hot, in the order of the
+   walk, 112 to 119 samples long (the Nano's step is about 113 µs, within the −20 %/+25 % of the rig contract), after
+   dropping 35 one-sample runs: the intermediate value of the three-port write (`8000`→`8001`→`0001`,
+   `0020`→`0000`→`0040`, `0800`→`0000`→`1000`), which the rig contract foresees.
 3. **SHA-256 of the shipped image**: settled (T002, 2026-12-08):
    `6875bdcc8896fa9d47a5c1f7c0a6ff55ae275c1f3d1caebbac608c28dd6415eb`, 16,312 bytes, recorded in `firmware/SOURCE.md`;
    the build is reproducible with SDCC 4.5.0. fx2lib ships the LGPL v3 text while its headers grant "2.1 or any later
