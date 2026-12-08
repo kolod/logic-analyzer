@@ -222,6 +222,46 @@ fn an_open_ended_capture_stops_promptly_and_a_second_one_works() {
 }
 
 #[test]
+fn a_second_start_while_capturing_is_refused_and_stopping_twice_is_harmless() {
+    let (usb, key, provider) = one_ready_board();
+    usb.script_capture(
+        &key,
+        Capture::endless(hand_packed(&signal(4_096, 6, 9), 0xFFFF)),
+    );
+    let registry = registry_with(provider, &key);
+    let id = key.device_id();
+    let first = registry
+        .start(&id, config(0xFFFF, MHZ, None), options())
+        .unwrap();
+    assert!(wait_until(Duration::from_secs(10), || first
+        .progress()
+        .samples_captured
+        > 0));
+    let commands_before = usb.written().len();
+    let error = registry
+        .start(&id, config(0x0007, MHZ, Some(1_000)), options())
+        .err()
+        .unwrap();
+    assert_eq!(error.code(), "device.busy");
+    assert_eq!(
+        usb.written().len(),
+        commands_before,
+        "a refused start sends nothing to the board"
+    );
+    first.stop();
+    first.stop();
+    assert_eq!(outcome(&first).end, EndReason::Stopped);
+    first.stop();
+    let stops = usb
+        .written()
+        .iter()
+        .filter(|command| command.as_slice() == [0x02])
+        .count();
+    // One `02` before the setup of the capture and one to stop it; repeated stops add none.
+    assert_eq!(stops, 2, "{:?}", usb.written());
+}
+
+#[test]
 fn a_configuration_the_core_rejects_never_reaches_the_board() {
     let (usb, key, provider) = one_ready_board();
     let registry = registry_with(provider, &key);
