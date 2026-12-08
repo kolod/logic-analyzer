@@ -25,3 +25,12 @@ it by itself, and a board that was used with another tool is usually bound to li
 which the application cannot use (it reports `weact.driver_missing` and names the driver it found).
 The user installs WinUSB once with Zadig; the steps are in `docs/drivers/weact.md`. The application
 and the installer install nothing for it. A later feature may ship an INF that binds WinUSB to this identity.
+
+## mcupro Logic16 clone
+
+The analyzer (USB `21A9 1001`, the ID of the original Logic16, which the clone copies) is opened through the
+**WinUSB** driver as well. A board that was used with the vendor's software on the same computer is usually bound to
+WinUSB already, by the driver package of that software; otherwise the user installs WinUSB once with Zadig, and a board
+bound to another driver is reported with `logic16.driver_missing`, naming the driver. The steps are in
+`docs/drivers/logic16.md`. The application and the installer install nothing for it and use nothing of the vendor's
+software.

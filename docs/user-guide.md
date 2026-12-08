@@ -26,7 +26,7 @@ Set up a capture in the **Capture** view of the panel at the right edge (see bel
 
 | Control | Meaning |
 |---------|---------|
-| Sample rate (Hz) | samples per second. A device that can run only certain rates (the WeAct LogicAnalyzer) shows a drop-down list of exactly those rates; the virtual device takes any number |
+| Sample rate (Hz) | samples per second. A device that can run only certain rates (the WeAct LogicAnalyzer, the mcupro Logic16 clone) shows a drop-down list of exactly those rates; the virtual device takes any number |
 | Length (seconds) | when the capture stops by itself; type seconds such as `2.5` or `0.001` (a point or a comma, whatever the language; at most nine digits after it) and the number of samples is shown beside it. Changing the sample rate keeps the seconds and recalculates the samples |
 | Seed | the simulated device repeats exactly the same signal for the same seed; empty means random |
 | Signal | how busy the simulated signal is: Sparse, Normal or Dense |
@@ -47,6 +47,18 @@ stream stopped, the computer could not take the data fast enough: the capture is
 incomplete; use a lower sample rate and plug the board directly into the computer. How to give the
 program access (WinUSB on Windows, a udev rule on Debian) and what each message means is in
 `docs/drivers/weact.md`.
+
+### mcupro Logic16 clone
+
+A plugged-in mcupro Logic16 clone (a 16-channel clone of the Logic16) appears in the **Device** list as **mcupro
+Logic16 clone**. Every time the application first sees it, it loads its firmware into the board, which takes about two
+seconds; until then a start says the board is being prepared. The board's LED stays off, which is normal. It has 16
+channels, rates from 500 kHz to 100 MHz and no trigger, but the enabled channels times the rate may be at most 300 MHz:
+all sixteen channels go up to 16 MHz, three channels up to 100 MHz; a setting above the limit is refused with the
+highest rate for that number of channels. Like the WeAct board it has no memory, so a capture that ends early with a
+message that the stream stopped is kept and marked incomplete; enable fewer channels, use a lower rate or plug the
+board directly into the computer. Access (WinUSB on Windows, a udev rule on Debian), the input levels and what each
+message means are in `docs/drivers/logic16.md`.
 
 While a capture runs, **Capture → Follow latest data** (F6) keeps the newest data in view; moving
 the view by hand turns it off.
@@ -528,5 +540,5 @@ Every menu entry shows its shortcut, and every command can be reached from the k
 
 Each driver has its own page in `docs/drivers/`: how to give your user access to the device (a udev
 rule on Debian, a driver on Windows) and how to connect it. So far: the WeAct LogicAnalyzer V1
-(`docs/drivers/weact.md`). The drivers for the Raspberry Pi Pico and the Logic16 clone arrive in later
-features.
+(`docs/drivers/weact.md`) and the mcupro Logic16 clone (`docs/drivers/logic16.md`). The driver for the Raspberry Pi
+Pico arrives in a later feature.
