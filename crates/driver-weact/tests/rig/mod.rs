@@ -55,7 +55,8 @@ impl Rig {
         let mut asked = false;
         while started.elapsed() < GREETING_WAIT {
             if let Some(line) = self.read_line(Duration::from_millis(300))? {
-                if matches!(parse_answer(&line), Ok(Answer::Greeting(1))) {
+                // Version 2 adds sixteen-pin commands and keeps every 8-bit one (spec 012).
+                if matches!(parse_answer(&line), Ok(Answer::Greeting(1 | 2))) {
                     return Ok(());
                 }
             } else if !asked && started.elapsed() > Duration::from_secs(2) {
@@ -63,7 +64,7 @@ impl Rig {
                 let _ = self.port.write_all(b"HELLO\n");
             }
         }
-        Err("the rig did not greet with `LA-RIG 1` within 5 s".to_owned())
+        Err("the rig did not greet with `LA-RIG 1` or `LA-RIG 2` within 5 s".to_owned())
     }
 
     /// Reads one line (without its end), or `None` when nothing complete came within `wait`.
