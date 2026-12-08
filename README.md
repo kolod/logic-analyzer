@@ -16,7 +16,8 @@ window, signal view, markers, channels, saving and opening, settings and six lan
 decoder framework (`la-decoders`: decoders as resumable state machines run in the background, an
 indexed annotation store, lanes and overlays on the signals, stacking, fault isolation, a generator
 for the virtual device and the sample decoder "Clocked bits") exist so far. You can run the application and try it with the simulated device, or with the
-[WeAct LogicAnalyzer V1](docs/drivers/weact.md) (8 channels, up to 24 MHz); other hardware drivers
+[WeAct LogicAnalyzer V1](docs/drivers/weact.md) (8 channels, up to 24 MHz) or the
+[mcupro Logic16 clone](docs/drivers/logic16.md) (16 channels, up to 100 MHz, channels × rate up to 300 MHz); other hardware drivers
 arrive in later features. See the [user guide](docs/user-guide.md), the
 [host API](docs/host-api.md), the [decoder API](docs/decoder-api.md) and [roadmap.md](roadmap.md).
 
@@ -64,8 +65,9 @@ Japanese or Ukrainian, and in English otherwise.
   /DIR="<folder>" /LOG="<file>"`; the exit codes are in
   [the installer contract](specs/022-windows-installer/contracts/installer-cli.md).
 - **The installer is not signed**, so Windows SmartScreen may warn the first time: choose *More info* → *Run anyway*.
-- **A device needs its driver**: the installer does not install USB drivers. The WeAct LogicAnalyzer V1 needs WinUSB,
-  installed once with Zadig; the steps are in [docs/drivers/weact.md](docs/drivers/weact.md). The simulated device needs
+- **A device needs its driver**: the installer does not install USB drivers. The WeAct LogicAnalyzer V1 and the mcupro Logic16
+  clone need WinUSB, installed once with Zadig; the steps are in [docs/drivers/weact.md](docs/drivers/weact.md) and
+  [docs/drivers/logic16.md](docs/drivers/logic16.md). The simulated device needs
   nothing.
 
 ## Installing on Debian
@@ -81,7 +83,8 @@ sudo apt install ./logic-analyzer_<version>_amd64.deb
 (`logic-analyzer FILE…` opens session files, each in a tab of its own). `.lasession` files show as Logic Analyzer
 sessions with their icon and open with the program by a double click, in the window that is already open if there is
 one.
-The package also installs the access rule for the WeAct LogicAnalyzer V1, so the user who is logged in opens the board
+The package also installs the access rules for the WeAct LogicAnalyzer V1 and the mcupro Logic16 clone, so the user who
+is logged in opens the board
 without `sudo`; if the board was already plugged in, unplug it and plug it in once more.
 
 - **Upgrading and reinstalling**: install the newer file (or the same one again) the same way; it replaces the program

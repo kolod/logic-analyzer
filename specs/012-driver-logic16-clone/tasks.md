@@ -361,7 +361,7 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
   3 × 100 MHz `SQUARE16`, which were added. Deviation: the 5 MHz capture uses a 100 µs step, not 20 µs: the Nano's loop
   adds about 13 µs to a step, so a 20 µs step is about 32 µs and outside the −20 %/+25 % tolerance. `LA_RIG_RECORD` writes the
   exchange since T028.
-- [ ] T033 [US4] `docs/drivers/logic16-verification.md` on the model of `docs/drivers/weact-verification.md`: setup
+- [X] T033 [US4] `docs/drivers/logic16-verification.md` on the model of `docs/drivers/weact-verification.md`: setup
   (the sixteen-input rig, or a known source), numbered steps with the expected result: list; preparation within a few
   seconds after a cold plug; 16 × 1 MHz, 16 × 16 MHz, 9 × 32 MHz, 3 × 100 MHz (with a source that reaches it); the walk on
   all sixteen channels; a configuration above the limit refused with the advice; on a direct USB 2.0 port, a
@@ -385,7 +385,7 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
 
 ### Tests for User Story 5 (write first; they must fail)
 
-- [ ] T034 [P] [US5] `crates/driver-logic16/tests/docs.rs`, as in WeAct `tests/docs.rs`: `docs/drivers/logic16.md` mentions
+- [X] T034 [P] [US5] `crates/driver-logic16/tests/docs.rs`, as in WeAct `tests/docs.rs`: `docs/drivers/logic16.md` mentions
   every `logic16.*` code of `error.rs` and every `device.*` code the driver returns, WinUSB, Zadig, `udev`, `5 s`,
   `LED`, `300 MHz`,
   `100 MHz`, `16 MHz`, `1.5 V`, `6 V`, `no trigger`, `GPL`, `la16fw`; `packaging/linux/60-logic-analyzer-logic16.rules`
@@ -394,7 +394,7 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
 
 ### Implementation for User Story 5
 
-- [ ] T035 [US5] `docs/drivers/logic16.md` (English): what the board is (a clone of the Logic16; the name only identifies
+- [X] T035 [US5] `docs/drivers/logic16.md` (English): what the board is (a clone of the Logic16; the name only identifies
   it), the variants (the Actel one is checked; others are refused with `logic16.unsupported_board` if they answer
   differently), limits (16 channels, the rate list, channels × rate ≤ 300 MHz with the table, inputs −0.9 V to 6 V, fixed
   threshold about 1.5 V, no trigger, no memory so a slow USB path ends the capture, hubs and docking stations), access on
@@ -404,13 +404,14 @@ without them they are skipped with a reason; the WeAct rig tests still pass.
   FR-012), the light of the board (with the application's firmware the LED stays off; that is normal and not a fault;
   FR-030), the errors and what to do, the firmware (la16fw, GPL-2.0-or-later, built from source, shipped, nothing
   downloaded or read from other software), a link to the verification procedure. T034 passes for it.
-- [ ] T036 [US5] Device access packaging: `packaging/linux/60-logic-analyzer-logic16.rules` (as the WeAct rule, for
+- [X] T036 [US5] Device access packaging: `packaging/linux/60-logic-analyzer-logic16.rules` (as the WeAct rule, for
   `21a9`/`1001`, with a comment that the ID is shared with the original Logic16); install it in `scripts/build-deb.sh`,
   check it in `scripts/check-package.sh` (mode and `udevadm verify`), list it and `crates/driver-logic16/firmware/SOURCE.md`
   in `crates/app/tests/debian_package.rs`, add the lintian override line and a `packaging/debian/copyright` paragraph for
   the firmware (GPL-2.0+, fx2lib LGPL-2.1+), and a Logic16 section in `packaging/windows/README.md`. T034 passes;
   `cargo test -p la-app` passes.
-- [ ] T037 [P] [US5] `docs/user-guide.md` (a short "mcupro Logic16 clone" subsection under the devices: it appears in the
+  Done: also `packaging/debian/postinst` triggers the rule for `21a9:1001`; the lintian override has its comment.
+- [X] T037 [P] [US5] `docs/user-guide.md` (a short "mcupro Logic16 clone" subsection under the devices: it appears in the
   list, first connection, the channel limit, a pointer to `docs/drivers/logic16.md`) and `README.md` (supported devices,
   if listed). `roadmap.md` is updated only when the pull request is merged.
 
