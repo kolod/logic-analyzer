@@ -18,8 +18,6 @@ pub struct StatusLine {
     pub elapsed: Option<String>,
     /// How many samples the capture holds ("21 samples").
     pub samples: Option<String>,
-    /// Memory in use over the limit ("30.5 MiB / 1 GiB").
-    pub memory: Option<String>,
     /// How the last capture ended.
     pub end_reason: Option<String>,
     /// The sample rate of the capture ("1 kHz").
@@ -91,10 +89,6 @@ pub fn status_line(state: &State, localizer: &Localizer) -> StatusLine {
             .as_ref()
             .map(|p| localizer.format_duration(p.elapsed_ms as f64 / 1000.0)),
         samples: capture.map(|c| samples_text(localizer, c.snapshot.length())),
-        memory: state
-            .progress
-            .as_ref()
-            .map(|p| memory_text(localizer, p.memory_used, p.memory_limit)),
         end_reason: capture
             .and_then(|c| c.end)
             .map(|end| text(&end_reason_key(end))),

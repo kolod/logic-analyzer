@@ -56,7 +56,6 @@ fn an_idle_shell_has_only_the_activity() {
     assert_eq!(line.activity, "Idle");
     assert_eq!(line.samples, None);
     assert_eq!(line.end_reason, None);
-    assert_eq!(line.memory, None);
     assert!(!line.simulated && !line.incomplete && !line.unsaved);
 }
 
@@ -115,7 +114,6 @@ fn a_finished_capture_shows_samples_end_reason_rate_and_flags() {
     assert_eq!(line.samples.as_deref(), Some("21 samples"));
     assert_eq!(line.end_reason.as_deref(), Some("Capture completed"));
     assert_eq!(line.rate.as_deref(), Some("1\u{a0}kHz"));
-    assert!(line.memory.is_some());
     assert!(line.simulated);
     assert!(!line.incomplete);
     assert!(line.unsaved);
