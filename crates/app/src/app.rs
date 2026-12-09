@@ -498,8 +498,11 @@ fn columns(text: &str) -> usize {
 /// Pads the changing parts of the status line to the widest each has been (`widths` remembers
 /// them), with no-break spaces that a layout keeps, so the line does not shift while the digits
 /// change. A part that is missing stays missing.
-fn steady_parts(widths: &mut [usize; 3], parts: [Option<String>; 3]) -> [Option<String>; 3] {
-    let mut out = [None, None, None];
+fn steady_parts<const N: usize>(
+    widths: &mut [usize; N],
+    parts: [Option<String>; N],
+) -> [Option<String>; N] {
+    let mut out: [Option<String>; N] = std::array::from_fn(|_| None);
     for (index, part) in parts.into_iter().enumerate() {
         let (Some(text), Some(width), Some(slot)) =
             (part, widths.get_mut(index), out.get_mut(index))
@@ -540,7 +543,7 @@ pub struct App {
     rate_text: String,
     /// The widest the elapsed time, the samples and the memory of the status line have been in
     /// this capture, in columns: they are padded to it so the line does not shift.
-    status_widths: std::cell::Cell<[usize; 3]>,
+    status_widths: std::cell::Cell<[usize; 2]>,
     length_text: String,
     length_error: Option<la_host::config::SecondsError>,
     seed_text: String,
@@ -782,7 +785,7 @@ impl App {
             scrolled_tab: None,
             reading_since: None,
             rate_text: String::new(),
-            status_widths: std::cell::Cell::new([0; 3]),
+            status_widths: std::cell::Cell::new([0; 2]),
             length_text: String::new(),
             length_error: None,
             seed_text: String::new(),
@@ -3429,14 +3432,15 @@ impl App {
         let mut widths = if capturing {
             self.status_widths.get()
         } else {
-            [0; 3]
+            [0; 2]
         };
-        let steady = steady_parts(&mut widths, [line.elapsed, line.samples, line.memory]);
+        // The memory in use is not repeated here: the gauge under Start shows it.
+        let steady = steady_parts(&mut widths, [line.elapsed, line.samples]);
         self.status_widths.set(widths);
-        let [elapsed, samples, memory] = steady;
+        let [elapsed, samples] = steady;
         let separator = || text("  \u{b7}  ").size(13);
         let mut cells = row![text(line.activity).size(13)];
-        for part in [elapsed, samples, memory].into_iter().flatten() {
+        for part in [elapsed, samples].into_iter().flatten() {
             cells = cells
                 .push(separator())
                 .push(text(part).size(13).font(iced::Font::MONOSPACE));
