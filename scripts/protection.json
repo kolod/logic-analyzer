@@ -10,8 +10,7 @@
       "test (debian)",
       "msrv (windows)",
       "msrv (debian)",
-      "deny (windows)",
-      "deny (debian)"
+      "deny"
     ]
   },
   "enforce_admins": false,

@@ -2,7 +2,8 @@
 # Runs, before a push, what CI would run, so that a push that would fail there is stopped here:
 #   1. the subjects of the new commits (scripts/check-commits.sh, see CONTRIBUTING.md);
 #   2. unless the push changes only descriptions (the same files CI skips the code checks for):
-#      cargo fmt, clippy, the tests and cargo deny.
+#      cargo deny first (a dependency problem is fixed by changing the dependencies, after which the code
+#      has to be checked again anyway), then cargo fmt, clippy and the tests.
 # Enable it once per clone: git config core.hooksPath .githooks
 #
 # The checks build into target/pre-push, not target/debug, so a running program or the editor's analyzer cannot
@@ -68,6 +69,14 @@ failed() {
   exit 1
 }
 
+if command -v cargo-deny >/dev/null 2>&1; then
+  step "cargo deny --all-features check"
+  cargo deny --all-features check || failed "cargo deny"
+else
+  echo
+  echo "pre-push: cargo-deny is not installed, so the dependency check is skipped (cargo install cargo-deny --locked)." >&2
+fi
+
 step "cargo fmt --all --check"
 cargo fmt --all --check || failed "cargo fmt"
 
@@ -76,14 +85,6 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings || failed "
 
 step "cargo test --workspace --all-features"
 cargo test --workspace --all-features || failed "cargo test"
-
-if command -v cargo-deny >/dev/null 2>&1; then
-  step "cargo deny --all-features check"
-  cargo deny --all-features check || failed "cargo deny"
-else
-  echo
-  echo "pre-push: cargo-deny is not installed, so the dependency check is skipped (cargo install cargo-deny --locked)." >&2
-fi
 
 echo
 echo "pre-push: all checks passed."
