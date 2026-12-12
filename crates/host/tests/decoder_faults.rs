@@ -232,6 +232,10 @@ fn wait_load(shell: &mut Shell) {
 fn memory_and_annotation_limits_end_a_pass_with_a_message_and_keep_what_fits() {
     let dir = TempDir::new("faults-limits");
     let mut shell = shell(&dir);
+    // Filling 16 MiB in one chunk takes longer than the 300 ms of the other tests on a slow machine
+    // (a debug build on an aarch64 board), and the supervisor would then report "not responding"
+    // before the limit is reached. This test is about the limit, so it keeps the usual deadlines.
+    shell.set_decoder_deadlines(Deadlines::default());
     done(&mut shell, Command::SetDecoderMemoryLimit(16 << 20));
     let grows = add(&mut shell, &testing::GROWS_MEMORY);
     let many = add(&mut shell, &testing::TOO_MANY_ANNOTATIONS);
