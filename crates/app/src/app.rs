@@ -498,8 +498,11 @@ fn columns(text: &str) -> usize {
 /// Pads the changing parts of the status line to the widest each has been (`widths` remembers
 /// them), with no-break spaces that a layout keeps, so the line does not shift while the digits
 /// change. A part that is missing stays missing.
-fn steady_parts(widths: &mut [usize; 3], parts: [Option<String>; 3]) -> [Option<String>; 3] {
-    let mut out = [None, None, None];
+fn steady_parts<const N: usize>(
+    widths: &mut [usize; N],
+    parts: [Option<String>; N],
+) -> [Option<String>; N] {
+    let mut out: [Option<String>; N] = std::array::from_fn(|_| None);
     for (index, part) in parts.into_iter().enumerate() {
         let (Some(text), Some(width), Some(slot)) =
             (part, widths.get_mut(index), out.get_mut(index))
@@ -540,7 +543,7 @@ pub struct App {
     rate_text: String,
     /// The widest the elapsed time, the samples and the memory of the status line have been in
     /// this capture, in columns: they are padded to it so the line does not shift.
-    status_widths: std::cell::Cell<[usize; 3]>,
+    status_widths: std::cell::Cell<[usize; 2]>,
     length_text: String,
     length_error: Option<la_host::config::SecondsError>,
     seed_text: String,
@@ -617,7 +620,11 @@ const PANEL_PADDING: iced::Padding = iced::Padding {
 /// The drivers for real hardware the application registers at start-up. The host knows only the
 /// device abstraction; this is the one place that lists the drivers.
 pub(crate) fn device_providers() -> Vec<std::sync::Arc<dyn la_devices::DeviceProvider>> {
-    vec![la_driver_weact::provider(), la_driver_rp2350b::provider()]
+    vec![
+        la_driver_weact::provider(),
+        la_driver_rp2350b::provider(),
+        la_driver_logic16::provider(),
+    ]
 }
 
 /// The height of a channel button and the gap between two; the buttons share the width of the panel.
@@ -778,7 +785,7 @@ impl App {
             scrolled_tab: None,
             reading_since: None,
             rate_text: String::new(),
-            status_widths: std::cell::Cell::new([0; 3]),
+            status_widths: std::cell::Cell::new([0; 2]),
             length_text: String::new(),
             length_error: None,
             seed_text: String::new(),
@@ -2518,7 +2525,7 @@ impl App {
                 .width(Fill)
                 .on_press(Message::Run(Command::StopCapture))
         };
-        let mut toolbar = column![start].spacing(4);
+        let mut toolbar = column![start, self.memory_gauge()].spacing(4);
         // "No channel is chosen" needs no message here: the channel buttons say it, and Start
         // stays unavailable.
         for problem in state
@@ -2533,6 +2540,27 @@ impl App {
             );
         }
         toolbar.into()
+    }
+
+    /// How full the memory limit of the capture is, under Start: the running capture (or the
+    /// last one, frozen at its end), else nothing used of the limit the next capture gets.
+    fn memory_gauge(&self) -> Element<'_, Message> {
+        let state = self.shell.state();
+        let (used, limit) = state
+            .progress
+            .as_ref()
+            .map_or((0, state.settings.memory_limit_bytes), |p| {
+                (p.memory_used, p.memory_limit)
+            });
+        let (fill, near_full) = memory_gauge_fill(used, limit);
+        let bar = progress_bar(0.0..=1.0, fill).girth(Length::Fixed(6.0));
+        let bar = if near_full {
+            bar.style(progress_bar::danger)
+        } else {
+            bar
+        };
+        let label = la_host::status::memory_text(self.shell.localizer(), used, limit);
+        column![bar, text(label).size(12)].spacing(2).into()
     }
 
     /// The Capture view: everything about the next capture.
@@ -3404,14 +3432,15 @@ impl App {
         let mut widths = if capturing {
             self.status_widths.get()
         } else {
-            [0; 3]
+            [0; 2]
         };
-        let steady = steady_parts(&mut widths, [line.elapsed, line.samples, line.memory]);
+        // The memory in use is not repeated here: the gauge under Start shows it.
+        let steady = steady_parts(&mut widths, [line.elapsed, line.samples]);
         self.status_widths.set(widths);
-        let [elapsed, samples, memory] = steady;
+        let [elapsed, samples] = steady;
         let separator = || text("  \u{b7}  ").size(13);
         let mut cells = row![text(line.activity).size(13)];
-        for part in [elapsed, samples, memory].into_iter().flatten() {
+        for part in [elapsed, samples].into_iter().flatten() {
             cells = cells
                 .push(separator())
                 .push(text(part).size(13).font(iced::Font::MONOSPACE));
@@ -3967,6 +3996,37 @@ fn describe(accelerator: Accelerator) -> String {
     }
     text.push_str(accelerator.key);
     text
+}
+
+/// The share of the memory limit at which the gauge under Start turns red.
+const MEMORY_GAUGE_WARN: f64 = 0.9;
+
+/// How full the memory gauge is (0 to 1) and whether it is near the limit. A limit of zero
+/// counts as full.
+#[allow(clippy::cast_precision_loss)]
+fn memory_gauge_fill(used: u64, limit: u64) -> (f32, bool) {
+    let share = if limit == 0 {
+        1.0
+    } else {
+        (used as f64 / limit as f64).clamp(0.0, 1.0)
+    };
+    (share as f32, share >= MEMORY_GAUGE_WARN)
+}
+
+#[cfg(test)]
+mod memory_gauge_tests {
+    use super::memory_gauge_fill;
+
+    #[test]
+    fn the_gauge_follows_the_share_of_the_limit_and_turns_red_near_it() {
+        assert_eq!(memory_gauge_fill(0, 1 << 30), (0.0, false));
+        assert_eq!(memory_gauge_fill(1 << 29, 1 << 30), (0.5, false));
+        assert_eq!(memory_gauge_fill(9 << 20, 10 << 20), (0.9, true));
+        assert_eq!(memory_gauge_fill(1 << 30, 1 << 30), (1.0, true));
+        // Over the limit (the last chunk) and a limit of zero are full, never past it.
+        assert_eq!(memory_gauge_fill(u64::MAX, 1 << 20), (1.0, true));
+        assert_eq!(memory_gauge_fill(5, 0), (1.0, true));
+    }
 }
 
 #[cfg(test)]
@@ -5100,10 +5160,10 @@ mod tests {
     }
 
     #[test]
-    fn the_application_registers_the_driver_of_the_weact_analyzer() {
+    fn the_application_registers_the_drivers_of_the_real_analyzers() {
         let providers = device_providers();
         let names: Vec<&str> = providers.iter().map(|p| p.name()).collect();
-        assert_eq!(names, vec!["weact", "rp2350b"]);
+        assert_eq!(names, vec!["weact", "rp2350b", "logic16"]);
     }
 
     #[test]

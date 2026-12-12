@@ -30,6 +30,23 @@ fn setup() {
 }
 
 #[test]
+fn a_name_with_a_nul_byte_still_starts_the_worker() {
+    setup();
+    // The name may carry text from outside (a device identity); the system refuses a NUL in it.
+    let handle = spawn_worker("prepare-é\u{0}1", || {
+        std::thread::current().name().map(str::to_owned)
+    });
+    assert_eq!(handle.join().unwrap().as_deref(), Some("prepare-é?1"));
+    let failure = spawn_worker("x\u{0}", || -> u32 { panic!("inside") })
+        .join()
+        .unwrap_err();
+    assert_eq!(
+        failure.worker, "x\u{0}",
+        "the failure keeps the name as given"
+    );
+}
+
+#[test]
 fn panicking_worker_is_reported_with_name_message_and_location() {
     setup();
     let failure = spawn_worker("decoder-i2c", || -> u32 { panic!("boom {}", 7) })

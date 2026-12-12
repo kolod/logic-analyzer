@@ -109,5 +109,18 @@ error-rp2350b-timeout = Der Logikanalysator hat nicht rechtzeitig geantwortet. P
 error-rp2350b-disconnected = Der Logikanalysator wurde getrennt. Alles bisher Aufgenommene bleibt erhalten. Schließen Sie das Gerät erneut an und starten Sie neu.
 error-rp2350b-chain_incomplete = Eine Platine der Kette von Logikanalysatoren fehlt oder hat nicht geantwortet. Prüfen Sie, ob jede Platine der Kette an einem USB-Anschluss angeschlossen ist, schließen Sie sie erneut an und versuchen Sie es noch einmal.
 error-rp2350b-chain_mismatch = Die Platinen der Kette haben unterschiedliche Firmware-Versionen. Aktualisieren Sie die Firmware aller Platinen auf dieselbe Version (Menü Aufnahme, Neustart im Bootloader) und versuchen Sie es erneut.
+
+### mcupro Logic16 clone
+
+error-logic16-access_denied = Das System erlaubt diesem Programm nicht, den mcupro-Logic16-Klon zu öffnen. Prüfen Sie, ob die Zugriffsregel (udev) aus der Dokumentation installiert ist, und stecken Sie das Gerät dann aus und wieder ein.
+error-logic16-driver_missing = Der mcupro-Logic16-Klon verwendet nicht den WinUSB-Treiber und kann deshalb nicht geöffnet werden. Lesen Sie in der Dokumentation nach, wie WinUSB mit Zadig installiert wird, und verbinden Sie das Gerät danach erneut.
+error-logic16-in_use = Der mcupro-Logic16-Klon wird von einem anderen Programm verwendet. Beenden Sie das andere Programm (zum Beispiel PulseView oder ein anderes Logikanalysator-Programm) und versuchen Sie es erneut.
+error-logic16-firmware_invalid = Die mit diesem Programm gelieferte Firmware für den mcupro-Logic16-Klon ist beschädigt. Bitte installieren Sie die Anwendung neu.
+error-logic16-not_renumerated = Der mcupro-Logic16-Klon ist nach dem Laden der Firmware nicht zurückgekehrt. Ziehen Sie ihn ab, warten Sie einige Sekunden und stecken Sie ihn wieder ein.
+error-logic16-preparing = Der mcupro-Logic16-Klon wird noch vorbereitet. Warten Sie einen Moment und starten Sie erneut.
+error-logic16-no_answer = Der mcupro-Logic16-Klon hat nach dem Laden der Firmware nicht geantwortet. Ziehen Sie ihn ab, warten Sie einige Sekunden und stecken Sie ihn wieder ein.
+error-logic16-unsupported_board = Diese Logic16-kompatible Platine wird nicht unterstützt: Nur der mcupro-Klon wird unterstützt. Andere Varianten und das Originalgerät können mit diesem Programm nicht verwendet werden.
+error-logic16-no_data = Der mcupro-Logic16-Klon hat keine Daten gesendet. Prüfen Sie das USB-Kabel, versuchen Sie einen anderen USB-Anschluss und starten Sie die Aufnahme erneut.
+error-logic16-stream_stopped = Die Aufnahme wurde vorzeitig beendet, weil der Computer mit dem mcupro-Logic16-Klon nicht Schritt halten konnte. Alles bisher Aufgenommene bleibt erhalten. Versuchen Sie weniger Kanäle oder eine niedrigere Abtastrate und vermeiden Sie USB-Hubs und Dockingstationen.
 error-host-tab_unload_failed = Ein Tab konnte nicht auf dem Datenträger behalten werden und bleibt im Speicher. Prüfen Sie, ob im Datenordner Platz frei ist; das Programm versucht es später erneut.
 error-host-tabs_file_damaged = Die Tabs der letzten Sitzung konnten nicht wiederhergestellt werden, daher startet das Programm mit einem leeren Aufnahme-Tab. Selbst gespeicherte Dateien sind nicht betroffen; öffnen Sie sie erneut.

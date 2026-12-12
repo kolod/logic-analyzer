@@ -2,19 +2,27 @@
 //
 // la_rig: a pattern generator for testing a logic analyzer (Arduino Nano, ATmega328P).
 //
-// Pins D2..D9 are outputs. The 8-bit value v of a pattern is written so that analyzer input i is
-// bit i of v:   PORTD bits 2..7 = v bits 0..5   (pins D2..D7)
-//               PORTB bits 0..1 = v bits 6..7   (pins D8, D9)
+// Pins D2..D13 and A0..A3 are outputs. The value v of a pattern is written so that analyzer input
+// i is bit i of v:
+//               PORTD bits 2..7 = v bits 0..5    (pins D2..D7)
+//               PORTB bits 0..5 = v bits 6..11   (pins D8..D13; D13 is also the Nano's LED)
+//               PORTC bits 0..3 = v bits 12..15  (pins A0..A3)
+// The 8-bit patterns drive D2..D9 and leave the upper eight pins low (an 8-bit HD44780 bus also
+// uses D10..D12). A 16-bit value is written to the three ports one right after the other.
 //
 // Serial protocol, 115200 baud 8N1, ASCII lines ending in '\n'. Every line is answered with
-// one line. After a reset the sketch prints "LA-RIG 1" once.
+// one line. After a reset the sketch prints "LA-RIG 2" once.
 //
-//   HELLO              -> LA-RIG 1
-//   STOP               -> OK     all pins low, pattern stopped
-//   HOLD <hex>         -> OK     two hex digits held on the pins
+//   HELLO              -> LA-RIG 2
+//   STOP               -> OK     all sixteen pins low, pattern stopped
+//   HOLD <hex>         -> OK     two hex digits held on D2..D9
 //   COUNTER <step_us>  -> OK     8-bit up counter, changes every step_us
 //   WALK <step_us>     -> OK     one-hot walk 01, 02, 04 ... 80, 01 ..., changes every step_us
 //   SQUARE <step_us>   -> OK     all eight pins toggle together every step_us
+//   HOLD16 <hex4>      -> OK     four hex digits held on the sixteen pins
+//   COUNTER16 <step_us> -> OK    16-bit up counter that wraps
+//   WALK16 <step_us>   -> OK     one-hot walk 0001, 0002 ... 8000, 0001 ...
+//   SQUARE16 <step_us> -> OK     all sixteen pins toggle together
 //   LCDP <4|8> <cols> <rows> <step_us>
 //                      -> OK     HD44780 on a parallel bus (see "HD44780" below)
 //   LCDI <addr> <cols> <rows> <step_us>
@@ -48,12 +56,24 @@ static const uint32_t STEP_MIN_US = 20;
 static const uint32_t STEP_MAX_US = 1000000;
 static const uint8_t LINE_MAX = 24;
 
-enum Mode : uint8_t { MODE_IDLE, MODE_HOLD, MODE_COUNTER, MODE_WALK, MODE_SQUARE, MODE_LCD };
+enum Mode : uint8_t {
+  MODE_IDLE,
+  MODE_HOLD,
+  MODE_COUNTER,
+  MODE_WALK,
+  MODE_SQUARE,
+  MODE_LCD,
+  MODE_HOLD16,
+  MODE_COUNTER16,
+  MODE_WALK16,
+  MODE_SQUARE16
+};
 
 enum LcdBus : uint8_t { LCD_PAR4, LCD_PAR8, LCD_I2C };
 
 static Mode mode = MODE_IDLE;
 static uint8_t value = 0;
+static uint16_t value16 = 0;
 static uint32_t step_us = 1000;
 static uint8_t extra = 0;    // Nano D10..D12 (PORTB bits 2..4), bits 0..2 of this value
 static uint8_t session = 0;  // changes with every command that starts or stops a pattern
@@ -64,19 +84,36 @@ static char line[LINE_MAX];
 static uint8_t line_length = 0;
 static bool line_overflow = false;
 
-// Writes v to D2..D9 with two port writes.
+// Writes v to D2..D9 with two port writes; D10..D12 carry `extra`, D13 stays low. (A0..A3 are set
+// low when an 8-bit pattern starts, see clear_upper.)
 static inline void write_pins(uint8_t v) {
   // Both port values are worked out first and written one right after the other with interrupts
   // off: the two ports cannot change at the very same instant, but they change one AVR cycle
   // (62 ns) apart, not a microsecond, and no interrupt can come between the writes.
   uint8_t port_d = (uint8_t)((PORTD & 0x03) | ((v & 0x3F) << 2));
-  uint8_t port_b = (uint8_t)((PORTB & 0xE0) | ((extra & 0x07) << 2) | ((v >> 6) & 0x03));
+  uint8_t port_b = (uint8_t)((PORTB & 0xC0) | ((extra & 0x07) << 2) | ((v >> 6) & 0x03));
   uint8_t sreg = SREG;
   cli();
   PORTD = port_d;
   PORTB = port_b;
   SREG = sreg;
 }
+
+// Writes v to the sixteen pins with three port writes, PORTD, PORTB, PORTC, one AVR cycle apart.
+static inline void write_pins16(uint16_t v) {
+  uint8_t port_d = (uint8_t)((PORTD & 0x03) | ((v & 0x3F) << 2));
+  uint8_t port_b = (uint8_t)((PORTB & 0xC0) | ((v >> 6) & 0x3F));
+  uint8_t port_c = (uint8_t)((PORTC & 0xF0) | ((v >> 12) & 0x0F));
+  uint8_t sreg = SREG;
+  cli();
+  PORTD = port_d;
+  PORTB = port_b;
+  PORTC = port_c;
+  SREG = sreg;
+}
+
+// Sets A0..A3 low (the pins an 8-bit pattern never writes).
+static inline void clear_upper() { PORTC = (uint8_t)(PORTC & 0xF0); }
 
 static void wait_us(uint32_t us) {
   // A byte of the serial port takes 87 us and the receiver holds two: interrupts may be off for
@@ -120,7 +157,29 @@ static void start_pattern(Mode m, uint8_t first) {
   mode = m;
   value = first;
   extra = 0;
+  clear_upper();
   write_pins(value);
+}
+
+static void start_pattern16(Mode m, uint16_t first) {
+  session++;
+  mode = m;
+  value16 = first;
+  extra = 0;
+  write_pins16(value16);
+}
+
+// Parses exactly four hex digits; false when s is anything else.
+static bool parse_hex4(const char* s, uint16_t* out) {
+  uint16_t n = 0;
+  for (uint8_t i = 0; i < 4; ++i) {
+    int d = hex_digit(s[i]);
+    if (d < 0) return false;
+    n = (uint16_t)((n << 4) | (uint16_t)d);
+  }
+  if (s[4] != '\0') return false;
+  *out = n;
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -436,6 +495,7 @@ static void start_lcd(LcdBus bus, uint8_t cols, uint8_t rows) {
   lcd_cols = cols;
   lcd_rows = rows;
   extra = 0;
+  clear_upper();
   write_pins(bus == LCD_I2C ? 0x03 : 0x00);
 }
 
@@ -474,13 +534,26 @@ static bool parse_lcd(const char* s, uint8_t base, uint32_t* first, uint32_t* co
 }
 
 static void handle_line(char* text) {
+  uint16_t v16;
   if (strcmp(text, "HELLO") == 0) {
-    Serial.println(F("LA-RIG 1"));
+    Serial.println(F("LA-RIG 2"));
   } else if (strcmp(text, "STOP") == 0) {
     session++;
     mode = MODE_IDLE;
     extra = 0;
-    write_pins(0);
+    write_pins16(0);
+    Serial.println(F("OK"));
+  } else if (strncmp(text, "HOLD16 ", 7) == 0 && parse_hex4(text + 7, &v16)) {
+    start_pattern16(MODE_HOLD16, v16);
+    Serial.println(F("OK"));
+  } else if (strncmp(text, "COUNTER16 ", 10) == 0 && parse_step(text + 10, &step_us)) {
+    start_pattern16(MODE_COUNTER16, 0);
+    Serial.println(F("OK"));
+  } else if (strncmp(text, "WALK16 ", 7) == 0 && parse_step(text + 7, &step_us)) {
+    start_pattern16(MODE_WALK16, 0x0001);
+    Serial.println(F("OK"));
+  } else if (strncmp(text, "SQUARE16 ", 9) == 0 && parse_step(text + 9, &step_us)) {
+    start_pattern16(MODE_SQUARE16, 0xFFFF);
     Serial.println(F("OK"));
   } else if (strncmp(text, "HOLD ", 5) == 0 && strlen(text) == 7 && hex_digit(text[5]) >= 0 &&
              hex_digit(text[6]) >= 0) {
@@ -544,10 +617,11 @@ static void poll_serial() {
 
 void setup() {
   DDRD |= 0xFC;  // D2..D7
-  DDRB |= 0x1F;  // D8, D9, and D10..D12 for the upper data lines of an 8-bit HD44780 bus
-  write_pins(0);
+  DDRB |= 0x3F;  // D8..D13
+  DDRC |= 0x0F;  // A0..A3
+  write_pins16(0);
   Serial.begin(115200);
-  Serial.println(F("LA-RIG 1"));
+  Serial.println(F("LA-RIG 2"));
 }
 
 void loop() {
@@ -555,6 +629,22 @@ void loop() {
   switch (mode) {
     case MODE_IDLE:
     case MODE_HOLD:
+    case MODE_HOLD16:
+      return;
+    case MODE_COUNTER16:
+      wait_us(step_us);
+      value16++;
+      write_pins16(value16);
+      return;
+    case MODE_WALK16:
+      wait_us(step_us);
+      value16 = (uint16_t)((value16 << 1) | (value16 >> 15));
+      write_pins16(value16);
+      return;
+    case MODE_SQUARE16:
+      wait_us(step_us);
+      value16 = (uint16_t)~value16;
+      write_pins16(value16);
       return;
     case MODE_COUNTER:
       wait_us(step_us);

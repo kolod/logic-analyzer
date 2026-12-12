@@ -1,0 +1,13 @@
+# mcupro Logic16 clone (Cypress FX2 and an Actel FPGA, USB 21a9:1001).
+#
+# The USB ID is the one of the original Logic16, which the clone copies, so the rule also matches an
+# original board; the application refuses a board it does not support when it opens it.
+#
+# Lets the user who is logged in on the machine open the analyzer without administrator rights:
+# `uaccess` gives access to the active desktop session, MODE/GROUP also let members of `plugdev`
+# use it from a remote or text session.
+#
+# Install:  sudo cp 60-logic-analyzer-logic16.rules /etc/udev/rules.d/
+#           sudo udevadm control --reload-rules && sudo udevadm trigger
+# then unplug the analyzer and plug it in again.
+SUBSYSTEM=="usb", ATTRS{idVendor}=="21a9", ATTRS{idProduct}=="1001", TAG+="uaccess", MODE="0660", GROUP="plugdev"

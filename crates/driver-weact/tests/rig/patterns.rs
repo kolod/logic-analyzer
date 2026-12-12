@@ -307,6 +307,7 @@ mod tests {
         assert_eq!(parse_answer("OK\r\n").unwrap(), Answer::Ok);
         assert_eq!(parse_answer("ERR").unwrap(), Answer::Err);
         assert_eq!(parse_answer("LA-RIG 1").unwrap(), Answer::Greeting(1));
+        assert_eq!(parse_answer("LA-RIG 2").unwrap(), Answer::Greeting(2));
         assert!(parse_answer("LA-RIG x").is_err());
         assert!(parse_answer("").is_err());
         assert!(parse_answer("garbage \u{0}").is_err());

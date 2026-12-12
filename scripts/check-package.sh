@@ -151,9 +151,11 @@ check 644 /usr/share/applications/logic-analyzer.desktop
 for n in 16 32 48 64 128 256; do check 644 "/usr/share/icons/hicolor/${n}x${n}/apps/logic-analyzer.png"; done
 check 644 /usr/share/icons/hicolor/scalable/apps/logic-analyzer.svg
 check 644 /usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
+check 644 /usr/lib/udev/rules.d/60-logic-analyzer-logic16.rules
 check 644 /usr/share/doc/logic-analyzer/copyright
 check 644 /usr/share/doc/logic-analyzer/changelog.gz
 udevadm verify /usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
+udevadm verify /usr/lib/udev/rules.d/60-logic-analyzer-logic16.rules
 desktop-file-validate /usr/share/applications/logic-analyzer.desktop
 mkdir -p /root/.config/logic-analyzer
 echo '{}' > /root/.config/logic-analyzer/settings.json

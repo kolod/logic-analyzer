@@ -109,5 +109,18 @@ error-rp2350b-timeout = El analizador lógico no respondió a tiempo. Compruebe 
 error-rp2350b-disconnected = Se desconectó el analizador lógico. Todo lo capturado hasta ahora se conserva. Vuelva a conectar el dispositivo y empiece de nuevo.
 error-rp2350b-chain_incomplete = Falta una placa de la cadena de analizadores lógicos o no respondió. Compruebe que todas las placas de la cadena están conectadas a un puerto USB, vuelva a conectarla e inténtelo de nuevo.
 error-rp2350b-chain_mismatch = Las placas de la cadena tienen versiones de firmware distintas. Actualice el firmware de todas a la misma versión (menú Captura, Reiniciar en el cargador) e inténtelo de nuevo.
+
+### mcupro Logic16 clone
+
+error-logic16-access_denied = El sistema no permite que este programa abra el clon mcupro Logic16. Compruebe que la regla de acceso (udev) de la documentación está instalada y luego desconecte y vuelva a conectar el dispositivo.
+error-logic16-driver_missing = El clon mcupro Logic16 no usa el controlador WinUSB, por lo que no se puede abrir. Consulte la documentación para instalar WinUSB con Zadig y vuelva a conectar el dispositivo.
+error-logic16-in_use = El clon mcupro Logic16 está siendo usado por otro programa. Cierre el otro programa (por ejemplo PulseView u otro programa de analizador lógico) e inténtelo de nuevo.
+error-logic16-firmware_invalid = El firmware del clon mcupro Logic16 incluido con este programa está dañado. Reinstale la aplicación.
+error-logic16-not_renumerated = El clon mcupro Logic16 no volvió tras cargar su firmware. Desconéctelo, espere unos segundos y vuelva a conectarlo.
+error-logic16-preparing = El clon mcupro Logic16 todavía se está preparando. Espere un momento y vuelva a iniciar.
+error-logic16-no_answer = El clon mcupro Logic16 no respondió tras cargar su firmware. Desconéctelo, espere unos segundos y vuelva a conectarlo.
+error-logic16-unsupported_board = Esta placa compatible con Logic16 no es compatible con el programa: solo lo es el clon mcupro. Las demás variantes y el dispositivo original no se pueden usar con este programa.
+error-logic16-no_data = El clon mcupro Logic16 no envió ningún dato. Compruebe el cable USB, pruebe con otro puerto USB y vuelva a iniciar la captura.
+error-logic16-stream_stopped = La captura terminó antes de tiempo porque el ordenador no pudo seguir el ritmo del clon mcupro Logic16. Todo lo capturado hasta ahora se conserva. Pruebe con menos canales o una frecuencia de muestreo más baja, y evite los concentradores y las estaciones de acoplamiento USB.
 error-host-tab_unload_failed = No se pudo conservar una pestaña en el disco, así que sigue en memoria. Compruebe que hay espacio libre en la carpeta de datos; el programa lo intentará más tarde.
 error-host-tabs_file_damaged = No se pudieron restaurar las pestañas de la sesión anterior, así que el programa empieza con una pestaña Captura vacía. Los archivos que guardó no se ven afectados; ábralos de nuevo.
