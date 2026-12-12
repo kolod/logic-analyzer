@@ -88,8 +88,13 @@ jobs:
           fi
           echo "Code checks needed: $code"
           echo "code=$code" >> "$GITHUB_OUTPUT"
+  # The dependency check runs first and the code checks wait for it: a yanked crate, a new advisory or a
+  # licence problem is fixed by changing the dependencies, after which the code has to be checked again
+  # anyway, so building and testing before that is wasted. `deny` has no condition of its own (its steps
+  # are skipped for descriptions, and it is the only check of the weekly run), so the jobs that need it
+  # always start when it succeeds.
   fmt:
-    needs: changes
+    needs: [changes, deny]
     name: fmt (${{ matrix.name }})
     if: github.event_name != 'schedule'
     strategy:
@@ -112,7 +117,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
 
   clippy:
-    needs: changes
+    needs: [changes, deny]
     name: clippy (${{ matrix.name }})
     if: github.event_name != 'schedule'
     strategy:
@@ -137,7 +142,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
 
   test:
-    needs: changes
+    needs: [changes, deny]
     name: test (${{ matrix.name }})
     if: github.event_name != 'schedule'
     strategy:
@@ -164,7 +169,7 @@ jobs:
   # The firmware's own workspace (`firmware/rp2350b`): its logic crate has no hardware and is built and
   # tested on the computer. Not a required check of `main`; the board crate and the UF2 come with the board.
   firmware:
-    needs: changes
+    needs: [changes, deny]
     name: firmware (debian)
     if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
@@ -192,7 +197,7 @@ jobs:
         if: needs.changes.outputs.code == 'true'
 
   msrv:
-    needs: changes
+    needs: [changes, deny]
     name: msrv (${{ matrix.name }})
     if: github.event_name != 'schedule'
     strategy:
@@ -232,21 +237,14 @@ jobs:
       - run: cargo +${{ steps.msrv.outputs.version }} check --workspace --exclude la-app --all-targets --all-features
         if: needs.changes.outputs.code == 'true'
 
+  # One run is enough: deny.toml names no `targets`, so cargo-deny checks the dependencies of every platform
+  # (the Windows crates and the Unix ones alike) from Cargo.lock whatever system it runs on, and builds
+  # nothing. The hosted Ubuntu runner starts fastest, and the code checks wait for this job.
   deny:
     needs: changes
-    name: deny (${{ matrix.name }})
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { name: windows, os: windows-latest, container: "" }
-          - { name: debian, os: ubuntu-latest, container: "debian:trixie" }
-    runs-on: ${{ matrix.os }}
-    container: ${{ matrix.container }}
+    name: deny
+    runs-on: ubuntu-latest
     steps:
-      - name: Debian prerequisites
-        if: (matrix.name == 'debian') && needs.changes.outputs.code == 'true'
-        run: apt-get update && apt-get install -y --no-install-recommends build-essential ca-certificates curl git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: needs.changes.outputs.code == 'true'
       - uses: ./.github/actions/setup-rust

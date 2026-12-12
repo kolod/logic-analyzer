@@ -14,7 +14,13 @@ running in a `debian:trixie` container).
 | `clippy (windows)` / `clippy (debian)` | both | `cargo clippy --workspace --all-targets --all-features -- -D warnings` | Any lint or warning, including the panic-safety lints. |
 | `test (windows)` / `test (debian)` | both | `cargo test --workspace --all-features` | Any test fails. This includes the localization parity check of `la-i18n` (`tests/parity.rs`): a key missing in a language, a changed placeholder, a missing plural form, an unused or undefined key and the other defects of `specs/005-i18n-foundation` fail the build with a report naming the file and key. The same run checks that `docs/host-api.md` (version line and command table) agrees with the host crate (`crates/host/tests/host_api_doc.rs`). |
 | `msrv (windows)` / `msrv (debian)` | both | Compile everything, tests included, with the toolchain named in `rust-version` (every crate except `la-app`, whose UI dependencies need a newer compiler and which declares its own `rust-version`) | Does not compile on the MSRV. |
-| `deny (windows)` / `deny (debian)` | both | `cargo deny --all-features check` | Known vulnerability, unmaintained/yanked crate, disallowed license (`BSL-1.0` is allowed for the Windows clipboard crates of the UI tree), banned or unknown source. Output names the crate and reason. |
+| `deny` | debian (`ubuntu-latest`, no container) | `cargo deny --all-features check` | Known vulnerability, unmaintained/yanked crate, disallowed license (`BSL-1.0` is allowed for the Windows clipboard crates of the UI tree), banned or unknown source. Output names the crate and reason. |
+
+The `deny` job runs once, not per operating system: `deny.toml` names no `targets`, so cargo-deny checks
+the dependencies of every platform from `Cargo.lock` wherever it runs, and it builds nothing. It runs
+first: `fmt`, `clippy`, `test`, `msrv` and `firmware` need it and start only when it succeeds. A dependency problem (a yanked crate, a new advisory, a licence) is fixed by changing the
+dependencies, after which the code has to be checked again anyway. The pre-push hook (`.githooks/pre-push`)
+runs `cargo deny` before `cargo fmt`, clippy and the tests for the same reason.
 
 ## Non-blocking checks
 
