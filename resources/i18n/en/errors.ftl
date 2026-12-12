@@ -175,6 +175,19 @@ error-rp2350b-disconnected = The logic analyzer was unplugged. Everything captur
 error-rp2350b-chain_incomplete = A board of the chain of logic analyzers is missing or did not answer. Check that every board of the chain is connected and on a USB port, reconnect it and try again.
 error-rp2350b-chain_mismatch = The boards of the chain run different firmware versions. Update the firmware of all of them to the same version (Capture menu, Restart into bootloader) and try again.
 
+### mcupro Logic16 clone
+
+error-logic16-access_denied = The system does not let this program open the mcupro Logic16 clone. Check that the access rule (udev) from the documentation is installed, then unplug and reconnect the device.
+error-logic16-driver_missing = The mcupro Logic16 clone is not using the WinUSB driver, so it cannot be opened. Check the documentation for how to install WinUSB with Zadig, then reconnect the device.
+error-logic16-in_use = The mcupro Logic16 clone is in use by another program. Close the other program (for example PulseView or another logic analyzer program) and try again.
+error-logic16-firmware_invalid = The firmware of the mcupro Logic16 clone that came with this program is damaged. Please reinstall the application.
+error-logic16-not_renumerated = The mcupro Logic16 clone did not come back after its firmware was loaded. Unplug it, wait a few seconds and plug it in again.
+error-logic16-preparing = The mcupro Logic16 clone is still being prepared. Wait a moment and start again.
+error-logic16-no_answer = The mcupro Logic16 clone did not answer after its firmware was loaded. Unplug it, wait a few seconds and plug it in again.
+error-logic16-unsupported_board = This Logic16-compatible board is not supported: only the mcupro clone is. Other variants and the original board cannot be used with this program.
+error-logic16-no_data = The mcupro Logic16 clone did not send any data. Check the USB cable and try another USB port, then start the capture again.
+error-logic16-stream_stopped = The capture ended early because the computer could not keep up with the mcupro Logic16 clone. Everything captured so far is kept. Try fewer channels or a lower sample rate, and avoid USB hubs and docking stations.
+
 ### Tabs
 # A tab could not be written to its temporary file and stays in memory.
 error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in memory. Check that there is free space in the data folder; the program will try again later.

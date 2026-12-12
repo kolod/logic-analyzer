@@ -1,9 +1,10 @@
 # Test rig: Arduino Nano pattern generator
 
 A small sketch that turns an Arduino Nano into a pattern generator for the eight inputs of the
-WeAct LogicAnalyzer V1. It is the signal source of the manual verification procedure
-(`docs/drivers/weact-verification.md`) and of the opt-in hardware tests
-(`cargo test -p la-driver-weact --test rig -- --ignored`).
+WeAct LogicAnalyzer V1 and the sixteen inputs of the mcupro Logic16 clone. It is the signal source
+of the manual verification procedures (`docs/drivers/weact-verification.md`) and of the opt-in
+hardware tests (`cargo test -p la-driver-weact --test rig -- --ignored`, and the same for
+`la-driver-logic16`).
 
 ## Wiring
 
@@ -17,12 +18,26 @@ WeAct LogicAnalyzer V1. It is the signal source of the manual verification proce
 | sixth | 5 | D7 | PD7 |
 | seventh | 6 | D8 | PB0 |
 | eighth | 7 | D9 | PB1 |
+| 9 | 8 | D10 | PB2 |
+| 10 | 9 | D11 | PB3 |
+| 11 | 10 | D12 | PB4 |
+| 12 | 11 | D13 | PB5 (also the Nano's LED) |
+| 13 | 12 | A0 | PC0 |
+| 14 | 13 | A1 | PC1 |
+| 15 | 14 | A2 | PC2 |
+| 16 | 15 | A3 | PC3 |
+
+The WeAct board uses the first eight rows; the Logic16 clone uses all sixteen. Both analyzers may be
+wired at once (their inputs are high-impedance).
 
 Join the Nano's **GND** to the analyzer's **GND** with a wire. The Nano's 5 V logic is inside the
-analyzer's input range (0 to 5.5 V). Do not connect the Nano's 5 V pin to the analyzer.
+input range of both analyzers (WeAct 0 to 5.5 V; the clone −0.9 to 6 V, threshold about 1.5 V). Do
+not connect the Nano's 5 V pin to an analyzer.
 
-The 8-bit value of a pattern is written so that analyzer input *i* is bit *i* of the value, the same
-convention as a sample word of the application.
+The value of a pattern is written so that analyzer input *i* is bit *i* of the value, the same
+convention as a sample word of the application. A 16-bit value is written to PORTD, PORTB and PORTC
+one right after the other (one AVR cycle apart), so a capture may show one intermediate value at a
+change; the checks drop runs shorter than two samples.
 
 ## Loading the sketch
 
@@ -41,19 +56,27 @@ arduino-cli upload  --fqbn arduino:avr:nano:cpu=atmega328old -p COM7 rig/arduino
 ## Serial protocol
 
 115200 baud, 8N1, ASCII lines ending in `\n`. Opening the port resets the Nano; after a reset it
-prints `LA-RIG 1` once. Every line you send is answered with one line.
+prints `LA-RIG 2` once (version 1 had only the 8-bit commands). Every line you send is answered with
+one line.
 
 | Command | Answer | Effect |
 |---------|--------|--------|
-| `HELLO` | `LA-RIG 1` | identification and protocol version |
-| `STOP` | `OK` | all eight pins low, pattern stopped |
+| `HELLO` | `LA-RIG 2` | identification and protocol version |
+| `STOP` | `OK` | all sixteen pins low, pattern stopped |
 | `HOLD <hex>` | `OK` | the byte `<hex>` (two hex digits) is held on the pins |
 | `COUNTER <step_us>` | `OK` | an 8-bit up counter that wraps; changes every `step_us` microseconds |
 | `WALK <step_us>` | `OK` | one-hot walk `01, 02, 04 … 80, 01 …`; changes every `step_us` |
 | `SQUARE <step_us>` | `OK` | all eight pins toggle together every `step_us` |
 | `LCDP <4\|8> <cols> <rows> <step_us>` | `OK` | an HD44780 on a parallel bus, see below |
 | `LCDI <addr> <cols> <rows> <step_us>` | `OK` | an HD44780 behind a PCF8574 on I2C; `addr` is two hex digits (`27`) |
+| `HOLD16 <hex4>` | `OK` | the 16-bit value (four hex digits) is held on the sixteen pins |
+| `COUNTER16 <step_us>` | `OK` | a 16-bit up counter that wraps |
+| `WALK16 <step_us>` | `OK` | one-hot walk `0001, 0002 … 8000, 0001 …` |
+| `SQUARE16 <step_us>` | `OK` | all sixteen pins toggle together |
 | anything else | `ERR` | nothing changes |
+
+The 8-bit commands drive D2..D9 and leave D13 and A0..A3 low (D10..D12 carry only the upper data
+lines of an 8-bit HD44780 bus).
 
 ## HD44780 modes (decoder test source)
 

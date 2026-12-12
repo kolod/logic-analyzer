@@ -350,37 +350,41 @@ fn invalid_cases() -> Vec<Case> {
             len,
             "finite",
         ),
-        // ---- memory budget (streaming device, 1 MiB budget)
+        // ---- memory budget (buffered device, 1 MiB budget; a streaming device is limited
+        // while it captures instead)
         case(
             "length over the budget (2 channels)",
-            &s,
+            &b,
             &small,
             |c| c.capture_length = Some(300_000),
             MEMORY_BUDGET,
             "budget",
         ),
         case(
-            "length u64::MAX over the budget",
-            &s,
+            "the whole buffer on eight channels over the budget",
+            &b,
             &small,
-            |c| c.capture_length = Some(u64::MAX),
+            |c| {
+                c.enabled_channels = la_devices::ChannelSet::from_u32(0xFF);
+                c.capture_length = Some(1_000_000);
+            },
             MEMORY_BUDGET,
             "budget",
         ),
         case(
-            "a billion samples on one channel",
-            &s,
+            "the whole buffer on one channel",
+            &b,
             &small,
             |c| {
                 c.enabled_channels = la_devices::ChannelSet::from_u32(1);
-                c.capture_length = Some(1_000_000_000);
+                c.capture_length = Some(1_000_000);
             },
             MEMORY_BUDGET,
             "budget",
         ),
         case(
             "eight channels just over the budget",
-            &s,
+            &b,
             &small,
             |c| {
                 c.enabled_channels = la_devices::ChannelSet::from_u32(0xFF);
@@ -554,6 +558,17 @@ fn valid_configurations_are_accepted_and_resolve_to_exactly_the_request() {
                 ..base()
             },
         ),
+        // A streaming device: a worst case far over the budget does not refuse the capture;
+        // the memory limit stops it while it runs.
+        (
+            s.clone(),
+            small_budget(),
+            DeviceConfig {
+                enabled_channels: la_devices::ChannelSet::from_u32(0xFF),
+                capture_length: Some(1_000_000_000_000),
+                ..base()
+            },
+        ),
         // Over the budget, but the caller explicitly accepts the risk.
         (
             s,
@@ -689,11 +704,13 @@ fn registry_start_rejects_every_invalid_case_before_the_provider_is_opened() {
     let mut checked = 0;
     for c in invalid_cases() {
         // Only the cases that are invalid for a streaming device with 8 channels apply here
-        // (the buffer-depth cases belong to the buffered capability set).
+        // (the buffer-depth and memory-budget cases belong to the buffered capability set).
         if c.caps != streaming() && c.caps != buffered() {
             continue;
         }
-        if c.caps.buffer_depth.is_some() && c.code == INVALID_CAPTURE_LENGTH {
+        if c.caps.buffer_depth.is_some()
+            && (c.code == INVALID_CAPTURE_LENGTH || c.code == MEMORY_BUDGET)
+        {
             continue;
         }
         let mut config = base();
@@ -702,7 +719,7 @@ fn registry_start_rejects_every_invalid_case_before_the_provider_is_opened() {
         assert_eq!(error.code(), c.code, "case `{}`: {error}", c.name);
         checked += 1;
     }
-    assert!(checked >= 25, "checked {checked} cases");
+    assert!(checked >= 20, "checked {checked} cases");
     assert_eq!(
         provider.open_calls(),
         0,

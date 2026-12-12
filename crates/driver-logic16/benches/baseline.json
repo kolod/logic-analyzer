@@ -1,0 +1,9 @@
+{
+  "machine": {"os":"windows","arch":"x86_64","cpu":"Intel64 Family 6 Model 183 Stepping 1, GenuineIntel","cores":32},
+  "unpack": {
+    "16ch": {"mbps": 206.7},
+    "3ch": {"mbps": 196.1},
+    "16ch_ones": {"mbps": 239.3},
+    "3ch_ones": {"mbps": 249.4}
+  }
+}

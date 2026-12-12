@@ -13,7 +13,8 @@ The board setup and the access rules (WinUSB on Windows, the udev rule on Linux)
 1. Wire the rig: analyzer input 1 to D2, 2 to D3, 3 to D4, 4 to D5, 5 to D6, 6 to D7, 7 to D8, 8 to D9
    (application channels 0 to 7), and the grounds together.
 2. Load `rig/arduino-nano/la_rig/la_rig.ino` into the Nano. Open a serial terminal at 115200 baud and
-   type `HELLO`. **Expected:** `LA-RIG 1`.
+   type `HELLO`. **Expected:** `LA-RIG 2` (`LA-RIG 1` from a sketch older than the sixteen-pin
+   commands works for this board as well).
 3. Start the application with the analyzer plugged in **without** any other program using it.
 
 ## Checks

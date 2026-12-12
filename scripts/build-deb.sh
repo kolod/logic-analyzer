@@ -143,6 +143,7 @@ for size in 16 32 48 64 128 256; do
 done
 put 0644 crates/app/assets/icon/session.svg usr/share/icons/hicolor/scalable/mimetypes/application-x-logic-analyzer-session.svg
 put 0644 packaging/linux/60-logic-analyzer-weact.rules usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
+put 0644 packaging/linux/60-logic-analyzer-logic16.rules usr/lib/udev/rules.d/60-logic-analyzer-logic16.rules
 
 DOC=usr/share/doc/logic-analyzer
 put 0644 packaging/debian/copyright "$DOC/copyright"

@@ -1,0 +1,5 @@
+la-recording 1 hand-written from the USB contract (the data lines packed by a script from the signal described below), not recorded from a board
+# Another program holds the board: opening gives logic16.in_use.
+expect open logic16.in_use
+appear running WinUSB
+fail-open in_use

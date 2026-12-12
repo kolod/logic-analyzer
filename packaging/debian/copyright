@@ -31,6 +31,16 @@ Comment: The firmware image of the WeAct LogicAnalyzer V1 (fx2lafw 0.1.7,
  helper library that the firmware uses is LGPL-2.1+.
 
 Files: usr/bin/logic-analyzer
+Copyright: 2014-2015 Gregor Anich
+ the fx2lib authors
+License: GPL-2+
+Comment: The firmware image of the mcupro Logic16 clone (la16fw, the FX2 part,
+ built from source without changes in function) is embedded in the program.
+ The commit, the build script and the licence texts are in
+ crates/driver-logic16/firmware/ of the source repository (SOURCE.md). The
+ fx2lib parts of the firmware are LGPL-2.1+.
+
+Files: usr/bin/logic-analyzer
 Copyright: The Fira Sans Project Authors
  The Noto Project Authors
 License: OFL-1.1

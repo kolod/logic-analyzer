@@ -130,11 +130,13 @@ fn the_files_the_package_is_made_from_exist() {
     for file in [
         "packaging/linux/logic-analyzer.desktop",
         "packaging/linux/60-logic-analyzer-weact.rules",
+        "packaging/linux/60-logic-analyzer-logic16.rules",
         "crates/app/assets/icon/app.svg",
         "LICENSE",
         "README.md",
         "docs/third-party-notices.md",
         "crates/driver-weact/firmware/SOURCE.md",
+        "crates/driver-logic16/firmware/SOURCE.md",
         "deny.toml",
     ] {
         assert!(root().join(file).is_file(), "{file} must exist");

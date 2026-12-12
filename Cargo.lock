@@ -1804,6 +1804,7 @@ dependencies = [
  "la-decoders",
  "la-devices",
  "la-diagnostics",
+ "la-driver-logic16",
  "la-driver-rp2350b",
  "la-driver-weact",
  "la-host",
@@ -1855,6 +1856,20 @@ dependencies = [
  "serde_json",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "la-driver-logic16"
+version = "0.1.0"
+dependencies = [
+ "la-core",
+ "la-devices",
+ "la-diagnostics",
+ "la-driver-logic16",
+ "nusb",
+ "serialport",
+ "sha2 0.11.0",
+ "tracing",
 ]
 
 [[package]]

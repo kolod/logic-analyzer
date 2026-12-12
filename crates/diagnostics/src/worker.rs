@@ -89,8 +89,10 @@ where
 {
     let worker = name.to_owned();
     let thread_worker = worker.clone();
+    // The system refuses a thread name with a NUL byte (`std` then panics in the caller); names
+    // may carry text from outside, such as a device identity.
     let spawned = std::thread::Builder::new()
-        .name(worker.clone())
+        .name(worker.replace('\0', "?"))
         .spawn(move || {
             mark_worker_thread();
             match catch_unwind(AssertUnwindSafe(work)) {

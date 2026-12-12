@@ -6,3 +6,5 @@ logic-analyzer: no-manual-page [usr/bin/logic-analyzer]
 # The udev rule is for a USB device that is recognised by its vendor and product number, which is what the rule
 # says; the package ships no AppStream metadata, so there is nowhere to declare the modalias (a later addition).
 logic-analyzer: appstream-metadata-missing-modalias-provide usr/lib/udev/rules.d/60-logic-analyzer-weact.rules
+# The same for the rule of the mcupro Logic16 clone.
+logic-analyzer: appstream-metadata-missing-modalias-provide usr/lib/udev/rules.d/60-logic-analyzer-logic16.rules
