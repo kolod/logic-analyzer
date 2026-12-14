@@ -20,6 +20,7 @@ mod decoder_sessions;
 pub mod decoders;
 pub mod devices;
 pub mod error;
+mod graveyard;
 pub mod layout_section;
 mod marker_ops;
 pub mod markers;
