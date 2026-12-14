@@ -115,13 +115,21 @@ pub fn check_walk(bytes: &[u8], rate: u64, step_us: u64) -> Result<(), String> {
     check_lengths(&runs, rate, step_us)
 }
 
-/// `COUNTER`: consecutive different values differ by +1 modulo 256 and the runs have the length
-/// of the step.
+/// `COUNTER`: consecutive different values differ by +1 modulo 256, the counter moved at all, and
+/// the runs have the length of the step.
 pub fn check_counter(bytes: &[u8], rate: u64, step_us: u64) -> Result<(), String> {
     if bytes.is_empty() {
         return Err("the capture is empty".to_owned());
     }
     let runs = clean_runs(bytes, rate, step_us);
+    // With fewer than three runs nothing would be checked: no pair of values for one step, or no run
+    // between the two that the capture cuts. A stuck input or no signal would pass.
+    if runs.len() < 3 {
+        return Err(format!(
+            "the counter took only {} value(s): it does not count (a stuck input or no signal)",
+            runs.len()
+        ));
+    }
     for (index, pair) in runs.windows(2).enumerate() {
         let expected = pair[0].0.wrapping_add(1);
         if pair[1].0 != expected {
@@ -288,6 +296,18 @@ mod tests {
         bytes.extend(std::iter::repeat_n(0x00, 40));
         bytes.extend(steps([0x40, 0x80, 0x01, 0x02, 0x04, 0x08]));
         assert!(check_walk(&bytes, RATE, STEP).is_err());
+    }
+
+    #[test]
+    fn a_counter_that_does_not_count_is_rejected() {
+        // A stuck input: one value for the whole capture.
+        let message = check_counter(&[7; 1_000], RATE, STEP).unwrap_err();
+        assert!(message.contains("does not count"), "{message}");
+        // One change only: two runs, both cut by the capture, so no step is measured.
+        let message = check_counter(&steps([7, 8]), RATE, STEP).unwrap_err();
+        assert!(message.contains("does not count"), "{message}");
+        // Three values are enough: the middle run is a whole step.
+        check_counter(&steps([7, 8, 9]), RATE, STEP).unwrap();
     }
 
     #[test]
