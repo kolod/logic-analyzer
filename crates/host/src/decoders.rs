@@ -24,6 +24,7 @@ use la_decoders::store::{
 use la_i18n::{Args, Key, Localizer};
 
 use crate::command::{AnnotationTarget, Changes};
+use crate::graveyard::ResultsMap;
 use crate::notices::Severity;
 use crate::plan::{LanePlan, OverlayPlan};
 use crate::sanitize::{MAX_NAME_CHARS, sanitize_text};
@@ -278,7 +279,8 @@ pub(crate) struct DecoderRuntime {
     pub(crate) registry: Registry,
     pub(crate) budget: Arc<Budget>,
     pub(crate) jobs: BTreeMap<u32, Job>,
-    pub(crate) results: BTreeMap<u32, Results>,
+    /// Replaced or removed results are dropped on a background thread ([`ResultsMap`]).
+    pub(crate) results: ResultsMap,
     /// The items of the latest pass of each instance, read by the instances stacked on it.
     pub(crate) streams: BTreeMap<u32, ItemStream>,
     /// Saved results that are being checked and rebuilt on a worker.
@@ -328,7 +330,7 @@ impl DecoderRuntime {
             registry: Registry::builtin(),
             budget: Budget::new(memory_limit),
             jobs: BTreeMap::new(),
-            results: BTreeMap::new(),
+            results: ResultsMap::default(),
             pending_limit: None,
             loading: None,
             streams: BTreeMap::new(),
@@ -357,7 +359,7 @@ impl DecoderRuntime {
             }
             kept
         });
-        self.results.retain(|id, _| keep(*id));
+        self.results.retain(keep);
         self.streams.retain(|id, _| keep(*id));
         self.queue.retain(|id| keep(*id));
     }
