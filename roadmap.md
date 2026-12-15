@@ -35,7 +35,9 @@ built and verified without capture hardware, using the virtual device.
 | 024 | `024-release-publishing` | Publishing releases: a version tag on `main` builds and checks the Windows installer and the Debian package and publishes them on GitHub Releases with a `.sha256` file each; trial runs by hand and on pull requests. | 022, 023 |
 | 025 | `025-open-files-association` | Opening files given on the command line and the `.lasession` file association: each file opens in a tab of its own; one copy of the program per user, so a second start hands its files to the running window, which opens them in new tabs and comes to the front (open queue in the host, host API 3.1); the Windows installer registers the file type for the user, the Debian package installs the MIME type, its icon and a desktop entry for several files; both quick checks verify the association. | 026 |
 | 026 | `026-capture-tabs` | Tabs at the bottom of the window: every capture goes into the Capture tab, `»` keeps it in a tab of its own, files open in tabs, Save saves the tab shown, the tab menu closes, clears and copies channel settings and decoders to another tab; only the two tabs used last stay in memory (unsaved ones go to temporary files); closing asks nothing and the next start restores every tab (host API 3.0). | 003, 006 |
-| 027+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing the installer and the package. | — |
+| 027 | `027-parallel-port-expander` | Two decoders: **I2C port expander** over the I2C decoder (PCF8574 and PCF8574A: the state of P0 to P7 as `port` items, only when it changes) and a universal **Parallel** bus decoder over the channels or over `port` items: a data bus, an address bus (separate or multiplexed with the data and latched on ALE), the strobes and control lines (RD, WR, E, R/W, CS, ALE, PSEN, ...), with presets (memory ROM/RAM, i8080, 6800, i8051, Multibus, HD44780 direct and through a backpack); channels found by their names, the rest and the bits of an expander assigned by hand; one item per bus cycle with its address, data, direction and control lines; the bus cycles in the lane; the `port` and `parallel` item contracts. See "Parallel bus and HD44780" below. | 008, 021 |
+| 028 | `028-hd44780-decoder` | HD44780 character display decoder over the bus cycles of Parallel, taking only the signals it needs: its select (a chip-select line, an address range decoded from the address on the bus, or every cycle), RS (a control line or an address bit), read or write, the data (4 or 8 bits); 4-bit nibble pairing and its synchronisation, the instructions, the characters (A00 or A02 character ROM), the display contents by geometry (16×2, 20×4 ...), CGRAM characters, a write while an instruction still runs; a generator; **chain recipes** in Add decoder (HD44780 through an I2C backpack, HD44780 direct) that build the whole stack, reusing a matching instance already there. See "Parallel bus and HD44780" below. | 027 |
+| 029+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing the installer and the package. | — |
 
 ## Notes on the order
 
@@ -108,6 +110,111 @@ resolution of chained boards. What is known so far is in
 [specs/017-driver-rp2350b-32ch/research.md](specs/017-driver-rp2350b-32ch/research.md); until the
 analysis is done the open points of "Risks and open questions" below stay open and no further 017 work
 should be started.
+
+## Parallel bus and HD44780 (027, 028)
+
+What the features cover, as asked by the owner; the specifications decide the details.
+
+An HD44780 display is wired straight to the pins of a microcontroller (4 or 8 data lines, E, RS, and RW
+or ground), through an I2C converter (a PCF8574 "backpack"), or on the system bus of a processor, where
+its select is decoded from the address on the bus. The display is read in layers, and each layer passes
+to the next one only the data the next one needs:
+
+```
+channels ─► [I2C] ─► [I2C port expander] ─► items "port" ─► [Parallel] ─► items "parallel" ─► [HD44780]
+channels ───────────────────────────────────────────────► [Parallel] ─► items "parallel" ─► [HD44780]
+```
+
+The bus cycles are taken in Parallel, which knows the bus and nothing of the display; HD44780 receives
+the cycles, takes from them only the signals it needs, and knows nothing of the wiring.
+
+- **I2C port expander** (027), over the I2C decoder: the PCF8574 (addresses 0x20 to 0x27) and the
+  PCF8574A (0x38 to 0x3F). Every byte written to the address chosen is the new state of P0 to P7, a byte
+  read is the state of the inputs. It passes a `port` item only when the state changes. Its lane shows
+  the state of the pins, so the backlight of a backpack (P3) is seen there. Also useful on its own
+  (buttons, relays, LEDs on an expander).
+- **The `port` item**: a new state of the pins of an expander, `{value, width}`, given only at the times
+  it changes; the first item is the state at the start.
+- **Parallel** (027): a universal parallel bus decoder, over the channels or over `port` items. Not only
+  for the display: the bus of ROM and RAM chips, of the i8080, the 6800, the i8051, Multibus and the
+  like.
+  - **The lines**, each optional except the data:
+    - the data bus D0 to D31 (16 channels on the Logic16, 32 on the RP2350B);
+    - the address bus A0 to A31, separate, or multiplexed with the data (AD0 to AD7 of the i8051) and
+      latched on the edge of ALE;
+    - the strobes, each with its active level and the edge that samples the bus: read (RD, OE, MRDC,
+      IORC), write (WR, WE, MWTC, IOWC), a single E with R/W (6800, HD44780), PSEN (program memory of
+      the i8051);
+    - the other control lines, sampled with the cycle: chip selects (CS, CE), memory or I/O (IO/M), RS
+      or D/C, READY or XACK.
+  - **Presets** fill in the lines and their levels: memory (A, D, /CE, /OE, /WE), i8080 (A, D, /RD,
+    /WR, IO/M), 6800 (A, D, E, R/W), i8051 (AD0 to AD7, A8 to A15, ALE, /RD, /WR, /PSEN), Multibus
+    (/MRDC, /MWTC, /IORC, /IOWC, /XACK), HD44780 direct (E, RS, RW, D0 to D7 or D4 to D7) and HD44780
+    through a backpack.
+  - **Over the channels**, the channels are found by their names: the decoder tries to read the role of
+    each channel from the name the user gave it (`D0`…`D7`, `DB4`, `A0`…, `AD0`…, `RD`, `WR`, `E`,
+    `EN`, `RS`, `RW`, `CS`, `ALE`, `CLK` and the like); the channels it does not recognise the user
+    assigns by hand.
+  - **Over a port expander**, each bit of the port is assigned to a line. **For the backpack preset the
+    common wiring is set by default** (P0 = RS, P1 = RW, P2 = E, P4 to P7 = D4 to D7) and **every bit
+    can be changed by hand**, because the boards are not all wired alike.
+  - Without a strobe, every change of any line is a cycle (a plain set of pins).
+  - The lane shows each cycle: read or write, the address and the data in hexadecimal.
+  - Where the timing is known (over the channels), data or an address that change in the same sample as
+    the strobe edge, and a strobe pulse shorter than the width set, are reported as errors. Over a port
+    expander the timing is that of the I2C bus and is not checked.
+- **The `parallel` item**: one bus cycle, `{direction, address, address_width, data, data_width,
+  strobe, lines}`: read, write or not known; the address when an address bus is assigned; the strobe
+  that took the cycle; the level of each control line assigned, by its role (`cs`, `rs`, `io_m`, ...).
+  A contract, like `contracts/i2c-items.md`, so that other readers can stand on it (an 8080 or 6800 TFT
+  interface, a parallel ADC, a memory map of a processor).
+- **HD44780** (028), over `parallel` items. It takes only the signals it needs, each chosen in its
+  settings:
+  - **its select**: a chip-select line of the cycle, **an address range decoded from the address on
+    the bus at that moment** (a mask and a value, for a display on the system bus of a processor), or
+    every cycle (direct wiring, backpack);
+  - **RS**: a control line, or a bit of the address (often A0 on a processor bus);
+  - **read or write**: the direction of the cycle, or the R/W line;
+  - **the data**: 8 bits, or 4 bits (D4 to D7) from the bits chosen.
+
+  Cycles that are not selected are ignored. Then: the nibbles of the 4-bit mode paired into bytes,
+  synchronised on the initialisation sequence (0x3, 0x3, 0x3, 0x2), and marked as uncertain when the
+  capture starts in the middle of an exchange; the instructions (clear, home, entry mode, display on/off,
+  shift, function set, CGRAM and DDRAM addresses, busy flag); the characters through the chosen
+  character ROM (A00 or A02); the contents of the display row by row for the chosen geometry (16×2,
+  20×4 ...: the rows of a 20×4 are not consecutive in the DDRAM); the characters written to the CGRAM;
+  a write while an instruction still runs (clear takes about 1.52 ms), from the times of the items.
+- **Chain recipes** (028): the chain through a backpack is four decoders, each with its settings and its
+  source, too many to build by hand. Add decoder offers recipes besides the single decoders:
+  - **HD44780 through an I2C backpack**: I2C, I2C port expander, Parallel with the backpack preset and
+    HD44780, already stacked; **HD44780 direct**: Parallel (lines found by the channel names) and
+    HD44780.
+  - One dialog asks only what the whole chain needs: SCL and SDA (or the channels of the bus), the
+    address of the expander, the geometry of the display. The presets give the rest.
+  - **An instance already in the capture is reused** when it matches the step: an I2C decoder on the
+    same SCL and SDA, an expander on the same I2C instance and address, a Parallel on the same source
+    with the same lines. The dialog shows, for each step, the instances that match and "create a new
+    one"; a matching instance is chosen by default, the first one when there are several. A reused
+    instance is not changed (its settings are the user's, and other decoders may stand on it); when
+    none matches, a new one is created.
+  - The result is ordinary instances, each open to change; the recipe only builds them. The lanes of
+    the new intermediate instances start folded, so the text of the display is seen first; a reused
+    instance keeps its lane as it was.
+  - A recipe is static data in the decoders crate (the steps, their sources, the presets, the questions),
+    not code of its own, so later stacks (Modbus over UART and the like) are recipes too. Recipes saved
+    by the user may come later.
+- **To check first**: whether a descriptor can declare a long list of optional channels (D0 to D31, A0
+  to A31, the control lines), and where the decoder reads the names of the channels; a descriptor reads
+  either the channels or items of one kind today, and Parallel must read either the channels or `port`
+  items; how settings that depend on the preset (the lines shown, their levels and edges) are offered in
+  the setup. Each may need an extension of the decoder API.
+- **Tests**: a recipe on an empty capture creates every step; with a matching I2C decoder it reuses it
+  and changes nothing in it; with an I2C decoder on other channels it creates a new one;
+  HD44780 against synthetic `parallel` items, with no signals, direct and on a processor bus
+  with an address decoded select; Parallel against synthetic `port` items and its own captures and
+  generator, one per preset (a multiplexed i8051 bus among them); the expander against I2C items; the
+  whole chain from the HD44780 generator, direct and through a backpack, giving the same display
+  contents.
 
 ## Risks and open questions
 
