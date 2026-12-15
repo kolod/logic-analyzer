@@ -12,6 +12,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::ID;
 use la_decoders::lanes::{self, Cell, LANE_ROWS, OVERLAY_ROWS};
 use la_decoders::model::Target;
@@ -93,7 +94,7 @@ fn the_plan_has_a_lane_and_overlays_equal_to_the_stored_results() {
         "{channels:?}"
     );
     for overlay in &plan.overlays {
-        let snapshot = &results.overlays[&overlay.channel];
+        let snapshot = &results.overlays[&ChannelRef::Physical(overlay.channel)];
         assert_eq!(overlay.plan, lanes::plan(snapshot, &view, OVERLAY_ROWS));
         assert_eq!(overlay.instance, id);
     }

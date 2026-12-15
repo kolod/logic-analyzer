@@ -52,6 +52,7 @@ pub fn intern(text: &str) -> Option<&'static str> {
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::ChannelRef;
 use crate::model::{Annotation, Item, Target};
 use crate::run::Results;
 use crate::stack::ItemStream;
@@ -106,17 +107,13 @@ pub fn results_of(
         max_annotations: usize::MAX,
     };
     let mut lane = Store::new(unlimited, Arc::clone(budget));
-    let mut overlays: BTreeMap<u8, Store> = BTreeMap::new();
+    let mut overlays: BTreeMap<ChannelRef, Store> = BTreeMap::new();
     for annotation in &block.annotations {
         let store = match annotation.target {
             Target::Lane => &mut lane,
-            // DANN 1 holds physical targets only.
-            Target::Channel(c) => {
-                let Some(c) = c.physical() else { continue };
-                overlays
-                    .entry(c)
-                    .or_insert_with(|| Store::new(unlimited, Arc::clone(budget)))
-            }
+            Target::Channel(c) => overlays
+                .entry(c)
+                .or_insert_with(|| Store::new(unlimited, Arc::clone(budget))),
         };
         store.insert(annotation.clone())?;
     }
@@ -136,6 +133,8 @@ pub fn results_of(
     let results = Results {
         lane: lane.snapshot(),
         overlays: snapshots,
+        channels: None,
+        incomplete_reason: None,
         coverage,
     };
     let stream = ItemStream::new();

@@ -53,6 +53,8 @@ fn job(
         deadlines: Deadlines::default(),
         output,
         inputs,
+        channel_sources: Vec::new(),
+        channel_output: None,
     })
 }
 
@@ -289,4 +291,27 @@ fn a_decoder_with_two_inputs_is_ordered_after_both_and_depends_on_both() {
     assert_eq!(of_one, vec![3, 4]);
     assert_eq!(dependants(&setups, 2), vec![3]);
     assert!(dependants(&setups, 3).is_empty());
+}
+
+#[test]
+fn an_instance_reading_the_channels_of_two_instances_is_ordered_after_both() {
+    let virt = |instance| la_decoders::ChannelRef::Virtual {
+        instance,
+        channel: 0,
+    };
+    // 7 reads the channels of 4 and 2; 2 reads the items of 4; 8 reads the channels of 7.
+    let mut reader = Setup::new(7, testing::BUS_VALUE.id);
+    reader.channels.insert("d0".into(), virt(4));
+    reader.channels.insert("d1".into(), virt(2));
+    let mut upper = Setup::new(2, testing::COPY.id);
+    upper.source = Source::Instance(4);
+    let lower = Setup::new(4, testing::COPY.id);
+    let mut last = Setup::new(8, testing::COPY.id);
+    last.channels.insert("in".into(), virt(7));
+    let setups = vec![last, reader, upper, lower];
+    assert_eq!(stack_order(&setups), vec![4, 2, 7, 8]);
+    assert_eq!(dependants(&setups, 4), vec![2, 7, 8]);
+    assert_eq!(dependants(&setups, 2), vec![7, 8]);
+    assert_eq!(dependants(&setups, 7), vec![8]);
+    assert!(dependants(&setups, 8).is_empty());
 }

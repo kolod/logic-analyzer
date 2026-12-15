@@ -113,7 +113,7 @@ fn run(parts: &[Part], setup: &Setup, limits: ChunkLimits) -> Output {
     let overlay = |c: u8| {
         results
             .overlays
-            .get(&c)
+            .get(&ChannelRef::Physical(c))
             .map(|s| entries(s))
             .unwrap_or_default()
     };

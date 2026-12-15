@@ -146,6 +146,7 @@ error-decoder-unknown_decoder = This session uses a decoder that this version of
 error-decoder-options_skipped = Some saved decoder options were not understood and were skipped, so the defaults are used for them. Check the decoder settings.
 error-decoder-virtual_channel_unknown = That virtual channel does not exist: its decoder was removed or no longer publishes it, so nothing was changed. Choose another channel.
 error-decoder-bus_size = The lines of that bus must be chosen in order, from the first, up to the number the decoder allows, so nothing was changed. Choose the next line or remove the last one.
+error-decoder-source_incomplete = The decoder whose channels this one reads stopped early, so the results end where its channels end. Check that decoder, then start it again to decode the rest.
 
 ### WeAct LogicAnalyzer
 

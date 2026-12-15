@@ -42,9 +42,11 @@ pub const OPTIONS_SKIPPED: &str = "decoder.options_skipped";
 pub const VIRTUAL_CHANNEL_UNKNOWN: &str = "decoder.virtual_channel_unknown";
 /// A bus has fewer lines than it needs, more than it can have, or a gap.
 pub const BUS_SIZE: &str = "decoder.bus_size";
+/// An instance whose channels a decoder reads ended cut or failed: the results end there.
+pub const SOURCE_INCOMPLETE: &str = "decoder.source_incomplete";
 
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 17] = [
+pub const ALL_CODES: [&str; 18] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -62,6 +64,7 @@ pub const ALL_CODES: [&str; 17] = [
     OPTIONS_SKIPPED,
     VIRTUAL_CHANNEL_UNKNOWN,
     BUS_SIZE,
+    SOURCE_INCOMPLETE,
 ];
 
 macro_rules! constructor {
@@ -199,4 +202,10 @@ constructor!(
     bus_size,
     InvalidInput,
     BUS_SIZE
+);
+constructor!(
+    /// A source of virtual channels ended before the capture did.
+    source_incomplete,
+    Resource,
+    SOURCE_INCOMPLETE
 );

@@ -162,7 +162,7 @@ pub enum Refusal {
     Position,
     /// A range ends before it starts.
     Order,
-    /// An overlay targets a channel the capture does not have.
+    /// An overlay targets a channel the capture does not have or the decoder does not read.
     Target,
     /// The colour is outside the palette.
     Style,
@@ -176,6 +176,12 @@ pub enum Refusal {
     Payload,
     /// An item ends before the item that came before it.
     ItemOrder,
+    /// A level of a published channel goes back (decoder API 2.0).
+    OutOfOrder,
+    /// A level of a published channel lies outside the chunk (decoder API 2.0).
+    OutOfChunk,
+    /// A level is written to a channel the decoder does not publish (decoder API 2.0).
+    VirtualChannel,
 }
 
 impl Refusal {
@@ -192,6 +198,9 @@ impl Refusal {
             Refusal::ArgumentLength => "argument_length",
             Refusal::Payload => "payload",
             Refusal::ItemOrder => "item_order",
+            Refusal::OutOfOrder => "out_of_order",
+            Refusal::OutOfChunk => "out_of_chunk",
+            Refusal::VirtualChannel => "virtual_channel",
         }
     }
 }

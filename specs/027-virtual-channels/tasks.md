@@ -140,7 +140,7 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Reading channels (R7)
 
-- [ ] T016 Write failing tests in `crates/decoders/tests/reader_sources.rs`:
+- [X] T016 Write failing tests in `crates/decoders/tests/reader_sources.rs`:
   - a `SignalReader` over a recorded channel, a derived channel and a constant gives `level`, `edges` and `gaps_in`
     as contracts/decoder-api-2.0.md tabulates;
   - simultaneous edges come in role order, then line order;
@@ -148,7 +148,7 @@ Every existing decoder behaves as before, with its tests green.
   - `bus_len(prefix)` counts the lines from `{prefix}0`, and `line_level` equals `level` of the line's role;
   - a derived channel is `Missing` at and beyond its watermark;
   - a constant is never `Missing` before the capture length.
-- [ ] T017 Implement `ChannelSource` (`Recorded` / `Derived` / `Constant`) and the generalized `SignalReader` in
+- [X] T017 Implement `ChannelSource` (`Recorded` / `Derived` / `Constant`) and the generalized `SignalReader` in
   `crates/decoders/src/input.rs`:
   - `from_setup` takes the capture snapshot and a resolver from `InstanceId` to `DerivedSnapshot`;
   - `Edges` merges `TransitionIter`s of both storage kinds;
@@ -158,7 +158,7 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Writing levels (R3)
 
-- [ ] T018 Write failing tests in `crates/decoders/tests/sink_levels.rs`:
+- [X] T018 Write failing tests in `crates/decoders/tests/sink_levels.rs`:
   - `Sink::set_level` / `set_unknown` follow the rules 1–7 of contracts/decoder-api-2.0.md, "Publishing virtual
     channels";
   - an equal level stores nothing;
@@ -167,14 +167,14 @@ Every existing decoder behaves as before, with its tests green.
   - memory is charged to the budget, and `Limit` is returned past it;
   - an overlay on a `Constant` is stored and counted as stored, and an overlay on a channel the setup does not read is
     refused.
-- [ ] T019 Implement `set_level` / `set_unknown` in `crates/decoders/src/run/sink.rs`, writing to a
+- [X] T019 Implement `set_level` / `set_unknown` in `crates/decoders/src/run/sink.rs`, writing to a
   `DerivedChannels` owned by the sink (created from the descriptor's `virtual_channels`, absent when empty). Key
   overlays by `ChannelRef` in `Sink` and `Results`, and publish the derived snapshot with the coverage after each
   chunk.
 
 ### Passes limited by sources (R7, R8)
 
-- [ ] T020 Write failing tests in `crates/decoders/tests/derived_pass.rs`, with a test decoder of `testing.rs` that
+- [X] T020 Write failing tests in `crates/decoders/tests/derived_pass.rs`, with a test decoder of `testing.rs` that
   publishes channels and one that reads them:
   - the reader never gets a chunk beyond the source's watermark;
   - it catches up as the source grows;
@@ -183,20 +183,21 @@ Every existing decoder behaves as before, with its tests green.
   - a source that is cut, fails or hits a limit ends the reader `Cut` at that source's watermark, flagged
     `decoder.source_incomplete`;
   - the results equal those of the same signal recorded on physical channels.
-- [ ] T021 Add to `crates/decoders/src/testing.rs`:
+- [X] T021 Add to `crates/decoders/src/testing.rs`:
   - a decoder that publishes channels: it copies the edges of its input role to a virtual channel `Q`, which is a
     legal FR-003 producer;
   - a decoder with a bus `D` (min 1, max 8) that writes the bus value as a lane annotation at each edge.
-- [ ] T022 Implement the source limits in `crates/decoders/src/run/job.rs` and `crates/decoders/src/run/worker.rs`:
+- [X] T022 Implement the source limits in `crates/decoders/src/run/job.rs` and `crates/decoders/src/run/worker.rs`:
   - `JobSpec` gains `channel_sources: Vec<(InstanceId, DerivedSource)>`, where a `DerivedSource` is a handle that
     yields the latest `DerivedSnapshot`;
-  - it also gains `channels_out: Option<DerivedChannels>`;
+  - it also gains `channel_output: Option<DerivedSource>`; the sink owns the `DerivedChannels` and publishes to it
+    after every chunk;
   - `Pass::advance` reads up to the lowest watermark;
   - the worker waits on sources like a growing capture;
   - the end rules of T020 apply.
 
   Make T020 pass.
-- [ ] T023 Make `stack_order` and `dependants` in `crates/decoders/src/stack.rs` use the new `Setup::below()`. Add
+- [X] T023 Make `stack_order` and `dependants` in `crates/decoders/src/stack.rs` use the new `Setup::below()`. Add
   tests to `crates/decoders/tests/stacking.rs`: an instance reading the virtual channels of two instances is ordered
   after both and is a dependant of both, and the old chains give the old order.
 

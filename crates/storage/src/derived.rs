@@ -210,6 +210,14 @@ impl DerivedChannels {
         self.writers.get(usize::from(channel))?.last_write
     }
 
+    /// The transitions stored in all the channels.
+    #[must_use]
+    pub fn transitions(&self) -> u64 {
+        self.writers
+            .iter()
+            .fold(0, |sum, w| sum.saturating_add(w.blocks.transitions))
+    }
+
     /// Memory accounted for the transitions, their indexes and the not-known ranges, in bytes.
     #[must_use]
     pub fn memory_used(&self) -> u64 {

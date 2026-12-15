@@ -13,10 +13,12 @@ use std::time::{Duration, Instant};
 use la_core::Error;
 use la_diagnostics::{WorkerFailure, WorkerHandle, lock_recover, spawn_worker};
 
-use super::{ChunkLimits, Outcome, Pass, Results, Run, Sink, run_item_pass, run_pass};
+use super::{
+    ChunkLimits, DerivedSource, Outcome, Pass, Results, Run, Sink, run_item_pass, run_pass,
+};
 use crate::descriptor::Descriptor;
 use crate::input::SnapshotSource;
-use crate::setup::Setup;
+use crate::setup::{InstanceId, Setup};
 use crate::stack::{ItemInput, ItemStream};
 use crate::store::{Budget, Limits};
 
@@ -92,6 +94,11 @@ pub struct JobSpec {
     /// The streams of the instances below, with the index of the input role each one is read as, for
     /// a decoder that reads items (empty for a decoder that reads signals).
     pub inputs: Vec<(u8, ItemStream)>,
+    /// The instances whose channels the setup reads, with what they publish (decoder API 2.0);
+    /// empty for a decoder that reads only physical channels and constants.
+    pub channel_sources: Vec<(InstanceId, DerivedSource)>,
+    /// Where the channels this instance publishes go (`None` for a decoder that publishes none).
+    pub channel_output: Option<DerivedSource>,
 }
 
 /// How a pass ended.
@@ -291,13 +298,19 @@ fn work(spec: JobSpec, shared: Arc<Shared>) -> JobEnd {
         deadlines: _,
         output,
         inputs,
+        channel_sources,
+        channel_output,
     } = spec;
     let mut pass = Pass::new(
         descriptor,
         setup,
         run,
         Sink::with_stream(limits, budget, output.clone()),
-    );
+    )
+    .with_sources(channel_sources);
+    if let Some(channel_output) = channel_output {
+        pass = pass.with_output(channel_output);
+    }
     let mut last_publish = Instant::now();
     let mut last_chunk = Instant::now();
     let ran = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -354,11 +367,16 @@ fn work(spec: JobSpec, shared: Arc<Shared>) -> JobEnd {
             // to the supervision of the worker thread.
             let position = pass.position();
             pass.sink().set_coverage(position, true);
+            pass.end_channels(false);
             publish(&shared, pass.sink().results());
             output.end(false);
             std::panic::resume_unwind(payload);
         }
     };
+    if outcome.is_err() {
+        // A failed pass never finished: the instances that read its channels end there too.
+        pass.end_channels(false);
+    }
     pass.sink().compact();
     let results = pass.sink().results();
     // The instances above learn how this pass ended: whole, or cut short.

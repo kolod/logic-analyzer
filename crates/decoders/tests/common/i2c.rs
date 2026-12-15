@@ -440,7 +440,7 @@ pub fn collect(pass: &mut Pass) -> Decoded {
         for entry in snapshot.window(0, u64::MAX) {
             all.push(expected_of(&entry.annotation));
             shapes.push((
-                *channel,
+                channel.physical().unwrap_or(u8::MAX),
                 entry.annotation.style.shape,
                 entry.annotation.style.colour,
             ));

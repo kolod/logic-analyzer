@@ -45,6 +45,7 @@ fn brute_edges(words: &[u32], start: u64, end: u64) -> Vec<Edge> {
                 edges.push(Edge {
                     position,
                     role,
+                    line: 0,
                     rising: after & bit != 0,
                 });
             }

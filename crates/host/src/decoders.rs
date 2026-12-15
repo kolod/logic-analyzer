@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, OptionKind};
 use la_decoders::input::SnapshotSource;
 use la_decoders::lanes::{self, LANE_ROWS, OVERLAY_ROWS};
@@ -716,6 +717,8 @@ impl Shell {
                         deadlines: self.decoders.deadlines,
                         output,
                         inputs: input,
+                        channel_sources: Vec::new(),
+                        channel_output: None,
                     });
                     self.decoders.jobs.insert(id, job);
                     view.state = InstanceState::Running;
@@ -1073,7 +1076,7 @@ impl Shell {
         let results = self.decoders.results.get(&instance)?;
         let snapshot = match reference.target {
             Target::Lane => &results.lane,
-            Target::Channel(c) => results.overlays.get(&c.physical()?)?,
+            Target::Channel(c) => results.overlays.get(&c)?,
         };
         snapshot
             .find(reference.start, reference.id)
@@ -1147,9 +1150,9 @@ impl Shell {
             .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?;
         let snapshot = match selection.annotation.target {
             Target::Lane => &results.lane,
-            Target::Channel(c) => c
-                .physical()
-                .and_then(|c| results.overlays.get(&c))
+            Target::Channel(c) => results
+                .overlays
+                .get(&c)
                 .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?,
         };
         let mut probes = 0;
@@ -1553,7 +1556,7 @@ impl Shell {
                     }),
             });
             for channel in shown_channels {
-                if let Some(snapshot) = results.overlays.get(channel) {
+                if let Some(snapshot) = results.overlays.get(&ChannelRef::Physical(*channel)) {
                     overlay_plans.push(OverlayPlan {
                         channel: *channel,
                         instance: instance.id,

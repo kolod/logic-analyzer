@@ -63,6 +63,8 @@ fn spawn(
         deadlines,
         output: la_decoders::stack::ItemStream::new(),
         inputs: Vec::new(),
+        channel_sources: Vec::new(),
+        channel_output: None,
     })
 }
 

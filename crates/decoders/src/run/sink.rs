@@ -2,12 +2,18 @@
 //!
 //! Everything a decoder emits passes through here: text is sanitized, the record is checked
 //! against the capture (`Annotation::validate`, `Item::validate`) and a refused record is counted
-//! and never stored. Past the annotation count or the memory budget, `annotate` and `emit` return
-//! [`Limit`] and the decoder is expected to return at once.
+//! and never stored. Past the annotation count or the memory budget, `annotate`, `emit` and the
+//! level writes return [`Limit`] and the decoder is expected to return at once.
+//!
+//! A decoder that publishes channels (decoder API 2.0) writes their levels here; the levels go
+//! into a [`DerivedChannels`] that is published with the coverage.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use la_storage::{DerivedChannels, DerivedSnapshot};
+
+use crate::ChannelRef;
 use crate::model::{Annotation, Bounds, Item, Refusal, Target};
 use crate::stack::ItemStream;
 use crate::store::{Budget, Coverage, Full, Limits, Snapshot, Store};
@@ -47,9 +53,15 @@ pub struct Results {
     /// The annotations of the lane.
     pub lane: Arc<Snapshot>,
     /// The overlay annotations of each channel that has any.
-    pub overlays: BTreeMap<u8, Arc<Snapshot>>,
+    pub overlays: BTreeMap<ChannelRef, Arc<Snapshot>>,
     /// How far the pass has got and whether the results are whole.
     pub coverage: Coverage,
+    /// The channels the instance publishes, final before the coverage; `None` for a decoder that
+    /// publishes none.
+    pub channels: Option<DerivedSnapshot>,
+    /// Why the results are incomplete when it is not the pass itself (an error code, such as
+    /// `decoder.source_incomplete`).
+    pub incomplete_reason: Option<&'static str>,
 }
 
 /// The output of one pass.
@@ -59,7 +71,16 @@ pub struct Sink {
     limits: Limits,
     budget: Arc<Budget>,
     lane: Store,
-    overlays: BTreeMap<u8, Store>,
+    overlays: BTreeMap<ChannelRef, Store>,
+    /// The channels an overlay may target (those the setup reads); `None` checks the bounds only.
+    targets: Option<Vec<ChannelRef>>,
+    /// The channels the decoder publishes.
+    channels_out: Option<DerivedChannels>,
+    /// The memory charged for them.
+    channel_bytes: u64,
+    /// Where a level may be written: the chunk, from the coverage already reported.
+    window: (u64, u64),
+    incomplete_reason: Option<&'static str>,
     stream: ItemStream,
     item_bytes: u64,
     last_item_end: u64,
@@ -91,6 +112,11 @@ impl Sink {
             limits,
             lane: Store::new(store_limits, Arc::clone(&budget)),
             overlays: BTreeMap::new(),
+            targets: None,
+            channels_out: None,
+            channel_bytes: 0,
+            window: (0, u64::MAX),
+            incomplete_reason: None,
             budget,
             stream,
             item_bytes: 0,
@@ -105,6 +131,118 @@ impl Sink {
     /// Sets what records are checked against (the snapshot the chunk was cut from).
     pub fn set_bounds(&mut self, bounds: Bounds) {
         self.bounds = bounds;
+    }
+
+    /// Makes the sink keep `count` published channels (none when 0), each not known from 0.
+    pub fn set_virtual_channels(&mut self, count: u8) {
+        self.channels_out = (count > 0).then(|| DerivedChannels::new(count));
+    }
+
+    /// Restricts overlays to these channels (the channels the setup reads).
+    pub fn set_targets(&mut self, targets: impl IntoIterator<Item = ChannelRef>) {
+        self.targets = Some(targets.into_iter().collect());
+    }
+
+    /// Sets where levels may be written: `[start, end]`, both inclusive.
+    pub fn set_window(&mut self, start: u64, end: u64) {
+        self.window = (start, end);
+    }
+
+    /// Records why the results are incomplete (an error code).
+    pub fn set_incomplete_reason(&mut self, code: &'static str) {
+        self.incomplete_reason = Some(code);
+    }
+
+    /// Publishes the channels the decoder writes, final before the coverage; `None` for a decoder
+    /// that publishes none.
+    pub fn publish_channels(&mut self) -> Option<DerivedSnapshot> {
+        let covered = self.covered;
+        self.channels_out.as_mut().map(|c| c.publish(covered))
+    }
+
+    /// Marks the published channels as ended, whole or not.
+    pub fn end_channels(&mut self, whole: bool) {
+        if let Some(channels) = &mut self.channels_out {
+            channels.end(whole);
+        }
+    }
+
+    /// Publishes a level of channel `channel` (an index into the descriptor's
+    /// `virtual_channels`) from `position` on. A write that goes back, lies outside the chunk or
+    /// names a channel the decoder does not publish is refused and counted; a level equal to the
+    /// current one stores nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Limit`] as for [`Sink::annotate`].
+    pub fn set_level(&mut self, channel: u8, position: u64, high: bool) -> Result<(), Limit> {
+        self.write_level(channel, position, Some(high))
+    }
+
+    /// Marks channel `channel` as not known from `position` on, under the rules of
+    /// [`Sink::set_level`].
+    ///
+    /// # Errors
+    ///
+    /// [`Limit`] as for [`Sink::annotate`].
+    pub fn set_unknown(&mut self, channel: u8, position: u64) -> Result<(), Limit> {
+        self.write_level(channel, position, None)
+    }
+
+    fn write_level(
+        &mut self,
+        channel: u8,
+        position: u64,
+        level: Option<bool>,
+    ) -> Result<(), Limit> {
+        let refusal = match &self.channels_out {
+            Some(c) if channel < c.channels() => {
+                if position < self.window.0 || position > self.window.1 {
+                    Some(Refusal::OutOfChunk)
+                } else if c.last_write(channel).is_some_and(|last| position < last) {
+                    Some(Refusal::OutOfOrder)
+                } else {
+                    None
+                }
+            }
+            _ => Some(Refusal::VirtualChannel),
+        };
+        if let Some(refusal) = refusal {
+            self.refused.note(refusal);
+            return Ok(());
+        }
+        if self.stored_count() >= self.limits.max_annotations {
+            return Err(self.stop(Full::Count));
+        }
+        let Some(channels) = &mut self.channels_out else {
+            return Ok(());
+        };
+        let written = match level {
+            Some(high) => channels.set_level(channel, position, high),
+            None => channels.set_unknown(channel, position),
+        };
+        let used = channels.memory_used();
+        if written.is_err() {
+            // Two transitions at one position: the second goes back.
+            self.refused.note(Refusal::OutOfOrder);
+            return Ok(());
+        }
+        let more = used.saturating_sub(self.channel_bytes);
+        if more > 0 {
+            if !self.budget.reserve(more) {
+                return Err(self.stop(Full::Memory));
+            }
+            self.channel_bytes = used;
+        }
+        Ok(())
+    }
+
+    /// The annotations and published transitions, which share the count limit.
+    fn stored_count(&self) -> usize {
+        let transitions = self.channels_out.as_ref().map_or(0, |c| {
+            usize::try_from(c.transitions()).unwrap_or(usize::MAX)
+        });
+        self.annotation_count().saturating_add(transitions)
     }
 
     /// The annotations stored (lane and overlays).
@@ -152,16 +290,18 @@ impl Sink {
             self.refused.note(refusal);
             return Ok(());
         }
-        if self.annotation_count() >= self.limits.max_annotations {
+        if let Target::Channel(target) = annotation.target {
+            if self.targets.as_ref().is_some_and(|t| !t.contains(&target)) {
+                self.refused.note(Refusal::Target);
+                return Ok(());
+            }
+        }
+        if self.stored_count() >= self.limits.max_annotations {
             return Err(self.stop(Full::Count));
         }
         let result = match annotation.target {
             Target::Lane => self.lane.insert(annotation),
-            Target::Channel(target) => {
-                let Some(channel) = target.physical() else {
-                    self.refused.note(Refusal::Target);
-                    return Ok(());
-                };
+            Target::Channel(channel) => {
                 let budget = Arc::clone(&self.budget);
                 self.overlays
                     .entry(channel)
@@ -231,10 +371,13 @@ impl Sink {
             store.set_coverage(coverage);
             overlays.insert(*channel, store.snapshot());
         }
+        let covered = self.covered;
         Results {
             lane: self.lane.snapshot(),
             overlays,
             coverage,
+            channels: self.channels_out.as_mut().map(|c| c.publish(covered)),
+            incomplete_reason: self.incomplete_reason,
         }
     }
 
@@ -249,6 +392,7 @@ impl Sink {
 
 impl Drop for Sink {
     fn drop(&mut self) {
-        self.budget.release(self.item_bytes);
+        self.budget
+            .release(self.item_bytes.saturating_add(self.channel_bytes));
     }
 }
