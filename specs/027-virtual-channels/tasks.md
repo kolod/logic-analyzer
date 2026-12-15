@@ -262,7 +262,7 @@ chooser.
 **Independent Test**: SPI bit-banged through a PCF8574 decodes, from SCL and SDA alone, to the same bytes as on
 physical channels (SC-001).
 
-- [ ] T031 [US1] Check the edge at which the PCF8574 and PCF8574A outputs change after a written byte, against the
+- [X] T031 [US1] Check the edge at which the PCF8574 and PCF8574A outputs change after a written byte, against the
   NXP PCF8574/PCF8574A and TI PCF8574 datasheets (the output valid time and its reference edge). Record the result,
   with the datasheet sections, in `specs/027-virtual-channels/research.md` R9. If the reference is the falling edge
   of SCL at the end of the acknowledge, amend `contracts/pcf8574-decoder.md` (optional `scl` role) before T032.
@@ -271,7 +271,7 @@ physical channels (SC-001).
   - a write to 0x20 sets P0–P7 at the acknowledge edge (T031), with bit n on Pn;
   - writes to other addresses are ignored;
   - a NAK gives an error mark and no change;
-  - a read sets the state at the byte's start;
+  - a read sets the state at the acknowledge before the byte (`end − 1` of the item before it, T031);
   - a repeated equal state adds no transition;
   - several bytes in one transfer and a repeated start each make a state;
   - before the first state and after a gap, the pins are not known;

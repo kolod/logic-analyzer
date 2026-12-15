@@ -34,18 +34,17 @@ never its own.
 | address item, other address or NAK | disarm |
 | data byte, armed for write, ACK | new state = the byte, effective at `item.end − 1` (the SCL rising edge of the acknowledge bit) |
 | data byte, armed for write, NAK | error mark `pcf8574-nak` over the byte, no change, disarm |
-| data byte, armed for read | state read back = the byte, effective at `item.start` (the SCL rising edge of the first bit) |
+| data byte, armed for read | state read back = the byte, effective at `end − 1` of the item before it in the transaction (the address item or the previous data byte): the SCL rising edge of the acknowledge clock pulse at which the port was sampled |
 | stop | disarm |
 | capture gap (from the chunk's `gaps`) | every pin becomes not known from the start of the gap until the next state |
 
 The state is written to `P0`..`P7` (bit *n* = `Pn`) with `set_level`. The sink drops levels that do not change, so a
 repeated state gives no transition. Before the first state every pin is not known (the sink's initial state).
 
-**To check while implementing** (task before the decoder): the edge chosen for a write is checked against the NXP
-PCF8574/PCF8574A and TI PCF8574 datasheets (the output valid time `t_v(Q)` / `t_pv` and its reference edge). If the
-datasheets refer the change to the falling edge of SCL at the end of the acknowledge bit, that edge is used instead.
-It is then found as the next SCL edge after `item.end − 1`, which needs SCL as a signal. In that case the decoder
-gets a single optional `scl` role (sharing the I2C decoder's channel) and this contract is amended.
+**Checked against the datasheets** (T031, research R9): the outputs are valid at most `t_pv` = 4 µs after the
+LOW-to-HIGH transition of SCL in the acknowledge clock pulse of the written byte, and a read samples the port at the
+acknowledge clock pulse before the byte (`t_ps` set-up 0 µs, `t_ph` hold 4 µs). Both edges are ends of I2C items, so
+the decoder reads items only and has no `scl` role.
 
 ## Lane
 

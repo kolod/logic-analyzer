@@ -174,13 +174,28 @@ sources it returns today. `stack_order`, `dependants`, the restart of dependants
   - a write byte not acknowledged gives an error mark and no change.
 - **Where a state takes effect**:
   - *for a write*, at the SCL rising edge of the byte's acknowledge bit, which is the item's `end − 1` by the I2C item
-    contract and so a real transition of SCL. The datasheets of both chips state that the outputs change on the
-    acknowledge clock pulse of the written byte (output valid time `t_v(Q)` / `t_pv`, a few µs), so the edge chosen is
-    within one SCL half-period of the change. The exact edge and its tolerance are checked against the NXP and TI
-    datasheets as a task before the decoder is written; if the falling edge proves to be the reference, the I2C item
-    contract is not enough and the decoder reads the SCL edge itself.
-  - *for a read*, at the item's `start`, the SCL rising edge of the byte's first bit, which is when the levels read
-    are on SDA.
+    contract and so a real transition of SCL.
+  - *for a read*, at the SCL rising edge of the acknowledge clock pulse before the byte, which is the `end − 1` of the
+    item before it in the transaction (the address item or the previous data byte): the port is sampled there, and
+    the byte only carries those levels out on SDA afterwards.
+- **Checked against the datasheets (T031, 2026-12-15)**:
+  - *Philips PCF8574, product specification of 2002 Nov 22* (supersedes 2002 Jul 29), section 10 "DC
+    characteristics", port timing with C_L ≤ 100 pF: `t_pv` output data valid, max 4 µs; `t_su` input data set-up,
+    min 0 µs; `t_h` input data hold, min 4 µs (Figs 11 and 12). The text under Fig.12: on a stop "data present at the
+    last acknowledge phase is valid (output mode)". Fig.11 "WRITE mode (output)" puts `t_pv` after the acknowledge of each
+    data byte. Fig.12 "READ mode (input)" puts the hold time `t_ph` after the acknowledge of the address and the
+    set-up time `t_ps` before the acknowledge that follows the first data byte. So the port is sampled at the
+    acknowledge clock pulse before each byte read.
+  - *TI PCF8574 (SCPS068, revision K)*, parameter measurement figure of the write mode: the `t_pv` arrow starts at
+    the measurement mark on the rising edge of SCL, at 0.3 × V_CC, of the clock pulse labelled "A" (slave
+    acknowledge), and ends where P*n* leaves "Unstable Data". This was read from the geometry of the figure in the
+    PDF; the text of TI's timing table could not be extracted.
+  - The current NXP datasheet (`PCF8574_PCF8574A.pdf`, where the parameter is named `t_v(Q)`) could not be fetched
+    (HTTP 404) and was not checked.
+  - **Result**: the reference of a write is the *rising* edge of the acknowledge clock pulse, and the outputs change
+    within 4 µs of it, while SCL is high (`t_HIGH` ≥ 4.0 µs at 100 kHz). The edge chosen is therefore at most 4 µs
+    before the real change. The contract keeps reading items only, with no `scl` role. The read rule was moved from
+    the byte's first bit to the acknowledge before it.
 - **Not known**: from 0 to the first state, and from each gap of the capture to the next state after it (R2).
 - **The lane**: one block per state, `0xA5` with `1010 0101` below when there is room, a read block in a different
   shade, and an error mark for a NAK.
