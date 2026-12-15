@@ -354,11 +354,18 @@ pub fn run_item_pass(
                 length: snapshot.length(),
                 channels: snapshot.channels(),
             });
+            let gaps = snapshot
+                .gaps()
+                .iter()
+                .filter(|g| g.start >= pass.position && g.start < read.covered)
+                .copied()
+                .collect();
             let chunk = ItemChunk {
                 items: read.items,
                 from: read.from,
                 covered: read.covered,
                 sample_rate_hz: snapshot.sample_rate_hz(),
+                gaps,
             };
             pass.sink.set_window(pass.reported, chunk.covered);
             let result = pass.run.process_items(&chunk, &mut pass.sink);

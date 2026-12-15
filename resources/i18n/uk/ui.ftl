@@ -544,3 +544,16 @@ status-files-waiting = { $count ->
 }
 instance-unreachable-title = Logic Analyzer уже запущено
 instance-unreachable-body = Logic Analyzer уже запущено, але він не відповідає, тож файл не вдалося в ньому відкрити. Перейдіть до його вікна або закрийте його (чи завершіть у диспетчері завдань) і спробуйте ще раз.
+decoder-pcf8574-name = Розширювач портів I2C
+decoder-pcf8574-description = Читає результати декодера I2C і стежить за вісьмома виводами P0–P7 мікросхеми PCF8574 або PCF8574A: кожен байт, записаний у мікросхему, задає їх, кожен прочитаний байт їх показує. Виводи — віртуальні канали, які можуть читати інші декодери.
+decoder-pcf8574-chip = Мікросхема
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Виводи адреси A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = читання 0x{ $value } · { $second }
+ann-pcf8574-read = Ч { $value }
+ann-pcf8574-nak-long = не підтверджено
+ann-pcf8574-nak = NAK

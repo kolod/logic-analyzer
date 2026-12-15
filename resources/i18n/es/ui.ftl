@@ -543,3 +543,16 @@ status-files-waiting = { $count ->
 }
 instance-unreachable-title = Logic Analyzer ya se está ejecutando
 instance-unreachable-body = Logic Analyzer ya se está ejecutando pero no responde, así que el archivo no se pudo abrir en él. Cambie a su ventana, o ciérrelo (o finalícelo en el administrador de tareas) y vuelva a intentarlo.
+decoder-pcf8574-name = Expansor de puertos I2C
+decoder-pcf8574-description = Lee los resultados de un decodificador I2C y sigue los ocho pines P0 a P7 de un PCF8574 o PCF8574A: cada byte escrito en el chip los fija y cada byte leído los muestra. Los pines son canales virtuales que otros decodificadores pueden leer.
+decoder-pcf8574-chip = Chip
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Pines de dirección A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = leído 0x{ $value } · { $second }
+ann-pcf8574-read = L { $value }
+ann-pcf8574-nak-long = sin acuse de recibo
+ann-pcf8574-nak = NAK

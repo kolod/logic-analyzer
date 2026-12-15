@@ -87,6 +87,9 @@ pub struct ItemChunk {
     pub covered: u64,
     /// The sample rate of the capture in hertz.
     pub sample_rate_hz: u64,
+    /// The gaps of the capture (lost samples) that start in this chunk, from where the last chunk
+    /// ended to `covered`, sorted: each gap is given once (decoder API 2.0).
+    pub gaps: Vec<Gap>,
 }
 
 /// Read-only access to the channels assigned to the roles of one instance.

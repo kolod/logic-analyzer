@@ -11,7 +11,7 @@
 | `signals`, `buses` | none |
 | `virtual_channels` | `P0`, `P1`, … `P7` |
 | `outputs` | none (it publishes levels, not items) |
-| `generator` | true (stacked) |
+| `generator` | true (stacked); `false` until the generator below lands (T068) |
 | `lane_rows` | 1 |
 | `block_outline` | `Hexagon` |
 
@@ -33,7 +33,7 @@ never its own.
 | address item, 7-bit, equal to its own, ACK | arm with the direction of the item |
 | address item, other address or NAK | disarm |
 | data byte, armed for write, ACK | new state = the byte, effective at `item.end − 1` (the SCL rising edge of the acknowledge bit) |
-| data byte, armed for write, NAK | error mark `pcf8574-nak` over the byte, no change, disarm |
+| data byte, armed for write, NAK | error mark `ann-pcf8574-nak-long` over the byte, no change, disarm |
 | data byte, armed for read | state read back = the byte, effective at `end − 1` of the item before it in the transaction (the address item or the previous data byte): the SCL rising edge of the acknowledge clock pulse at which the port was sampled |
 | stop | disarm |
 | capture gap (from the chunk's `gaps`) | every pin becomes not known from the start of the gap until the next state |
@@ -50,9 +50,9 @@ the decoder reads items only and has no `scl` role.
 
 | Block | Text (long → short) | Style |
 |---|---|---|
-| write state | `0xA5 · 1010 0101` → `0xA5` → `A5` | normal |
-| read state | `read 0xA5 · 1010 0101` → `R A5` | a second colour |
-| NAK | `not acknowledged` → `NAK` | error |
+| write state | `0xA5 · 1010 0101` → `0xA5` → `A5` | colour 4 |
+| read state | `read 0xA5 · 1010 0101` → `R A5` | colour 2 |
+| NAK | `not acknowledged` → `NAK` | error (colour 0) |
 
 A write block spans from the byte's `start` to its `end`. The text is localized, and the bits are written P7 to P0,
 left to right.
@@ -79,5 +79,7 @@ left to right.
 ## Messages (English source; translated into de, fr, es, ja, uk)
 
 `decoder-pcf8574-name`, `decoder-pcf8574-description`, `decoder-pcf8574-chip`, `decoder-pcf8574-chip-pcf8574`,
-`decoder-pcf8574-chip-pcf8574a`, `decoder-pcf8574-address`, `pcf8574-state`, `pcf8574-state-short`, `pcf8574-read`,
-`pcf8574-read-short`, `pcf8574-nak`, `pcf8574-nak-short`.
+`decoder-pcf8574-chip-pcf8574a`, `decoder-pcf8574-address`; the lane texts `ann-pcf8574-write-full` (with the shorter
+forms `ann-pcf8574-write` and `ann-pcf8574-write-bare`), `ann-pcf8574-read-long` (`ann-pcf8574-read`) and
+`ann-pcf8574-nak-long` (`ann-pcf8574-nak`). The arguments are `value` (the byte in hex) and `second` (its bits,
+P7 to P0, in two groups of four).

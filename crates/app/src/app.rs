@@ -5590,13 +5590,13 @@ mod tests {
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-registered");
-        // The built-in decoders: the sample decoder, I2C, SPI, UART and Modbus RTU.
-        assert_eq!(app.shell.state().decoders.catalogue.len(), 5);
+        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU and PCF8574.
+        assert_eq!(app.shell.state().decoders.catalogue.len(), 6);
         app.shell
             .register_decoder(&ECHO, la_decoders::decoders::clocked_bits::create)
             .unwrap();
         let catalogue = &app.shell.state().decoders.catalogue;
-        assert_eq!(catalogue.len(), 6);
+        assert_eq!(catalogue.len(), 7);
         let echo = catalogue.iter().find(|c| c.id == "test.echo").unwrap();
         // The setup form is built from the descriptor: its signals and options.
         assert_eq!(echo.signals.len(), 2);
@@ -5679,7 +5679,7 @@ mod tests {
             .iter()
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
         assert!(names.iter().any(|(id, _)| id == "spi" || id == "uart"));
         for (id, _) in &names {
             let _ = app.update(Message::MenuToggled(menu));

@@ -266,7 +266,7 @@ physical channels (SC-001).
   NXP PCF8574/PCF8574A and TI PCF8574 datasheets (the output valid time and its reference edge). Record the result,
   with the datasheet sections, in `specs/027-virtual-channels/research.md` R9. If the reference is the falling edge
   of SCL at the end of the acknowledge, amend `contracts/pcf8574-decoder.md` (optional `scl` role) before T032.
-- [ ] T032 [P] [US1] Write failing tests in `crates/decoders/tests/pcf8574.rs` over hand-built I2C item streams (the
+- [X] T032 [P] [US1] Write failing tests in `crates/decoders/tests/pcf8574.rs` over hand-built I2C item streams (the
   contract of 008):
   - a write to 0x20 sets P0–P7 at the acknowledge edge (T031), with bit n on Pn;
   - writes to other addresses are ignored;
@@ -279,12 +279,12 @@ physical channels (SC-001).
   - 10-bit addresses are never its own;
   - lane texts long → short;
   - a truncated transaction at the end of the capture.
-- [ ] T033 [US1] Implement the descriptor and options of contracts/pcf8574-decoder.md in
+- [X] T033 [US1] Implement the descriptor and options of contracts/pcf8574-decoder.md in
   `crates/decoders/src/decoders/pcf8574/mod.rs`.
-- [ ] T034 [US1] Implement the run of the PCF8574 decoder (the arm/disarm state machine, `set_level` per pin,
+- [X] T034 [US1] Implement the run of the PCF8574 decoder (the arm/disarm state machine, `set_level` per pin,
   `set_unknown` on gaps, lane blocks and NAK marks) in `crates/decoders/src/decoders/pcf8574/mod.rs`, and its texts
   in `crates/decoders/src/decoders/pcf8574/text.rs`. Make T032 pass.
-- [ ] T035 [US1] Register `pcf8574` in `Registry::builtin` in `crates/decoders/src/registry.rs` (the decoder only; the
+- [X] T035 [US1] Register `pcf8574` in `Registry::builtin` in `crates/decoders/src/registry.rs` (the decoder only; the
   generator comes in US7).
 - [ ] T036 [P] [US1] Write a failing test in `crates/decoders/tests/spi_through_expander.rs`:
   1. build the I2C signal of writes to a PCF8574 that bit-bang a known SPI byte sequence (P0 = SCK, P1 = MOSI,

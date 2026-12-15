@@ -105,6 +105,11 @@ Rules:
 7. `channel` is an index into `virtual_channels`. An index out of range is a decoder bug: the write is refused and
    counted.
 
+An item decoder learns of the gaps of the capture from `ItemChunk::gaps: Vec<Gap>` (added): the gaps that start in
+the chunk, from where the last chunk ended to `covered`, sorted, each given once. A decoder that publishes channels
+makes them not known from the start of a gap (`set_unknown`), because the levels after a gap are not known until an
+item shows them again.
+
 ## Overlays
 
 `Target::Channel(ChannelRef)`. A decoder targets the `ChannelRef` of a role, from `setup.channels` (bus lines included).
