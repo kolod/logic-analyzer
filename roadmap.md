@@ -36,10 +36,11 @@ built and verified without capture hardware, using the virtual device.
 | 025 | `025-open-files-association` | Opening files given on the command line and the `.lasession` file association: each file opens in a tab of its own; one copy of the program per user, so a second start hands its files to the running window, which opens them in new tabs and comes to the front (open queue in the host, host API 3.1); the Windows installer registers the file type for the user, the Debian package installs the MIME type, its icon and a desktop entry for several files; both quick checks verify the association. | 026 |
 | 026 | `026-capture-tabs` | Tabs at the bottom of the window: every capture goes into the Capture tab, `»` keeps it in a tab of its own, files open in tabs, Save saves the tab shown, the tab menu closes, clears and copies channel settings and decoders to another tab; only the two tabs used last stay in memory (unsaved ones go to temporary files); closing asks nothing and the next start restores every tab (host API 3.0). | 003, 006 |
 | 027 | `027-virtual-channels` | Virtual channels in the decoder API: a decoder can publish its output as channels that the next decoders read like physical ones; virtual channels shown as signal lanes through a menu; the constant channels `0` and `1`; a channel picker for every signal role (grouped, filtered as one types, picking a lane in the signal view); channel identifiers (`{decoder}_{n}.{channel}` for virtual, the name for physical), a registry of the channels with their names, the dependency tree rebuilt from the channel identifiers, transitions and gaps tied to the transitions of the real channels; inputs with no fixed count (a field for the next channel appears once the previous one is chosen); the **I2C port expander** (PCF8574, PCF8574A) as the first decoder that publishes virtual channels (P0 to P7). See "Parallel bus and HD44780" below. | 008, 021 |
-| 028 | `028-parallel-bus-decoder` | A universal **Parallel** bus decoder over channels, physical or virtual: a data bus, an address bus (separate or multiplexed with the data and latched on ALE), the strobes and control lines (RD, WR, E, R/W, CS, ALE, PSEN, ...), with presets (memory ROM/RAM, i8080, 6800, i8051, Multibus, HD44780 direct and through a backpack); lines found by the channel names; one `parallel` item per bus cycle; timing errors where the timing is real; the `parallel` item contract. See "Parallel bus and HD44780" below. | 027 |
-| 029 | `029-logic-expressions` | A decoder that computes virtual channels from channels by formulas in a VHDL-like syntax: chip selects from an address and enable signals, any glue logic. See "Parallel bus and HD44780" below. | 027 |
-| 030 | `030-hd44780-decoder` | HD44780 character display decoder over the bus cycles of Parallel, taking only the signals it needs (its select, RS, read or write, 4 or 8 data bits); 4-bit nibble pairing and its synchronisation, the instructions, the characters (A00 or A02 character ROM), the display contents by geometry (16×2, 20×4 ...), CGRAM characters, a write while an instruction still runs; a generator; **chain recipes** in Add decoder (HD44780 through an I2C backpack, HD44780 direct) that build the whole stack, reusing a matching instance already there. See "Parallel bus and HD44780" below. | 028 |
-| 031+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing the installer and the package. | — |
+| 028 | `028-channel-buses` | Buses of channels in the signal view: channels whose names share one prefix and differ by a number (`D0` to `D7`, `A8` to `A15`, `pcf8574_1.P4` to `P7`) are grouped into a named bus; the context menu of a bus switches between its lines shown one by one and one lane with the value of the bus in hexadecimal (`0x3F`, as VHDL waveform viewers and datasheets show it); the bus is kept in the session and offered by the channel picker to fill a bus role in one step. See "Parallel bus and HD44780" below. | 027 |
+| 029 | `029-parallel-bus-decoder` | A universal **Parallel** bus decoder over channels, physical or virtual: a data bus, an address bus (separate or multiplexed with the data and latched on ALE), the strobes and control lines (RD, WR, E, R/W, CS, ALE, PSEN, ...), with presets (memory ROM/RAM, i8080, 6800, i8051, Multibus, HD44780 direct and through a backpack); lines found by the channel names; one `parallel` item per bus cycle; timing errors where the timing is real; the `parallel` item contract. See "Parallel bus and HD44780" below. | 027, 028 |
+| 030 | `030-logic-expressions` | A decoder that computes virtual channels from channels by formulas in a VHDL-like syntax: chip selects from an address and enable signals, any glue logic. See "Parallel bus and HD44780" below. | 027 |
+| 031 | `031-hd44780-decoder` | HD44780 character display decoder over the bus cycles of Parallel, taking only the signals it needs (its select, RS, read or write, 4 or 8 data bits); 4-bit nibble pairing and its synchronisation, the instructions, the characters (A00 or A02 character ROM), the display contents by geometry (16×2, 20×4 ...), CGRAM characters, a write while an instruction still runs; a generator; **chain recipes** in Add decoder (HD44780 through an I2C backpack, HD44780 direct) that build the whole stack, reusing a matching instance already there. See "Parallel bus and HD44780" below. | 029 |
+| 032+ | as needed | More decoders (1-Wire, ...), raw data export, `.sr` import/export, signing the installer and the package. | — |
 
 ## Notes on the order
 
@@ -113,7 +114,7 @@ resolution of chained boards. What is known so far is in
 analysis is done the open points of "Risks and open questions" below stay open and no further 017 work
 should be started.
 
-## Parallel bus and HD44780 (027 to 030)
+## Parallel bus and HD44780 (027 to 031)
 
 What the features cover, as asked by the owner; the specifications decide the details.
 
@@ -139,8 +140,8 @@ the cycles, takes from them only the signals it needs, and knows nothing of the 
 - **Identifiers**: `{decoder}_{n}.{channel}` for a virtual channel (`pcf8574_1.P0`: the channel P0 of
   the first PCF8574 instance), the name of the channel for a physical one. Setups refer to channels by
   these identifiers, and sessions store them.
-- **The registry of channels**: a decoder asks for the channels there are, physical and virtual, with
-  their names; that is where Parallel and the others read the names to find the role of each line.
+- **The registry of channels**: the host knows the channels there are, physical and virtual, with
+  their names, and offers them to every decoder's roles. Decoders do not read names while decoding.
 - **Dependencies**: a decoder may read virtual channels of several decoders (Parallel reading P0 to P7
   of an expander and CS from Logic expressions). The tree of dependencies is rebuilt from the channel
   identifiers the setups use; a cycle is refused, and a decoder runs only as far as every source it
@@ -183,7 +184,40 @@ the cycles, takes from them only the signals it needs, and knows nothing of the 
   can be built from the widgets of iced 0.14 (`combo_box` filters as one types, but groups and colour
   marks may need an overlay of our own).
 
-### Parallel (028)
+### Channel buses (028)
+
+A group of channels seen and chosen as one: the data or address lines of a parallel bus, the pins of a
+port. A view feature, before Parallel, so that the buses of 029 to 031 are seen as values and chosen in
+one step.
+
+- **The rule of names**: every channel of a bus has the same prefix followed by a number (`D0` to `D7`,
+  `DB4` to `DB7`, `A8` to `A15`); the numbers follow each other with no gap and no repeat, and the
+  channel with the lowest number is bit 0 of the value. A channel whose name does not follow the rule
+  cannot join the bus, and the message says why. The name of the bus is its prefix (`D`, `A`), unless
+  the user gives another; it must not clash with the name of a channel.
+- **Making a bus**: from the context menu of a channel lane, or of several lanes selected, "Make a bus"
+  takes the channels that follow the rule; the lanes move together in the order of their numbers.
+  Channels of any kind may form a bus: physical, and virtual ones shown as lanes (`pcf8574_1.P4` to
+  `P7`). "Ungroup" gives back the separate lanes.
+- **Two ways to show it, switched in the context menu of the bus**:
+  - **as lines**: the lanes of its channels, one by one, under the name of the bus, which can be folded;
+  - **as a bus**: one lane instead of n, with the value of the bus in hexadecimal with the prefix `0x`
+    (`0x3F`), as VHDL waveform viewers and datasheets show it; a new value at each change of any line,
+    the usual crossed shape at each change; as many digits as the width needs (`0x3` for 2 lines, `0x3F`
+    for 8, `0x003F` for 16); a value where any line is not known or in a gap is drawn as not known.
+  The choice is kept per bus.
+- **Drawing within Principle VIII**: the value lane is summarised per pixel from the indexed transitions
+  of its lines, at a cost bounded by the number of lines, not by the samples.
+- **In the session**: the buses, their names, members, order and way of showing, in the view section;
+  a member that no longer exists (a virtual channel of a deleted decoder) leaves the bus, and a bus left
+  with fewer than two lines is ungrouped, with one message.
+- **With the decoders**: the channel picker of 027 offers the buses as a group of their own; choosing a
+  bus for a bus role (D, A) fills its lines in one step, bit 0 first. Markers snap to the edges of a bus
+  lane like to any other.
+- **To check first**: how a bus lane takes markers and measurements (edges of any line), and whether the
+  value can also be shown in binary or decimal later without changing the session format.
+
+### Parallel (029)
 
 A universal parallel bus decoder over channels, physical or virtual. Not only for the display: the bus
 of ROM and RAM chips, of the i8080, the 6800, the i8051, Multibus and the like.
@@ -201,9 +235,11 @@ of ROM and RAM chips, of the i8080, the 6800, the i8051, Multibus and the like.
   IO/M), 6800 (A, D, E, R/W), i8051 (AD0 to AD7, A8 to A15, ALE, /RD, /WR, /PSEN), Multibus (/MRDC,
   /MWTC, /IORC, /IOWC, /XACK), HD44780 direct (E, RS, RW, D0 to D7 or D4 to D7) and HD44780 through a
   backpack.
-- **The lines are found by the channel names** read from the registry: `D0`…`D7`, `DB4`, `A0`…,
-  `AD0`…, `RD`, `WR`, `E`, `EN`, `RS`, `RW`, `CS`, `ALE`, `CLK` and the like, and `P0` to `P7` of an
-  expander for the backpack preset. The channels it does not recognise the user assigns by hand.
+- **The lines are found by the channel names**: the names recognised for each role are declared in
+  the descriptor (`Signal::aliases`, `Bus::prefix`): `D0`…`D7`, `DB4`, `A0`…, `AD0`…, `RD`, `WR`, `E`,
+  `EN`, `RS`, `RW`, `CS`, `ALE`, `CLK` and the like, and `P0` to `P7` of an expander for the backpack
+  preset. The host matches them against the registry of 027 when the decoder is added. The channels
+  not recognised the user assigns by hand.
 - **For the backpack preset the common wiring is set by default** (P0 = RS, P1 = RW, P2 = E, P4 to
   P7 = D4 to D7) and **every line can be reassigned by hand**, because the boards are not all wired
   alike.
@@ -218,7 +254,7 @@ of ROM and RAM chips, of the i8080, the 6800, the i8051, Multibus and the like.
   A contract, like `contracts/i2c-items.md`, so that other readers can stand on it (an 8080 or 6800 TFT
   interface, a parallel ADC, a memory map of a processor).
 
-### Logic expressions (029)
+### Logic expressions (030)
 
 A decoder that computes virtual channels from channels, physical or virtual, by formulas: above all the
 chip selects of a processor bus, decoded from the address and the enable signals, and any other glue
@@ -235,7 +271,7 @@ logic.
 - **To check first**: which subset of VHDL is enough (vectors, `downto`, hexadecimal and binary
   constants, `when … else`), and how the errors of a formula are shown.
 
-### HD44780 (030)
+### HD44780 (031)
 
 Over `parallel` items. It takes only the signals it needs, each chosen in its settings:
 
@@ -280,6 +316,9 @@ sources, too many to build by hand. Add decoder offers recipes besides the singl
   role on `0` or `1` reads a constant level with no edges; the picker offers no channel that would make
   a cycle; the
   dependency tree with a decoder that reads virtual channels of two decoders; a cycle refused.
+- Channel buses: the rule of names (a gap, a repeat, two prefixes refused); the value lane against the
+  levels of the lines at every zoom, with a line not known or in a gap; the switch between lines and bus kept in
+  the session; a bus left with one line ungrouped; a bus chosen in the picker fills a bus role bit 0 first.
 - Parallel: its own captures and generator, one per preset (a multiplexed i8051 bus among them), and
   over the virtual channels of an expander.
 - Logic expressions: formulas against synthetic channels, the errors of a formula.
