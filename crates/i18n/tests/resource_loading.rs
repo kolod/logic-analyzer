@@ -51,6 +51,7 @@ fn every_message_of_every_language_formats_without_a_problem() {
             .uint("max", 2)
             .text("version", "0.1.0")
             .text("text", "t")
+            .text("prefix", "p")
             .trusted("lost", "1")
             .trusted("kept", "2")
             .uint("percent", 3)

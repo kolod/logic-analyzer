@@ -12,6 +12,7 @@ use iced::widget::{
 };
 use iced::{Element, Fill, Length, Subscription, Task, Theme, keyboard, theme, window};
 use iced_aw::NumberInput;
+use la_decoders::ChannelRef;
 use la_decoders::setup::{Source, Value};
 use la_devices::{DeviceId, Pattern, Trigger, TriggerKind};
 use la_host::decoders::{CatalogueOptionKind, InstanceState};
@@ -189,7 +190,7 @@ pub enum Message {
     /// The properties of a decoder are folded or unfolded.
     DecoderToggled(u32),
     /// A channel was chosen for a signal of a decoder instance.
-    DecoderChannelPicked(u32, String, Choice<Option<u8>>),
+    DecoderChannelPicked(u32, String, Choice<Option<ChannelRef>>),
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
     /// The number of a number option of a decoder instance changed (typed, or stepped): it is kept as a draft
@@ -1885,7 +1886,7 @@ impl App {
                 self.run(Command::SetDecoderChannel {
                     id,
                     role,
-                    channel: choice.value.map(la_decoders::ChannelRef::Physical),
+                    channel: choice.value,
                 })
             }
             Message::DecoderOptionPicked(id, option, choice) => {
@@ -3142,18 +3143,16 @@ impl App {
                     .into(),
                 ));
             }
-            let (channel_choices, unrecorded_assigned) = self.channel_choices(instance);
+            let mut unrecorded_assigned = false;
             for signal in &entry.signals {
-                let current = instance
-                    .setup
-                    .channels
-                    .get(&signal.role)
-                    .and_then(|c| c.physical());
+                let (channel_choices, unrecorded) = self.channel_choices(instance, &signal.role);
+                unrecorded_assigned |= unrecorded;
+                let current = instance.setup.channels.get(&signal.role).copied();
                 let selected = channel_choices.iter().find(|c| c.value == current).cloned();
                 let role = signal.role.clone();
                 block = block.push(labelled(
                     signal.label.clone(),
-                    pick_list(channel_choices.clone(), selected, move |choice| {
+                    pick_list(channel_choices, selected, move |choice| {
                         Message::DecoderChannelPicked(id, role.clone(), choice)
                     })
                     .text_size(13)
@@ -3287,56 +3286,47 @@ impl App {
             .into()
     }
 
-    /// The channels a decoder's signals can be assigned to (FR-026): "none" and the channels that are
-    /// recorded. A channel that is assigned but not recorded stays in the list, marked, so that the
-    /// assignment is not lost silently; the flag tells whether there is one.
+    /// The channels the role `role` of a decoder can be assigned to, as the host lists them
+    /// (`Shell::channel_choices`): "none" for an optional role, the constants, the recorded channels
+    /// and the virtual channels of the other instances (by their identifier, which names the
+    /// instance; the others labelled with their group) until the grouped picker replaces the list. A channel that is assigned but not recorded stays in the
+    /// list, marked, so that the assignment is not lost silently (FR-026); the flag tells whether
+    /// there is one.
     fn channel_choices(
         &self,
         instance: &la_host::decoders::InstanceView,
-    ) -> (Vec<Choice<Option<u8>>>, bool) {
-        let state = self.shell.state();
-        let localizer = self.shell.localizer();
-        let mut choices: Vec<Choice<Option<u8>>> = vec![Choice {
-            value: None,
-            label: self.t("decoder-channel-none"),
-        }];
-        let recorded = la_host::Shell::recorded_channels(state);
-        let assigned: Vec<u8> = instance
-            .setup
-            .channels
-            .values()
-            .filter_map(|c| c.physical())
-            .collect();
+        role: &str,
+    ) -> (Vec<Choice<Option<ChannelRef>>>, bool) {
         let mut unrecorded_assigned = false;
-        for style in &state.presentation.channels {
-            let is_recorded = recorded
-                .as_ref()
-                .is_none_or(|channels| channels.contains(&style.index));
-            if !is_recorded && !assigned.contains(&style.index) {
-                continue;
-            }
-            let label = if style.name.is_empty() {
-                localizer.message(
-                    &Key::from_static("channel-default"),
-                    &Args::new().uint("number", u64::from(style.index)),
-                )
-            } else {
-                style.name.clone()
-            };
-            let label = if is_recorded {
-                label
-            } else {
-                unrecorded_assigned = true;
-                localizer.message(
-                    &Key::from_static("decoder-channel-unavailable"),
-                    &Args::new().text("name", &label),
-                )
-            };
-            choices.push(Choice {
-                value: Some(style.index),
-                label,
-            });
-        }
+        let choices = self
+            .shell
+            .channel_choices(instance.id, role)
+            .into_iter()
+            .map(|choice| {
+                // A virtual channel's identifier already names its instance.
+                let label = match choice.group {
+                    la_host::channels::ChoiceGroup::None
+                    | la_host::channels::ChoiceGroup::Instance(_) => choice.identifier,
+                    la_host::channels::ChoiceGroup::Constants
+                    | la_host::channels::ChoiceGroup::Physical => {
+                        format!("{}: {}", choice.group_label, choice.identifier)
+                    }
+                };
+                let label = if choice.recorded {
+                    label
+                } else {
+                    unrecorded_assigned = true;
+                    self.shell.localizer().message(
+                        &Key::from_static("decoder-channel-unavailable"),
+                        &Args::new().text("name", &label),
+                    )
+                };
+                Choice {
+                    value: choice.channel,
+                    label,
+                }
+            })
+            .collect();
         (choices, unrecorded_assigned)
     }
 
@@ -4159,7 +4149,7 @@ mod tests {
                 id,
                 role.to_owned(),
                 Choice {
-                    value: Some(channel),
+                    value: Some(ChannelRef::Physical(channel)),
                     label: String::new(),
                 },
             ));
@@ -4775,6 +4765,125 @@ mod tests {
                 assert!(app.length_error.is_none(), "{language:?} {text}");
             }
         }
+    }
+
+    #[test]
+    fn a_role_can_read_a_pin_of_the_expander_and_the_decoder_runs() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-virtual-pick");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let add = |app: &mut App, decoder: &str| {
+            let _ = app.update(Message::AddDecoderPicked(Choice {
+                value: decoder.to_owned(),
+                label: String::new(),
+            }));
+            app.shell.state().decoders.instances.last().unwrap().id
+        };
+        let i2c = add(&mut app, "i2c");
+        let expander = add(&mut app, "pcf8574");
+        let spi = add(&mut app, "spi");
+        for (role, channel) in [("scl", 0_u8), ("sda", 1)] {
+            let _ = app.update(Message::DecoderChannelPicked(
+                i2c,
+                role.to_owned(),
+                Choice {
+                    value: Some(ChannelRef::Physical(channel)),
+                    label: String::new(),
+                },
+            ));
+        }
+        let _ = app.update(Message::DecoderSourcePicked(
+            expander,
+            Choice {
+                value: Source::Instance(i2c),
+                label: String::new(),
+            },
+        ));
+        // The list of the clock role offers the pins of the expander, named by their identifier.
+        let pin = ChannelRef::Virtual {
+            instance: expander,
+            channel: 0,
+        };
+        let view = app.shell.state().decoders.instance(spi).unwrap().clone();
+        let (choices, _) = app.channel_choices(&view, "clk");
+        let choice = choices
+            .iter()
+            .find(|c| c.value == Some(pin))
+            .expect("P0 of the expander is offered")
+            .clone();
+        assert_eq!(choice.label, "pcf8574_1.P0");
+        let _ = app.update(Message::DecoderChannelPicked(
+            spi,
+            "clk".to_owned(),
+            choice.clone(),
+        ));
+        assert_eq!(
+            app.shell
+                .state()
+                .decoders
+                .instance(spi)
+                .unwrap()
+                .setup
+                .channels
+                .get("clk"),
+            Some(&pin)
+        );
+        // SPI needs a data line too: P1.
+        let mosi = ChannelRef::Virtual {
+            instance: expander,
+            channel: 1,
+        };
+        let (choices, _) = app.channel_choices(&view, "mosi");
+        let data = choices.into_iter().find(|c| c.value == Some(mosi)).unwrap();
+        let _ = app.update(Message::DecoderChannelPicked(spi, "mosi".to_owned(), data));
+        // The three run, the reader of the pin after its source.
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app
+            .shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .any(|i| i.state != InstanceState::Finished)
+        {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(
+                Instant::now() < deadline,
+                "the decoders did not finish: {:?}",
+                app.shell.state().decoders.instances
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ran = app.shell.state().decoders.instance(spi).unwrap();
+        assert!(
+            ran.ready && !ran.incomplete && ran.fault.is_none(),
+            "{ran:?}"
+        );
+        assert_eq!(ran.covered, ran.length);
+        // The form selects the chosen pin: its list holds the assignment, by its identifier (the
+        // text a pick list draws is not found by the simulator, so the list is checked).
+        let view = app.shell.state().decoders.instance(spi).unwrap().clone();
+        let (choices, unrecorded) = app.channel_choices(&view, "clk");
+        assert!(!unrecorded);
+        let selected = choices.iter().find(|c| c.value == Some(pin)).unwrap();
+        assert_eq!(selected.label, "pcf8574_1.P0");
+        let _ = app.update(Message::DecoderToggled(i2c));
+        let _ = app.update(Message::DecoderToggled(expander));
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        let spi_name = &app
+            .shell
+            .state()
+            .decoders
+            .catalogue
+            .iter()
+            .find(|c| c.id == "spi")
+            .unwrap()
+            .name;
+        assert!(ui.find(spi_name.as_str()).is_ok());
     }
 
     #[test]
@@ -5539,7 +5648,7 @@ mod tests {
                 id,
                 role.to_owned(),
                 Choice {
-                    value: Some(channel),
+                    value: Some(ChannelRef::Physical(channel)),
                     label: String::new(),
                 },
             ));
@@ -7262,41 +7371,42 @@ mod tests {
             label: String::new(),
         }));
         let id = app.shell.state().decoders.instances[0].id;
+        // The "none" row and the physical channels (the clock is required: no "none").
+        fn physical(choices: &[Choice<Option<ChannelRef>>]) -> Vec<Option<u8>> {
+            choices
+                .iter()
+                .filter_map(|c| match c.value {
+                    None => Some(None),
+                    Some(ChannelRef::Physical(n)) => Some(Some(n)),
+                    Some(_) => None,
+                })
+                .collect()
+        }
         let numbers = |app: &App| -> Vec<Option<u8>> {
             let instance = app.shell.state().decoders.instance(id).unwrap().clone();
-            app.channel_choices(&instance)
-                .0
-                .iter()
-                .map(|c| c.value)
-                .collect()
+            physical(&app.channel_choices(&instance, "clock").0)
         };
-        assert_eq!(
-            numbers(&app),
-            vec![None, Some(0), Some(1), Some(2), Some(3)]
-        );
+        assert_eq!(numbers(&app), vec![Some(0), Some(1), Some(2), Some(3)]);
         // Channel 3 is assigned, then the next capture does not record it.
         let _ = app.update(Message::DecoderChannelPicked(
             id,
             "clock".to_owned(),
             Choice {
-                value: Some(3),
+                value: Some(ChannelRef::Physical(3)),
                 label: String::new(),
             },
         ));
         capture(&mut app, 0b0111);
         let instance = app.shell.state().decoders.instance(id).unwrap().clone();
-        let (choices, unrecorded) = app.channel_choices(&instance);
+        let (choices, unrecorded) = app.channel_choices(&instance, "clock");
         assert!(unrecorded);
         assert_eq!(
-            choices.iter().map(|c| c.value).collect::<Vec<_>>(),
-            vec![None, Some(0), Some(1), Some(2), Some(3)],
+            physical(&choices),
+            vec![Some(0), Some(1), Some(2), Some(3)],
             "the assigned channel stays"
         );
-        assert!(
-            choices[4].label.contains("not recorded"),
-            "{}",
-            choices[4].label
-        );
+        let last = choices.last().unwrap();
+        assert!(last.label.contains("not recorded"), "{}", last.label);
         // Unassigned, it is no longer offered.
         let _ = app.update(Message::DecoderChannelPicked(
             id,
@@ -7306,7 +7416,7 @@ mod tests {
                 label: String::new(),
             },
         ));
-        assert_eq!(numbers(&app), vec![None, Some(0), Some(1), Some(2)]);
+        assert_eq!(numbers(&app), vec![Some(0), Some(1), Some(2)]);
     }
 
     #[test]

@@ -13,7 +13,7 @@
 
 pub mod axis;
 pub mod capture;
-mod channels;
+pub mod channels;
 mod closing;
 mod command;
 pub mod config;

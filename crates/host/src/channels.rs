@@ -1,2 +1,277 @@
 //! The channels of a capture as the host offers them: identifiers, names and their rules, the
 //! picker's choices and bus filling (`specs/027-virtual-channels/contracts/host-api-4.0.md`).
+
+use la_decoders::ChannelRef;
+use la_decoders::descriptor::Descriptor;
+use la_decoders::setup::{InstanceId, Setup};
+use la_decoders::stack::dependants;
+use la_i18n::{Args, Key};
+
+use crate::presentation::Colour;
+use crate::shell::Shell;
+
+/// The group of a row of the channel picker.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChoiceGroup {
+    /// The "none" row of a role that may be left unassigned.
+    None,
+    /// The constant levels 0 and 1.
+    Constants,
+    /// The channels of the capture.
+    Physical,
+    /// The virtual channels another instance publishes.
+    Instance(InstanceId),
+}
+
+/// A row of the channel picker (data-model.md, `ChannelChoice`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelChoice {
+    /// The channel, `None` for the "none" row.
+    pub channel: Option<ChannelRef>,
+    /// The group of the row; the rows of a group are together.
+    pub group: ChoiceGroup,
+    /// The title of the group in the current language (the instance for a group of virtual
+    /// channels).
+    pub group_label: String,
+    /// The text that names the channel everywhere, e.g. `pcf8574_1.P0`.
+    pub identifier: String,
+    /// The short name, e.g. `P0`.
+    pub name: String,
+    /// The colour of its lane, if the channel has one.
+    pub colour: Option<Colour>,
+    /// The label of another role of the same instance that already reads this channel.
+    pub used_by: Option<String>,
+    /// For a physical channel: whether it is recorded. A channel that is assigned but not recorded
+    /// is still offered, so that the assignment is not lost silently.
+    pub recorded: bool,
+    /// Whether the channel's name was recognised for the role (always false until feature 029).
+    pub recognised: bool,
+}
+
+impl Shell {
+    /// The text that names `channel`: the name of a physical channel or its default label, `0` or
+    /// `1` for a constant, and `{decoder}_{ordinal}.{name}` for a virtual channel. A virtual channel
+    /// of an instance that does not exist, or that its decoder does not declare, gives `?`.
+    #[must_use]
+    pub fn channel_identifier(&self, channel: ChannelRef) -> String {
+        match channel {
+            ChannelRef::Virtual { instance, channel } => {
+                match self.virtual_channel(instance, channel) {
+                    Some((setup, name)) => format!("{}_{}.{name}", setup.decoder, setup.ordinal),
+                    None => "?".to_owned(),
+                }
+            }
+            other => self.channel_name(other),
+        }
+    }
+
+    /// The short name of `channel`: as [`Shell::channel_identifier`], but only the channel's own
+    /// name for a virtual one (`P0`).
+    #[must_use]
+    pub fn channel_name(&self, channel: ChannelRef) -> String {
+        match channel {
+            ChannelRef::Physical(index) => self.physical_name(index),
+            ChannelRef::Constant(high) => if high { "1" } else { "0" }.to_owned(),
+            ChannelRef::Virtual { instance, channel } => self
+                .virtual_channel(instance, channel)
+                .map_or_else(|| "?".to_owned(), |(_, name)| name.to_owned()),
+        }
+    }
+
+    /// The channels the role `role` of instance `instance` can be assigned to, grouped and in order:
+    /// "none" (for a role that is not required), the constants, the physical channels (recorded
+    /// ones, and an assigned one that is not recorded, flagged), then one group per other instance
+    /// that publishes virtual channels, in creation order. The channels of an instance that reads
+    /// from `instance`, directly or through others, are left out: they would close a cycle. Empty
+    /// when the instance or the role does not exist. `role` may be a bus line (`d3`).
+    #[must_use]
+    pub fn channel_choices(&self, instance: InstanceId, role: &str) -> Vec<ChannelChoice> {
+        let state = self.state();
+        let instances = &state.decoders.instances;
+        let Some(view) = instances.iter().find(|i| i.id == instance) else {
+            return Vec::new();
+        };
+        let Some(descriptor) = self.decoders.registry.get(&view.setup.decoder) else {
+            return Vec::new();
+        };
+        let Some(required) = role_required(descriptor, role) else {
+            return Vec::new();
+        };
+        let used_by = |channel: ChannelRef| {
+            view.setup
+                .channels
+                .iter()
+                .find(|(r, c)| r.as_str() != role && **c == channel)
+                .map(|(r, _)| self.role_label(descriptor, r))
+        };
+        let text = |key: &'static str| {
+            self.localizer()
+                .message(&Key::from_static(key), &Args::new())
+        };
+        let row = |channel: ChannelRef, group: ChoiceGroup, group_label: &str| ChannelChoice {
+            channel: Some(channel),
+            group,
+            group_label: group_label.to_owned(),
+            identifier: self.channel_identifier(channel),
+            name: self.channel_name(channel),
+            colour: None,
+            used_by: used_by(channel),
+            recorded: true,
+            recognised: false,
+        };
+        let mut choices = Vec::new();
+        if !required {
+            choices.push(ChannelChoice {
+                channel: None,
+                group: ChoiceGroup::None,
+                group_label: String::new(),
+                identifier: text("decoder-channel-none"),
+                name: text("decoder-channel-none"),
+                colour: None,
+                used_by: None,
+                recorded: true,
+                recognised: false,
+            });
+        }
+        let constants = text("decoder-channel-group-constants");
+        for high in [false, true] {
+            choices.push(row(
+                ChannelRef::Constant(high),
+                ChoiceGroup::Constants,
+                &constants,
+            ));
+        }
+        let physical = text("decoder-channel-group-physical");
+        let recorded = Self::recorded_channels(state);
+        let assigned = view.setup.channels.get(role).and_then(|c| c.physical());
+        for style in &state.presentation.channels {
+            let is_recorded = recorded
+                .as_ref()
+                .is_none_or(|channels| channels.contains(&style.index));
+            if !is_recorded && assigned != Some(style.index) {
+                continue;
+            }
+            let mut choice = row(
+                ChannelRef::Physical(style.index),
+                ChoiceGroup::Physical,
+                &physical,
+            );
+            choice.colour = Some(style.colour);
+            choice.recorded = is_recorded;
+            choices.push(choice);
+        }
+        let setups: Vec<Setup> = instances.iter().map(|i| i.setup.clone()).collect();
+        let above = dependants(&setups, instance);
+        for source in instances {
+            if source.id == instance || above.contains(&source.id) {
+                continue;
+            }
+            let Some(published) = self.decoders.registry.get(&source.setup.decoder) else {
+                continue;
+            };
+            if published.virtual_channels.is_empty() {
+                continue;
+            }
+            let name = state
+                .decoders
+                .catalogue
+                .iter()
+                .find(|c| c.id == source.setup.decoder)
+                .map_or_else(|| source.setup.decoder.clone(), |c| c.name.clone());
+            let label = self.localizer().message(
+                &Key::from_static("decoder-channel-group-instance"),
+                &Args::new()
+                    .text("name", &name)
+                    .text("prefix", &source.identifier_prefix()),
+            );
+            for index in 0..published.virtual_channels.len() {
+                let Ok(channel) = u8::try_from(index) else {
+                    break;
+                };
+                choices.push(row(
+                    ChannelRef::Virtual {
+                        instance: source.id,
+                        channel,
+                    },
+                    ChoiceGroup::Instance(source.id),
+                    &label,
+                ));
+            }
+        }
+        choices
+    }
+
+    /// The setup of `instance` and the name of its virtual channel `channel`, if both exist.
+    fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, &'static str)> {
+        let view = self
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .find(|i| i.id == instance)?;
+        let descriptor = self.decoders.registry.get(&view.setup.decoder)?;
+        let declared = descriptor.virtual_channels.get(usize::from(channel))?;
+        Some((&view.setup, declared.name))
+    }
+
+    /// The name of physical channel `index`, or its default label when it has none.
+    fn physical_name(&self, index: u8) -> String {
+        let named = self
+            .state()
+            .presentation
+            .channels
+            .iter()
+            .find(|s| s.index == index)
+            .map(|s| s.name.as_str())
+            .filter(|n| !n.is_empty());
+        named.map_or_else(
+            || {
+                self.localizer().message(
+                    &Key::from_static("channel-default"),
+                    &Args::new().uint("number", u64::from(index)),
+                )
+            },
+            str::to_owned,
+        )
+    }
+
+    /// The label of a role of `descriptor` in the current language: the signal's label, or the
+    /// bus label and the line number for a bus line.
+    fn role_label(&self, descriptor: &Descriptor, role: &str) -> String {
+        let text = |key: &'static str| {
+            self.localizer()
+                .message(&Key::from_static(key), &Args::new())
+        };
+        if let Some(signal) = descriptor.signals.iter().find(|s| s.role == role) {
+            return text(signal.label);
+        }
+        for bus in descriptor.buses {
+            if let Some(line) = bus_line(bus.prefix, role) {
+                return format!("{} {line}", text(bus.label));
+            }
+        }
+        role.to_owned()
+    }
+}
+
+/// Whether `role` of `descriptor` must be assigned; `None` when the decoder has no such role. A bus
+/// line may be left unassigned (the host keeps a bus without gaps).
+fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool> {
+    if let Some(signal) = descriptor.signals.iter().find(|s| s.role == role) {
+        return Some(signal.required);
+    }
+    descriptor
+        .buses
+        .iter()
+        .find(|bus| bus_line(bus.prefix, role).is_some_and(|line| line < bus.max))
+        .map(|_| false)
+}
+
+/// The line number of `role` in the bus `prefix` (`d3` → 3).
+fn bus_line(prefix: &str, role: &str) -> Option<u8> {
+    let digits = role.strip_prefix(prefix)?;
+    if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}

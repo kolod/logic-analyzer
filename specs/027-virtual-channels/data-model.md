@@ -134,12 +134,13 @@ Lifecycle:
 
 | Field | Content |
 |---|---|
-| `channel` | `ChannelRef` |
+| `channel` | `Option<ChannelRef>` (`None` for the "none" row) |
 | `group` | `None` (the "none" row) / `Constants` / `Physical` / `Instance(InstanceId)` |
 | `group_label` | localized group title or the instance name |
 | `identifier`, `name` | per ChannelIdentifier |
 | `colour` | the lane colour, if the channel has a lane |
 | `used_by` | the label of another role of the same instance that already uses it, if any |
+| `recorded` | for a physical channel, whether it is recorded (an assigned one that is not is still listed) |
 | `recognised` | always false in 027; set by name recognition in 029 |
 
 Channels that would close a cycle are not in the list.

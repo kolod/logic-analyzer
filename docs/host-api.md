@@ -318,6 +318,17 @@ annotation with its details, and the limits in force. `Versions.decoders` and th
 supervised worker and never blocks `apply` or `poll`; closing the capture, opening a file or starting a
 capture removes every instance. The lanes come in stack order (an instance after the one it reads from). The instances stacked on one that runs again start again after it and show their old results, flagged `outdated`, until the new ones arrive; a fault below makes the results above incomplete without failing them. `Host::decoder_sources(id)` lists what an instance could read from.
 
+`Shell::channel_choices(instance, role)` lists the channels a role (a signal or a bus line such as `d3`)
+can be assigned to, as `ChannelChoice` rows (module `channels`), grouped and in order: "none" for a role
+that is not required, the constants `0` and `1`, the recorded channels (and an assigned one that is
+not recorded, with `recorded` false), then one group per other instance that publishes virtual
+channels, in creation order. The channels of the instance itself and of every instance that reads
+from it, directly or through others, are left out, because they would close a cycle. A row gives the
+channel, its group and group title, its identifier (`pcf8574_1.P0`) and name (`P0`), the colour of
+its lane, and `used_by`, the label of another role of the instance that already reads it.
+`Shell::channel_identifier(ChannelRef)` and `Shell::channel_name(ChannelRef)` give the same texts for
+any channel.
+
 At most half of the cores (at least one) decode at once; the other instances are `Waiting` and take their
 turn. A pass yields after every chunk and follows a capture that is still growing, finishing only when
 the capture is closed. A change of the setup that alters results starts a new pass and keeps the old

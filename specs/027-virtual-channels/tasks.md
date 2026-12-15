@@ -286,14 +286,14 @@ physical channels (SC-001).
   in `crates/decoders/src/decoders/pcf8574/text.rs`. Make T032 pass.
 - [X] T035 [US1] Register `pcf8574` in `Registry::builtin` in `crates/decoders/src/registry.rs` (the decoder only; the
   generator comes in US7).
-- [ ] T036 [P] [US1] Write a failing test in `crates/decoders/tests/spi_through_expander.rs`:
+- [X] T036 [P] [US1] Write a failing test in `crates/decoders/tests/spi_through_expander.rs`:
   1. build the I2C signal of writes to a PCF8574 that bit-bang a known SPI byte sequence (P0 = SCK, P1 = MOSI,
      P2 = CS), as SCL/SDA samples;
   2. decode it with I2C → pcf8574 → SPI on `pcf8574_1.P0/P1/P2`;
   3. compare the bytes with the SPI decoder on the same SPI waveform recorded on physical channels (SC-001, US1-3).
-- [ ] T037 [US1] Make T036 pass through the real runtime path: `la_decoders::run` jobs with the derived sources wired
+- [X] T037 [US1] Make T036 pass through the real runtime path: `la_decoders::run` jobs with the derived sources wired
   as the host does. Fix what it reveals in `crates/decoders/src/run/worker.rs` or `crates/host/src/decoders.rs`.
-- [ ] T038 [US1] Implement `Shell::channel_choices(instance, role)` in `crates/host/src/channels.rs`
+- [X] T038 [US1] Implement `Shell::channel_choices(instance, role)` in `crates/host/src/channels.rs`
   (contracts/host-api-4.0.md):
   - groups, order, identifiers and names;
   - `used_by`;
@@ -306,10 +306,10 @@ physical channels (SC-001).
   - a reading instance's channels are not offered back to its source;
   - names and identifiers are given for all three kinds of channel. This is the registry read through the host
     interface (FR-009).
-- [ ] T039 [US1] Feed the existing `pick_list` of signal roles in `crates/app/src/app.rs` from `channel_choices`
+- [X] T039 [US1] Feed the existing `pick_list` of signal roles in `crates/app/src/app.rs` from `channel_choices`
   (`Choice<Option<ChannelRef>>`, with the group as a label prefix until US3 replaces it). Add an `iced_test` test: add
   I2C, the expander and SPI, assign `pcf8574_1.P0`, and see the SPI decoder run.
-- [ ] T040 [P] [US1] Add the message keys of contracts/pcf8574-decoder.md, and the decoder-panel strings used so far,
+- [X] T040 [P] [US1] Add the message keys of contracts/pcf8574-decoder.md, and the decoder-panel strings used so far,
   to `resources/i18n/en/*.ftl`, with translations in `de`, `fr`, `es`, `ja` and `uk`.
 
 **Checkpoint**: US1 works end to end (quickstart scenario 1, steps 1–5, and scenario 2, steps 1–6, with the plain
