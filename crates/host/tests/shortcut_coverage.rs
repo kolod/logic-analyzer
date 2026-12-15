@@ -83,7 +83,7 @@ const SETTINGS_DIALOG: [&str; 5] = [
 ];
 
 /// Controls of the side panels and the toolbar: reachable with Tab and the keyboard in them.
-const FOCUSABLE_CONTROLS: [&str; 38] = [
+const FOCUSABLE_CONTROLS: [&str; 40] = [
     "RefreshDevices",
     "ShowTab",
     "CopyToTab",
@@ -115,6 +115,9 @@ const FOCUSABLE_CONTROLS: [&str; 38] = [
     "SetDecoderOption",
     "RenameDecoder",
     "ShowDecoderLane",
+    // The check marks of the decoder's menu and the look of a virtual lane (spec 027).
+    "ShowVirtualChannel",
+    "EditVirtualLane",
     "RemoveDecoder",
     "RunDecoder",
     "StackDecoder",

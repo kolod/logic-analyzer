@@ -249,7 +249,7 @@ impl SignalView<'_> {
     fn channel_at(&self, lane: usize) -> Option<&ChannelPlan> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n),
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) => None,
         }
     }
 
@@ -257,7 +257,7 @@ impl SignalView<'_> {
     fn decoder_at(&self, lane: usize) -> Option<&LanePlan> {
         match self.order().get(lane)? {
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n),
-            LaneSlot::Channel(_) => None,
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) => None,
         }
     }
 
@@ -277,6 +277,7 @@ impl SignalView<'_> {
                         *place = lane;
                     }
                 }
+                LaneSlot::Virtual(_) => {}
             }
         }
         (channels, decoders)
@@ -313,6 +314,10 @@ impl SignalView<'_> {
                     } else {
                         decoder_view::fitting_height(usize::from(l.rows))
                     },
+                }),
+                LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| LaneSpec {
+                    kind: LaneKind::Channel,
+                    height: l.height,
                 }),
             })
             .collect()
@@ -372,7 +377,7 @@ impl SignalView<'_> {
 
     /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
     /// over a decoder lane or outside the lanes.
-    fn lane_under(&self, position: Point, layout: &Layout) -> Option<u8> {
+    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
         if position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -381,7 +386,15 @@ impl SignalView<'_> {
                 .lane(*i)
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
-        self.channel_at(lane).map(|c| c.channel)
+        match self.order().get(lane)? {
+            LaneSlot::Channel(n) => self
+                .plan
+                .channels
+                .get(*n)
+                .map(|c| la_decoders::ChannelRef::Physical(c.channel)),
+            LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.channel),
+            LaneSlot::Decoder(_) => None,
+        }
     }
 
     /// The pointer as the host takes it: pixels of the plan from the left of the signal area, and
@@ -1018,7 +1031,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                     let channel = self.plan.channels.get(index)?;
                     return Some(
                         canvas::Action::publish(Message::Run(Command::ScrollToEdge {
-                            channel: channel.channel,
+                            channel: la_decoders::ChannelRef::Physical(channel.channel),
                             direction,
                         }))
                         .and_capture(),
@@ -1498,7 +1511,7 @@ impl SignalView<'_> {
         let lane = plan
             .channels
             .iter()
-            .position(|c| c.channel == snapped.channel)
+            .position(|c| la_decoders::ChannelRef::Physical(c.channel) == snapped.channel)
             .and_then(|index| lane_of_channel.get(index))
             .and_then(|index| layout.lane(*index));
         let Some(lane) = lane else {
@@ -1681,6 +1694,10 @@ impl SignalView<'_> {
                 instance: self.plan.lanes.get(*n)?.instance,
                 height,
             }),
+            LaneSlot::Virtual(n) => Some(Command::EditVirtualLane {
+                channel: self.plan.virtual_lanes.get(*n)?.channel,
+                edit: la_host::presentation::LaneEdit::Height(height),
+            }),
         }
     }
 
@@ -1689,6 +1706,7 @@ impl SignalView<'_> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n).map(|c| c.height),
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n).map(|l| l.height),
+            LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.height),
         }
     }
 
@@ -2352,7 +2370,7 @@ mod tests {
         assert!(
             matches!(
                 published.as_slice(),
-                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == channel
+                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
             ),
             "{published:?}"
         );
@@ -2596,7 +2614,7 @@ mod tests {
         assert_eq!(view.lane_under(Point::new(500.0, y(1)), &layout), None);
         assert_eq!(
             view.lane_under(Point::new(500.0, y(2)), &layout),
-            Some(plan.channels[1].channel)
+            Some(la_decoders::ChannelRef::Physical(plan.channels[1].channel))
         );
     }
 
@@ -2898,7 +2916,7 @@ mod tests {
         assert!((pointer.x - 188.0).abs() < 0.01, "{}", pointer.x);
         assert_eq!(
             pointer.lane,
-            Some(plan.channels[0].channel),
+            Some(la_decoders::ChannelRef::Physical(plan.channels[0].channel)),
             "the lane under the pointer"
         );
         // Over the ruler there is no lane, and the click still fixes it.
@@ -2957,7 +2975,10 @@ mod tests {
             panic!("{message:?}");
         };
         assert!((pointer.x - 300.0).abs() < 0.01);
-        assert_eq!(pointer.lane, Some(plan.channels[0].channel));
+        assert_eq!(
+            pointer.lane,
+            Some(la_decoders::ChannelRef::Physical(plan.channels[0].channel))
+        );
         // Over the legend there is no pointer for the signals; and leaving the view takes it away.
         let legend = Point::new(20.0, 60.0);
         let (message, _) = send_event(&view, &mut state, pointer_moved(legend), legend).unwrap();

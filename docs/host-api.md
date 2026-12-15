@@ -144,6 +144,8 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
+| | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare |
+| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane |
 | | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances are stacked on it the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything above it, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched |
 | | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
@@ -276,6 +278,15 @@ store (`la_decoders::lanes`). Every annotation intersecting the window is repres
 error is never hidden in a dense cell without its error count. The plan never reads samples and never
 fails.
 
+Since 4.0 it carries `virtual_lanes`: one `VirtualLanePlan` per shown virtual lane (from
+`Presentation::virtual_lanes`, each with its name, colour, height, visibility and `slot`) with the name
+to show, the identifier (`pcf8574_1.P0`), colour, height, slot, `edge_before`, `edge_after`, the
+segments built with `DerivedSnapshot::viewport` at the same cost as a channel, and the overlays drawn on
+it. What the instance has not published yet, a not-known range and a gap of the capture are `Gap`
+segments. `FramePlan::order()` lists them as `LaneSlot::Virtual(n)`, and `MoveLane` moves them like any
+lane. `Shell::virtual_channels(instance)` lists an instance's virtual channels with whether each is
+shown (the decoder's menu). Removing an instance removes its virtual lanes.
+
 ### `ScrollToEdge`, exactly
 
 Let the window be `[start, start + length)` over a capture of `capture_length` samples; an edge at
@@ -289,6 +300,9 @@ position `p` is the change between `p - 1` and `p`.
   capture); the length never changes; following the newest data is turned off.
 - No capture, an unknown or hidden channel, or no edge on that side: `Ignored(host.invalid_command)`
   and nothing changes.
+- Since 4.0 `channel` is a `ChannelRef`: a virtual channel with a shown lane works the same way over
+  what its instance has published; an edge next to a not-known range or beyond the watermark is not
+  real.
 
 ## Seconds and samples
 
@@ -374,7 +388,8 @@ A marker is a single marker (`T1`, a point) or a pair (`P1`, an interval); numbe
 never reused; at most 64. A marker is put in place with the mouse: `BeginPlacement` starts a
 placement in `State.placement` and adds nothing, `FixPlacement` (a click) fixes it (a pair takes two
 clicks; the left half is the start). `Shell::resolve_pointer(Pointer { x, lane })` says what a pointer
-means (the sample under it; with snapping on and a `lane`, the nearest measured edge of that channel
+means (the sample under it; with snapping on and a `lane` (a `ChannelRef` since 4.0: a channel of the
+capture or a shown virtual channel), the nearest measured edge of that channel
 within twelve pixels, highlighted as `Resolved.snapped`; `Resolved.crowded` when a second edge is
 in reach); it asks the storage's indexed queries a fixed number of times. When the pointer rests over
 a crowded zone the shell offers `Shell::crowded_zoom_target`; the interface animates with

@@ -39,7 +39,10 @@
 | `RemoveDecoder` (existing) | the roles that read its virtual channels become unassigned, their setups incomplete and their results cleared; its virtual lanes go | — |
 | `CopyToTab { what: Decoders \| All }` (existing) | rewrites references and ordinals (research R16) | — |
 
-The existing lane commands (move, height, hide, colour, rename in the view) accept `LaneSlot::Virtual`.
+`MoveLane` moves a `LaneSlot::Virtual` like any lane. The commands of a channel's look take a channel number, so a
+virtual lane has its own: `EditVirtualLane { channel: ChannelRef, edit: LaneEdit }` with `LaneEdit` = `Rename(String)`
+\| `Colour(Colour)` \| `Visible(bool)` \| `Height(u16)`. `Pointer::lane`, `Snapped::channel` and
+`ScrollToEdge::channel` become `ChannelRef`, so snapping and edge navigation work on a shown virtual lane.
 
 ## Frame plan
 

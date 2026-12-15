@@ -42,7 +42,10 @@ fn hand_case(name: &str) -> (TempDir, Shell) {
 }
 
 fn pointer(x: f32, lane: Option<u8>) -> Pointer {
-    Pointer { x, lane }
+    Pointer {
+        x,
+        lane: lane.map(la_decoders::ChannelRef::Physical),
+    }
 }
 
 fn whole_view(shell: &Shell) {

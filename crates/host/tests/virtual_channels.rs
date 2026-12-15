@@ -272,3 +272,470 @@ fn an_assigned_channel_that_is_not_recorded_is_still_offered_flagged() {
         assert_eq!(physical(&shell, "mosi"), vec![(0, true), (2, true)]);
     }
 }
+
+// ---- Virtual lanes (spec 027, US2, T041) ---------------------------------------------------
+
+use std::time::{Duration, Instant};
+
+use la_host::decoders::InstanceState;
+use la_host::markers::{Kind, Pointer, Shape};
+use la_host::plan::{FramePlan, LaneSlot, Segment};
+use la_host::presentation::{Colour, LaneEdit, MAX_HEIGHT};
+use la_host::window::ViewSize;
+
+const SIZE: ViewSize = ViewSize {
+    pixels: 800,
+    scale: 1.0,
+};
+
+fn settle(shell: &mut Shell) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        shell.poll(Instant::now());
+        let busy = shell.state().decoders.instances.iter().any(|i| {
+            i.state == InstanceState::Running || (i.state == InstanceState::Waiting && i.ready)
+        });
+        if !busy {
+            return;
+        }
+        assert!(Instant::now() < deadline, "a decoder did not finish");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// The shown lanes from top to bottom: `C<channel>`, `D<instance>` or the identifier of a virtual
+/// lane.
+fn order(shell: &Shell) -> Vec<String> {
+    let plan = shell.frame_plan(SIZE);
+    plan.order()
+        .iter()
+        .map(|slot| match slot {
+            LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
+            LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
+            LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+        })
+        .collect()
+}
+
+fn show(shell: &mut Shell, id: u32, channel: u8, shown: bool) -> Outcome {
+    shell.apply(Command::ShowVirtualChannel { id, channel, shown })
+}
+
+/// I2C on channels 0 and 1 and the expander on it, both decoded: (shell, i2c, expander).
+fn decoded_expander(dir: &TempDir) -> (Shell, u32, u32) {
+    let mut shell = shell(dir);
+    let (i2c, expander, spi) = expander_and_spi(&mut shell);
+    done(&mut shell, Command::RemoveDecoder(spi));
+    assign(&mut shell, i2c, "scl", ChannelRef::Physical(0));
+    assign(&mut shell, i2c, "sda", ChannelRef::Physical(1));
+    settle(&mut shell);
+    (shell, i2c, expander)
+}
+
+fn pins(expander: u32, names: &[u8]) -> Vec<String> {
+    let _ = expander;
+    names.iter().map(|n| format!("pcf8574_1.P{n}")).collect()
+}
+
+#[test]
+fn a_shown_channel_goes_under_its_instance_after_its_lower_shown_channels() {
+    let dir = TempDir::new("vlanes-order");
+    let (mut shell, i2c, expander) = decoded_expander(&dir);
+    let lanes = |extra: &[String]| -> Vec<String> {
+        let mut all: Vec<String> = ["C0", "C1", "C2", "C3"].map(String::from).to_vec();
+        all.push(format!("D{i2c}"));
+        all.push(format!("D{expander}"));
+        all.extend(extra.iter().cloned());
+        all
+    };
+    assert_eq!(order(&shell), lanes(&[]));
+    for (pin, expected) in [
+        (3, vec![3]),
+        (1, vec![1, 3]),
+        (0, vec![0, 1, 3]),
+        (2, vec![0, 1, 2, 3]),
+    ] {
+        assert!(matches!(
+            show(&mut shell, expander, pin, true),
+            Outcome::Done(_)
+        ));
+        assert_eq!(order(&shell), lanes(&pins(expander, &expected)), "P{pin}");
+    }
+    // The expander's lane moved to the top: the next pin still goes under its channels.
+    let from = order(&shell)
+        .iter()
+        .position(|l| *l == format!("D{expander}"))
+        .unwrap();
+    done(&mut shell, Command::MoveLane { from, to: 0 });
+    for pin in [5, 4] {
+        done(
+            &mut shell,
+            Command::ShowVirtualChannel {
+                id: expander,
+                channel: pin,
+                shown: true,
+            },
+        );
+    }
+    let mut expected = vec![format!("D{expander}")];
+    expected.extend(["C0", "C1", "C2", "C3"].map(String::from));
+    expected.push(format!("D{i2c}"));
+    expected.extend(pins(expander, &[0, 1, 2, 3, 4, 5]));
+    assert_eq!(order(&shell), expected);
+    // The decoder menu lists every pin with its check mark.
+    let menu = shell.virtual_channels(expander);
+    assert_eq!(menu.len(), 8);
+    assert_eq!(menu[4], (4, "P4".to_owned(), true));
+    assert_eq!(menu[6], (6, "P6".to_owned(), false));
+    assert!(shell.virtual_channels(i2c).is_empty());
+}
+
+#[test]
+fn unchecking_removes_the_lane_and_assignments_stay() {
+    let dir = TempDir::new("vlanes-uncheck");
+    let (mut shell, _, expander) = decoded_expander(&dir);
+    let spi = add(&mut shell, "spi");
+    assign(&mut shell, spi, "clk", virt(expander, 0));
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    assert!(order(&shell).contains(&"pcf8574_1.P0".to_owned()));
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: false,
+        },
+    );
+    assert!(!order(&shell).iter().any(|l| l.starts_with("pcf8574_1.")));
+    assert!(shell.state().presentation.virtual_lanes.is_empty());
+    let clk = shell.state().decoders.instance(spi).unwrap().setup.channels["clk"];
+    assert_eq!(clk, virt(expander, 0));
+    // Nothing to remove, a channel the decoder does not declare, an instance without channels.
+    assert!(matches!(
+        show(&mut shell, expander, 0, false),
+        Outcome::Ignored(_)
+    ));
+    assert!(matches!(
+        show(&mut shell, expander, 8, true),
+        Outcome::Ignored(_)
+    ));
+    assert!(matches!(
+        show(&mut shell, spi, 0, true),
+        Outcome::Ignored(_)
+    ));
+}
+
+fn lane_of(plan: &FramePlan, channel: ChannelRef) -> Option<&la_host::plan::VirtualLanePlan> {
+    plan.virtual_lanes.iter().find(|l| l.channel == channel)
+}
+
+#[test]
+fn a_virtual_lane_is_renamed_recoloured_resized_hidden_and_moved_like_a_channel() {
+    let dir = TempDir::new("vlanes-edit");
+    let (mut shell, _, expander) = decoded_expander(&dir);
+    let p0 = virt(expander, 0);
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    let edit = |shell: &mut Shell, edit: LaneEdit| {
+        shell.apply(Command::EditVirtualLane { channel: p0, edit })
+    };
+    let plan = shell.frame_plan(SIZE);
+    let lane = lane_of(&plan, p0).unwrap();
+    assert_eq!(
+        (lane.name.as_str(), lane.identifier.as_str()),
+        ("P0", "pcf8574_1.P0")
+    );
+    assert!(matches!(
+        edit(&mut shell, LaneEdit::Rename("SCK".into())),
+        Outcome::Done(_)
+    ));
+    assert!(matches!(
+        edit(&mut shell, LaneEdit::Colour(Colour::Palette(9))),
+        Outcome::Done(_)
+    ));
+    assert!(matches!(
+        edit(&mut shell, LaneEdit::Height(1_000)),
+        Outcome::Done(_)
+    ));
+    let plan = shell.frame_plan(SIZE);
+    let lane = lane_of(&plan, p0).unwrap();
+    assert_eq!(
+        (lane.name.as_str(), lane.identifier.as_str()),
+        ("SCK", "pcf8574_1.P0")
+    );
+    assert_eq!((lane.colour, lane.height), (Colour::Palette(9), MAX_HEIGHT));
+    // An empty name gives the channel's own back.
+    edit(&mut shell, LaneEdit::Rename(String::new()));
+    assert_eq!(lane_of(&shell.frame_plan(SIZE), p0).unwrap().name, "P0");
+    // Moved to the top like any lane.
+    let from = order(&shell)
+        .iter()
+        .position(|l| l == "pcf8574_1.P0")
+        .unwrap();
+    done(&mut shell, Command::MoveLane { from, to: 0 });
+    assert_eq!(order(&shell)[0], "pcf8574_1.P0");
+    // Hidden: out of the plan, kept in the list and in its place.
+    edit(&mut shell, LaneEdit::Visible(false));
+    assert!(lane_of(&shell.frame_plan(SIZE), p0).is_none());
+    assert!(!shell.virtual_channels(expander)[0].2);
+    assert_eq!(shell.state().presentation.virtual_lanes.len(), 1);
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    assert_eq!(order(&shell)[0], "pcf8574_1.P0");
+    // A lane that is not in the list.
+    let outcome = shell.apply(Command::EditVirtualLane {
+        channel: virt(expander, 1),
+        edit: LaneEdit::Visible(true),
+    });
+    assert!(matches!(outcome, Outcome::Ignored(_)));
+}
+
+#[test]
+fn removing_the_instance_removes_its_lanes() {
+    let dir = TempDir::new("vlanes-remove");
+    let (mut shell, i2c, expander) = decoded_expander(&dir);
+    for pin in [0, 1] {
+        done(
+            &mut shell,
+            Command::ShowVirtualChannel {
+                id: expander,
+                channel: pin,
+                shown: true,
+            },
+        );
+    }
+    done(&mut shell, Command::RemoveDecoder(expander));
+    assert!(shell.state().presentation.virtual_lanes.is_empty());
+    assert!(shell.frame_plan(SIZE).virtual_lanes.is_empty());
+    assert_eq!(
+        order(&shell),
+        ["C0", "C1", "C2", "C3", &format!("D{i2c}")]
+            .map(String::from)
+            .to_vec()
+    );
+}
+
+/// A copy of channel 0 (the `COPY` fixture) decoded, and its channel shown: (shell, copy).
+fn shown_copy(dir: &TempDir, input: Option<u8>) -> (Shell, u32) {
+    let mut shell = shell(dir);
+    let copy = add(&mut shell, COPY.id);
+    if let Some(input) = input {
+        assign(&mut shell, copy, "in", ChannelRef::Physical(input));
+    }
+    settle(&mut shell);
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: copy,
+            channel: 0,
+            shown: true,
+        },
+    );
+    (shell, copy)
+}
+
+#[test]
+fn the_lane_of_a_copy_of_a_channel_is_drawn_as_that_channel_at_every_zoom() {
+    let dir = TempDir::new("vlanes-summary");
+    let (mut shell, copy) = shown_copy(&dir, Some(0));
+    let length = shell.state().capture.as_ref().unwrap().snapshot.length();
+    let windows = [
+        None,
+        Some((0, length)),
+        Some((1_000, 1_800)),
+        Some((4_321, 4_400)),
+        Some((length - 50, length)),
+    ];
+    for window in windows {
+        if let Some((start, end)) = window {
+            done(&mut shell, Command::ZoomToRange { start, end });
+        }
+        let plan = shell.frame_plan(SIZE);
+        let channel = plan.channels.iter().find(|c| c.channel == 0).unwrap();
+        let lane = lane_of(&plan, virt(copy, 0)).unwrap();
+        assert_eq!(lane.segments, channel.segments, "{window:?}");
+        assert_eq!(
+            (lane.edge_before, lane.edge_after),
+            (channel.edge_before, channel.edge_after),
+            "{window:?}"
+        );
+    }
+}
+
+#[test]
+fn what_is_not_decoded_is_missing() {
+    let dir = TempDir::new("vlanes-missing");
+    // The copy has no input: it never runs, and its channel is not known anywhere.
+    let (shell, copy) = shown_copy(&dir, None);
+    let plan = shell.frame_plan(SIZE);
+    let lane = lane_of(&plan, virt(copy, 0)).unwrap();
+    assert!(
+        lane.segments
+            .iter()
+            .all(|s| matches!(s, Segment::Gap { .. } | Segment::Beyond { .. })),
+        "{:?}",
+        lane.segments
+    );
+    assert!(!lane.edge_before && !lane.edge_after);
+}
+
+/// The transitions of channel 0 of the capture.
+fn edges_of_channel_0(shell: &Shell) -> Vec<u64> {
+    let snapshot = &shell.state().capture.as_ref().unwrap().snapshot;
+    let mut edges = Vec::new();
+    let mut at = 0;
+    while let Some(edge) = snapshot.next_transition(0, at).unwrap() {
+        edges.push(edge.position);
+        at = edge.position;
+    }
+    edges
+}
+
+/// Two edges of channel 0 with no other edge within 20 samples of either.
+fn lone_edges(edges: &[u64]) -> (u64, u64) {
+    let lone: Vec<u64> = (1..edges.len().saturating_sub(1))
+        .filter(|i| {
+            edges[*i] > 500 && edges[*i] - edges[i - 1] > 20 && edges[i + 1] - edges[*i] > 20
+        })
+        .map(|i| edges[i])
+        .collect();
+    assert!(lone.len() >= 2, "{edges:?}");
+    (lone[0], lone[1])
+}
+
+fn pointer(shell: &Shell, sample: u64, lane: ChannelRef) -> Pointer {
+    Pointer {
+        lane: Some(lane),
+        ..common::pointer_at(shell, sample)
+    }
+}
+
+#[test]
+fn markers_snap_to_the_edges_of_a_virtual_lane_and_measure_between_them() {
+    let dir = TempDir::new("vlanes-snap");
+    let (mut shell, copy) = shown_copy(&dir, Some(0));
+    let q = virt(copy, 0);
+    let (first, second) = lone_edges(&edges_of_channel_0(&shell));
+    // One sample to a pixel: the snapping distance is 12 samples.
+    done(
+        &mut shell,
+        Command::ZoomToRange {
+            start: first - 400,
+            end: first + 400,
+        },
+    );
+    let resolved = shell.resolve_pointer(pointer(&shell, first + 5, q));
+    assert_eq!(resolved.position, first);
+    assert_eq!(resolved.snapped.unwrap().channel, q);
+    assert_eq!(
+        shell
+            .resolve_pointer(pointer(&shell, first + 5, ChannelRef::Physical(0)))
+            .position,
+        first
+    );
+    // Beyond the snapping distance (12 samples) of this edge.
+    assert_ne!(
+        shell
+            .resolve_pointer(pointer(&shell, first + 16, q))
+            .snapped
+            .map(|s| s.position),
+        Some(first)
+    );
+    // Two markers on edges of the lane measure the distance between them.
+    let mut positions = Vec::new();
+    for edge in [first, second] {
+        done(
+            &mut shell,
+            Command::ZoomToRange {
+                start: edge - 400,
+                end: edge + 400,
+            },
+        );
+        done(&mut shell, Command::BeginPlacement(Kind::Single));
+        let at = pointer(&shell, edge + 6, q);
+        done(&mut shell, Command::FixPlacement { pointer: at });
+        let id = shell.state().markers.selected.unwrap();
+        let marker = shell.state().markers.get(id).unwrap();
+        let Shape::Point(at) = marker.shape else {
+            panic!("{marker:?}")
+        };
+        positions.push(at);
+    }
+    assert_eq!(positions, vec![first, second]);
+    assert_eq!(positions[1] - positions[0], second - first);
+}
+
+#[test]
+fn next_and_previous_edge_go_through_a_virtual_lane_as_through_its_channel() {
+    let dir = TempDir::new("vlanes-scroll");
+    let (mut shell, copy) = shown_copy(&dir, Some(0));
+    let edges = edges_of_channel_0(&shell);
+    let (first, _) = lone_edges(&edges);
+    for direction in [
+        la_host::EdgeDirection::Next,
+        la_host::EdgeDirection::Previous,
+    ] {
+        let mut windows = Vec::new();
+        for channel in [ChannelRef::Physical(0), virt(copy, 0)] {
+            done(
+                &mut shell,
+                Command::ZoomToRange {
+                    start: first - 100,
+                    end: first + 100,
+                },
+            );
+            done(&mut shell, Command::ScrollToEdge { channel, direction });
+            windows.push(shell.state().window);
+        }
+        assert_eq!(windows[0], windows[1], "{direction:?}");
+    }
+    // A hidden lane, or a lane that is not shown, is not a place to scroll from.
+    done(
+        &mut shell,
+        Command::EditVirtualLane {
+            channel: virt(copy, 0),
+            edit: LaneEdit::Visible(false),
+        },
+    );
+    let outcome = shell.apply(Command::ScrollToEdge {
+        channel: virt(copy, 0),
+        direction: la_host::EdgeDirection::Next,
+    });
+    assert!(matches!(outcome, Outcome::Ignored(_)));
+}
+
+#[test]
+fn nothing_snaps_to_a_channel_that_is_not_known() {
+    let dir = TempDir::new("vlanes-unknown");
+    let (mut shell, copy) = shown_copy(&dir, None);
+    let (first, _) = lone_edges(&edges_of_channel_0(&shell));
+    done(
+        &mut shell,
+        Command::ZoomToRange {
+            start: first - 400,
+            end: first + 400,
+        },
+    );
+    let resolved = shell.resolve_pointer(pointer(&shell, first + 2, virt(copy, 0)));
+    assert_eq!(resolved.snapped, None);
+    assert_eq!(resolved.position, first + 2);
+}

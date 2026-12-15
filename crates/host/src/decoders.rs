@@ -539,6 +539,55 @@ pub(crate) fn shown_channels(state: &State) -> Vec<u8> {
         .collect()
 }
 
+/// The positions in `Presentation::virtual_lanes` of the virtual lanes that are shown: visible, and
+/// of an instance that exists. `FramePlan::virtual_lanes` holds them in this order.
+pub(crate) fn shown_virtual_lanes(state: &State) -> Vec<usize> {
+    if state.capture.is_none() {
+        return Vec::new();
+    }
+    state
+        .presentation
+        .virtual_lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, lane)| {
+            lane.visible
+                && matches!(lane.channel, ChannelRef::Virtual { instance, .. }
+                    if state.decoders.instance(instance).is_some())
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Pins every shown decoder lane and virtual lane where `order` puts it, so that the order of the
+/// shown lanes is exactly `order`.
+fn pin_lanes(
+    state: &mut State,
+    order: &[crate::plan::LaneSlot],
+    decoders: &[u32],
+    virtuals: &[usize],
+) {
+    for (at, slot) in order.iter().enumerate() {
+        let place = u16::try_from(at).unwrap_or(u16::MAX);
+        match slot {
+            crate::plan::LaneSlot::Decoder(n) => {
+                if let Some(id) = decoders.get(*n) {
+                    state.presentation.decoder_slots.insert(*id, place);
+                }
+            }
+            crate::plan::LaneSlot::Virtual(n) => {
+                if let Some(lane) = virtuals
+                    .get(*n)
+                    .and_then(|i| state.presentation.virtual_lanes.get_mut(*i))
+                {
+                    lane.slot = place;
+                }
+            }
+            crate::plan::LaneSlot::Channel(_) => {}
+        }
+    }
+}
+
 impl Shell {
     /// The channels of the capture on screen (0 without one).
     fn decoder_channels(state: &State) -> u8 {
@@ -1488,13 +1537,7 @@ impl Shell {
         from: usize,
         to: usize,
     ) -> Result<Executed, Reject> {
-        let channels = shown_channels(state);
-        let decoders = self.shown_decoders(state);
-        let slots: Vec<Option<u16>> = decoders
-            .iter()
-            .map(|id| state.presentation.decoder_slots.get(id).copied())
-            .collect();
-        let mut order = crate::plan::lane_order(channels.len(), &slots);
+        let (channels, decoders, virtuals, mut order) = self.lane_layout(state);
         if from == to || from >= order.len() || to >= order.len() {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
@@ -1506,7 +1549,7 @@ impl Shell {
             .iter()
             .filter_map(|slot| match slot {
                 crate::plan::LaneSlot::Channel(n) => channels.get(*n).copied(),
-                crate::plan::LaneSlot::Decoder(_) => None,
+                crate::plan::LaneSlot::Decoder(_) | crate::plan::LaneSlot::Virtual(_) => None,
             })
             .collect();
         let styles = &mut state.presentation.channels;
@@ -1525,19 +1568,217 @@ impl Shell {
                 *place = style;
             }
         }
-        // Every shown decoder lane is pinned where it now is, so that the order is exactly this one.
-        for (at, slot) in order.iter().enumerate() {
-            if let crate::plan::LaneSlot::Decoder(n) = slot {
-                if let Some(id) = decoders.get(*n) {
-                    state
-                        .presentation
-                        .decoder_slots
-                        .insert(*id, u16::try_from(at).unwrap_or(u16::MAX));
-                }
+        pin_lanes(state, &order, &decoders, &virtuals);
+        mark_dirty(state);
+        Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// The shown lanes: the shown channels, the shown decoder instances (stack order), the shown
+    /// virtual lanes (positions in `Presentation::virtual_lanes`), and their order from top to
+    /// bottom, as the frame plan has them.
+    pub(crate) fn lane_layout(
+        &self,
+        state: &State,
+    ) -> (Vec<u8>, Vec<u32>, Vec<usize>, Vec<crate::plan::LaneSlot>) {
+        let channels = shown_channels(state);
+        let decoders = self.shown_decoders(state);
+        let virtuals = shown_virtual_lanes(state);
+        let slots: Vec<Option<u16>> = decoders
+            .iter()
+            .map(|id| state.presentation.decoder_slots.get(id).copied())
+            .collect();
+        let virtual_slots: Vec<u16> = virtuals
+            .iter()
+            .filter_map(|at| state.presentation.virtual_lanes.get(*at).map(|l| l.slot))
+            .collect();
+        let order = crate::plan::lane_order(channels.len(), &slots, &virtual_slots);
+        (channels, decoders, virtuals, order)
+    }
+
+    /// `Command::ShowVirtualChannel`: a new lane goes right under the lane of its instance, after the
+    /// instance's other shown channels with a lower index (clarification of 2026-12-15); every
+    /// other lane keeps its place. `shown: false` removes the lane.
+    pub(crate) fn show_virtual_channel(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        channel: u8,
+        shown: bool,
+    ) -> Result<Executed, Reject> {
+        let declared = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .map_or(0, |d| d.virtual_channels.len());
+        if usize::from(channel) >= declared {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let reference = ChannelRef::Virtual {
+            instance: id,
+            channel,
+        };
+        let lanes = &mut state.presentation.virtual_lanes;
+        let existing = lanes.iter().position(|l| l.channel == reference);
+        if !shown {
+            let Some(at) = existing else {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+            };
+            lanes.remove(at);
+            mark_dirty(state);
+            return Ok(Executed::Changed(Changes::PRESENTATION));
+        }
+        if let Some(at) = existing {
+            let lane = lanes
+                .get_mut(at)
+                .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?;
+            if lane.visible {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
             }
+            lane.visible = true;
+            mark_dirty(state);
+            return Ok(Executed::Changed(Changes::PRESENTATION));
+        }
+        let (_, decoders, _, _) = self.lane_layout(state);
+        state
+            .presentation
+            .virtual_lanes
+            .push(crate::presentation::VirtualLane {
+                channel: reference,
+                name: String::new(),
+                colour: crate::presentation::virtual_lane_colour(reference),
+                visible: true,
+                height: 0,
+                // Last until it is given its place below.
+                slot: u16::MAX,
+            });
+        let (_, _, virtuals, mut order) = self.lane_layout(state);
+        let added = state.presentation.virtual_lanes.len().saturating_sub(1);
+        let new_slot = virtuals
+            .iter()
+            .position(|at| *at == added)
+            .map(crate::plan::LaneSlot::Virtual);
+        if let Some(new_slot) = new_slot {
+            order.retain(|slot| *slot != new_slot);
+            let lanes = &state.presentation.virtual_lanes;
+            let of_this = |slot: &crate::plan::LaneSlot| match slot {
+                crate::plan::LaneSlot::Decoder(n) => decoders.get(*n) == Some(&id),
+                crate::plan::LaneSlot::Virtual(n) => virtuals
+                    .get(*n)
+                    .and_then(|at| lanes.get(*at))
+                    .is_some_and(|l| {
+                        matches!(l.channel, ChannelRef::Virtual { instance, channel: c }
+                            if instance == id && c < channel)
+                    }),
+                crate::plan::LaneSlot::Channel(_) => false,
+            };
+            // After the instance's lane and its lower channels; at the end when its lane is not shown.
+            let at = order
+                .iter()
+                .rposition(of_this)
+                .map_or(order.len(), |p| p.saturating_add(1));
+            order.insert(at, new_slot);
+            pin_lanes(state, &order, &decoders, &virtuals);
         }
         mark_dirty(state);
         Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// The virtual channels of an instance, for the decoder's menu: index, name, and whether its
+    /// lane is shown. Empty for an instance that does not exist or publishes none.
+    #[must_use]
+    pub fn virtual_channels(&self, instance: u32) -> Vec<(u8, String, bool)> {
+        let Some(descriptor) = self
+            .state
+            .decoders
+            .instance(instance)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+        else {
+            return Vec::new();
+        };
+        descriptor
+            .virtual_channels
+            .iter()
+            .enumerate()
+            .filter_map(|(n, declared)| {
+                let channel = u8::try_from(n).ok()?;
+                let shown = self
+                    .state
+                    .presentation
+                    .virtual_lane(ChannelRef::Virtual { instance, channel })
+                    .is_some_and(|l| l.visible);
+                Some((channel, declared.name.to_owned(), shown))
+            })
+            .collect()
+    }
+
+    /// The plans of the shown virtual lanes for a window, in the order of
+    /// [`shown_virtual_lanes`]. What an instance has not published yet is missing.
+    pub(crate) fn virtual_lane_plans(
+        &self,
+        capture: &la_storage::Snapshot,
+        window: &ViewWindow,
+        pixels: u32,
+        probes: &mut u64,
+    ) -> Vec<crate::plan::VirtualLanePlan> {
+        let view = lanes::Window {
+            start: window.start,
+            end: window.end(),
+            columns: pixels,
+        };
+        let mut plans = Vec::new();
+        for at in shown_virtual_lanes(&self.state) {
+            let Some(lane) = self.state.presentation.virtual_lanes.get(at) else {
+                continue;
+            };
+            let ChannelRef::Virtual { instance, channel } = lane.channel else {
+                continue;
+            };
+            let published = self
+                .decoders
+                .channels
+                .get(&instance)
+                .and_then(la_decoders::run::DerivedSource::latest)
+                .filter(|p| channel < p.channels())
+                .unwrap_or_else(|| {
+                    la_storage::DerivedChannels::new(channel.saturating_add(1)).publish(0)
+                });
+            let Some(found) =
+                crate::plan::virtual_segments(capture, &published, channel, window, pixels)
+            else {
+                continue;
+            };
+            *probes = probes.saturating_add(found.probes);
+            let name = if lane.name.is_empty() {
+                self.channel_name(lane.channel)
+            } else {
+                lane.name.clone()
+            };
+            let overlays = self
+                .state
+                .decoders
+                .instances
+                .iter()
+                .filter(|i| i.setup.lane_visible)
+                .filter_map(|i| {
+                    let results = self.decoders.results.get(&i.id)?;
+                    let snapshot = results.overlays.get(&lane.channel)?;
+                    Some((i.id, lanes::plan(snapshot, &view, OVERLAY_ROWS)))
+                })
+                .collect();
+            plans.push(crate::plan::VirtualLanePlan {
+                channel: lane.channel,
+                name,
+                identifier: self.channel_identifier(lane.channel),
+                colour: lane.colour,
+                height: lane.height,
+                slot: lane.slot,
+                edge_before: found.edge_before,
+                edge_after: found.edge_after,
+                segments: found.segments,
+                overlays,
+            });
+        }
+        plans
     }
 
     /// The lane plans and the overlay plans of the visible instances for a window.

@@ -3,6 +3,9 @@
 //! the background crop operation (see `specs/015-markers-rework`).
 
 use crate::command::Changes;
+use std::collections::BTreeMap;
+
+use la_decoders::run::DerivedSource;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -85,7 +88,11 @@ fn snap_radius(window_length: u64, pixels: u64) -> u64 {
 
 /// What a pointer means now: the sample under it, or the transition it snaps to (only the
 /// transitions of the lane it is over attract it), and whether the zone is crowded.
-pub(crate) fn resolve(state: &State, pointer: Pointer) -> Resolved {
+pub(crate) fn resolve(
+    state: &State,
+    channels: &BTreeMap<u32, DerivedSource>,
+    pointer: Pointer,
+) -> Resolved {
     let position = sample_under(state, pointer.x);
     let plain = Resolved {
         position,
@@ -100,12 +107,13 @@ pub(crate) fn resolve(state: &State, pointer: Pointer) -> Resolved {
     ) else {
         return plain;
     };
-    if lane >= capture.snapshot.channels() {
-        return plain;
-    }
     let window = current_window(state, &limits);
     let radius = snap_radius(window.length, u64::from(plan_pixels(state)));
-    let zone = snap::zone(&capture.snapshot, lane, position, radius);
+    let Some(zone) = snap::with_lane(&capture.snapshot, channels, lane, |source| {
+        snap::zone(source, position, radius)
+    }) else {
+        return plain;
+    };
     match zone.nearest {
         Some(edge) => Resolved {
             position: edge.min(capture.snapshot.length().saturating_sub(1)),
@@ -126,8 +134,12 @@ pub(crate) fn resolve(state: &State, pointer: Pointer) -> Resolved {
 /// the pointer are `APART_PIXELS` apart, the point under the pointer stays where it is as far as
 /// the pointer's own column still fits in the view. `None` when the zone is not crowded or the
 /// view is already that close.
-pub(crate) fn crowded_zoom_target(state: &State, pointer: Pointer) -> Option<ZoomTarget> {
-    if !resolve(state, pointer).crowded {
+pub(crate) fn crowded_zoom_target(
+    state: &State,
+    channels: &BTreeMap<u32, DerivedSource>,
+    pointer: Pointer,
+) -> Option<ZoomTarget> {
+    if !resolve(state, channels, pointer).crowded {
         return None;
     }
     let lane = pointer.lane?;
@@ -136,7 +148,9 @@ pub(crate) fn crowded_zoom_target(state: &State, pointer: Pointer) -> Option<Zoo
     let window = current_window(state, &limits);
     let pixels = u64::from(plan_pixels(state));
     let sample = sample_under(state, pointer.x);
-    let edges = snap::nearest_four(&capture.snapshot, lane, sample);
+    let edges = snap::with_lane(&capture.snapshot, channels, lane, |source| {
+        snap::nearest_four(source, sample)
+    })?;
     let gap = edges
         .iter()
         .zip(edges.iter().skip(1))
@@ -300,12 +314,16 @@ pub(crate) fn cancel_placement(state: &mut State) -> Done {
 }
 
 /// `FixPlacement { pointer }`: a click while placing.
-pub(crate) fn fix_placement(state: &mut State, pointer: Pointer) -> Done {
+pub(crate) fn fix_placement(
+    state: &mut State,
+    channels: &BTreeMap<u32, DerivedSource>,
+    pointer: Pointer,
+) -> Done {
     let Some(placement) = state.placement else {
         return Err(not_allowed());
     };
     // What was drawn is what is fixed: the same resolution, on the view as it is now.
-    let position = resolve(state, pointer).position;
+    let position = resolve(state, channels, pointer).position;
     let had_zoom = state.snap_zoom.is_some();
     restore_view(state);
     let windowed = if had_zoom {
@@ -333,11 +351,17 @@ pub(crate) fn fix_placement(state: &mut State, pointer: Pointer) -> Done {
 
 /// `MoveMarkerEnd { id, end, pointer }`: a drag. The end that is dragged is remembered, because
 /// a pair whose ends cross swaps their roles.
-pub(crate) fn move_marker_end(state: &mut State, id: u32, end: End, pointer: Pointer) -> Done {
+pub(crate) fn move_marker_end(
+    state: &mut State,
+    channels: &BTreeMap<u32, DerivedSource>,
+    id: u32,
+    end: End,
+    pointer: Pointer,
+) -> Done {
     if state.markers.get(id).is_none() {
         return Err(not_allowed());
     }
-    let position = resolve(state, pointer).position;
+    let position = resolve(state, channels, pointer).position;
     let role = state
         .markers
         .move_end(id, end, position)

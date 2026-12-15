@@ -78,6 +78,7 @@ fn plan(length: u64, channels: usize) -> FramePlan {
         markers: Vec::new(),
         lanes: Vec::new(),
         overlays: Vec::new(),
+        virtual_lanes: Vec::new(),
         stats: PlanStats::default(),
     }
 }

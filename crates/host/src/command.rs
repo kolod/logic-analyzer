@@ -339,8 +339,8 @@ pub enum Command {
     /// Scrolls to the next edge of a channel beyond the visible window, a quarter of the view from
     /// the side it came from; the zoom does not change.
     ScrollToEdge {
-        /// The channel.
-        channel: u8,
+        /// The channel: of the capture, or a shown virtual channel.
+        channel: la_decoders::ChannelRef,
         /// The side to look on.
         direction: crate::state::EdgeDirection,
     },
@@ -466,6 +466,23 @@ pub enum Command {
         id: u32,
         /// Whether they are shown.
         visible: bool,
+    },
+    /// Shows virtual channel `channel` of an instance as a lane, right under the instance's lane
+    /// after its other shown channels, or removes that lane (spec 027, research R15).
+    ShowVirtualChannel {
+        /// The instance.
+        id: u32,
+        /// The index of the channel in the decoder's `virtual_channels`.
+        channel: u8,
+        /// Whether the lane is shown (`false` removes it).
+        shown: bool,
+    },
+    /// Renames, recolours, hides, shows or sets the height of the lane of a virtual channel.
+    EditVirtualLane {
+        /// The channel of the lane.
+        channel: la_decoders::ChannelRef,
+        /// What changes.
+        edit: crate::presentation::LaneEdit,
     },
     /// Removes an instance and its results (asks first when other instances read from it).
     RemoveDecoder(u32),
@@ -625,6 +642,8 @@ impl Command {
                 | Command::SetDecoderOption { .. }
                 | Command::RenameDecoder { .. }
                 | Command::ShowDecoderLane { .. }
+                | Command::ShowVirtualChannel { .. }
+                | Command::EditVirtualLane { .. }
                 | Command::RemoveDecoder(_)
                 | Command::StackDecoder { .. }
                 | Command::SetDecoderInput { .. }
@@ -698,6 +717,8 @@ impl Command {
             Command::SetDecoderOption { .. } => "set_decoder_option",
             Command::RenameDecoder { .. } => "rename_decoder",
             Command::ShowDecoderLane { .. } => "show_decoder_lane",
+            Command::ShowVirtualChannel { .. } => "show_virtual_channel",
+            Command::EditVirtualLane { .. } => "edit_virtual_lane",
             Command::RemoveDecoder(_) => "remove_decoder",
             Command::StackDecoder { .. } => "stack_decoder",
             Command::SetDecoderInput { .. } => "set_decoder_input",

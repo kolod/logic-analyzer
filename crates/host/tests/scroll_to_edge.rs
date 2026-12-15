@@ -96,7 +96,10 @@ fn zoom(shell: &mut Shell, start: u64, end: u64) {
 }
 
 fn scroll(shell: &mut Shell, channel: u8, direction: EdgeDirection) -> Outcome {
-    shell.apply(Command::ScrollToEdge { channel, direction })
+    shell.apply(Command::ScrollToEdge {
+        channel: la_decoders::ChannelRef::Physical(channel),
+        direction,
+    })
 }
 
 fn window(shell: &Shell) -> (u64, u64) {

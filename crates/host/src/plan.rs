@@ -9,7 +9,8 @@
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use la_storage::{Activity, LevelState, PixelSummary, Snapshot};
+use la_decoders::ChannelRef;
+use la_storage::{Activity, DerivedSnapshot, LevelState, PixelSummary, Snapshot};
 
 use crate::axis::{AxisPlan, build_ticks};
 use crate::decoders::InstanceState;
@@ -125,54 +126,126 @@ pub struct ChannelPlan {
     pub segments: Vec<Segment>,
 }
 
-/// Whether the change at `edge` (between `edge - 1` and `edge`) has data on both sides.
-fn is_real(snapshot: &Snapshot, channel: u8, edge: u64) -> bool {
-    let known = |position: u64| {
-        snapshot
-            .level_at(channel, position)
-            .is_ok_and(|level| level != LevelState::Missing)
-    };
-    edge > 0 && known(edge.saturating_sub(1)) && known(edge)
+/// Where the edges of a lane come from: a channel of the capture, or a virtual channel that an
+/// instance publishes (decoder API 2.0). Both answer with the same indexed queries.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum EdgeSource<'a> {
+    /// A channel of the capture.
+    Capture {
+        /// The capture.
+        snapshot: &'a Snapshot,
+        /// The channel.
+        channel: u8,
+    },
+    /// A virtual channel: its levels are known only before the watermark, outside the not-known
+    /// ranges and outside the gaps of the capture.
+    Derived {
+        /// The capture (for its gaps and length).
+        capture: &'a Snapshot,
+        /// What the instance published.
+        channels: &'a DerivedSnapshot,
+        /// The channel.
+        channel: u8,
+    },
 }
 
-/// The position of the first real transition of `channel` after `from`; edges next to a gap are
-/// skipped (at most two for each gap, which bounds the search).
-pub(crate) fn real_edge_after(snapshot: &Snapshot, channel: u8, from: u64) -> Option<u64> {
-    let mut at = from;
-    for _ in 0..=snapshot.gaps().len().saturating_mul(2) {
-        let edge = snapshot.next_transition(channel, at).ok().flatten()?;
-        if is_real(snapshot, channel, edge.position) {
-            return Some(edge.position);
+impl EdgeSource<'_> {
+    fn level(&self, position: u64) -> Option<LevelState> {
+        match *self {
+            Self::Capture { snapshot, channel } => snapshot.level_at(channel, position).ok(),
+            Self::Derived {
+                capture,
+                channels,
+                channel,
+            } => channels.level_at(capture, channel, position).ok(),
         }
-        at = edge.position;
+    }
+
+    fn next(&self, from: u64) -> Option<u64> {
+        match *self {
+            Self::Capture { snapshot, channel } => snapshot.next_transition(channel, from),
+            Self::Derived {
+                channels, channel, ..
+            } => channels.next_transition(channel, from),
+        }
+        .ok()
+        .flatten()
+        .map(|edge| edge.position)
+    }
+
+    fn previous(&self, before: u64) -> Option<u64> {
+        match *self {
+            Self::Capture { snapshot, channel } => snapshot.previous_transition(channel, before),
+            Self::Derived {
+                channels, channel, ..
+            } => channels.previous_transition(channel, before),
+        }
+        .ok()
+        .flatten()
+        .map(|edge| edge.position)
+    }
+
+    /// How many edges next to missing data a search may have to skip: two for each gap of the
+    /// capture and for each not-known range.
+    fn skips(&self) -> usize {
+        match *self {
+            Self::Capture { snapshot, .. } => snapshot.gaps().len().saturating_mul(2),
+            Self::Derived {
+                capture,
+                channels,
+                channel,
+            } => capture
+                .gaps()
+                .len()
+                .saturating_add(channels.unknown_ranges(channel).map_or(0, <[_]>::len))
+                .saturating_mul(2),
+        }
+    }
+
+    /// Whether the change at `edge` (between `edge - 1` and `edge`) has data on both sides.
+    fn is_real(&self, edge: u64) -> bool {
+        let known = |position: u64| {
+            self.level(position)
+                .is_some_and(|level| level != LevelState::Missing)
+        };
+        edge > 0 && known(edge.saturating_sub(1)) && known(edge)
+    }
+
+    /// Whether the level at `position` differs from the level just before it, both being real data.
+    fn changes_at(&self, position: u64) -> bool {
+        let Some(before) = position.checked_sub(1) else {
+            return false;
+        };
+        match (self.level(before), self.level(position)) {
+            (Some(a), Some(b)) => a != b && a != LevelState::Missing && b != LevelState::Missing,
+            _ => false,
+        }
+    }
+}
+
+/// The position of the first real transition of `source` after `from`; edges next to missing data
+/// are skipped (at most two for each gap or not-known range, which bounds the search).
+pub(crate) fn real_edge_after(source: EdgeSource<'_>, from: u64) -> Option<u64> {
+    let mut at = from;
+    for _ in 0..=source.skips() {
+        let edge = source.next(at)?;
+        if source.is_real(edge) {
+            return Some(edge);
+        }
+        at = edge;
     }
     None
 }
 
-/// Whether the level of `channel` at `position` differs from the level just before it, both
-/// being real data.
-fn changes_at(snapshot: &Snapshot, channel: u8, position: u64) -> bool {
-    let Some(before) = position.checked_sub(1) else {
-        return false;
-    };
-    match (
-        snapshot.level_at(channel, before),
-        snapshot.level_at(channel, position),
-    ) {
-        (Ok(a), Ok(b)) => a != b && a != LevelState::Missing && b != LevelState::Missing,
-        _ => false,
-    }
-}
-
-/// The position of the last real transition of `channel` before `before`.
-pub(crate) fn real_edge_before(snapshot: &Snapshot, channel: u8, before: u64) -> Option<u64> {
+/// The position of the last real transition of `source` before `before`.
+pub(crate) fn real_edge_before(source: EdgeSource<'_>, before: u64) -> Option<u64> {
     let mut at = before;
-    for _ in 0..=snapshot.gaps().len().saturating_mul(2) {
-        let edge = snapshot.previous_transition(channel, at).ok().flatten()?;
-        if is_real(snapshot, channel, edge.position) {
-            return Some(edge.position);
+    for _ in 0..=source.skips() {
+        let edge = source.previous(at)?;
+        if source.is_real(edge) {
+            return Some(edge);
         }
-        at = edge.position;
+        at = edge;
     }
     None
 }
@@ -248,23 +321,32 @@ pub enum LaneSlot {
     Channel(usize),
     /// `FramePlan::lanes[n]`.
     Decoder(usize),
+    /// `FramePlan::virtual_lanes[n]`.
+    Virtual(usize),
 }
 
 /// The order of the shown lanes: the channels in their order, with the lanes that have a place of
-/// their own put at that place (in the order of their places, then of their position) and the rest
-/// after the last one.
+/// their own (the decoder lanes in `slots` that have one, and every virtual lane in
+/// `virtual_slots`) put at that place, in the order of their places, then decoder lanes before
+/// virtual ones, then of their position; the decoder lanes without a place come after the last one.
 #[must_use]
-pub fn lane_order(channels: usize, slots: &[Option<u16>]) -> Vec<LaneSlot> {
+pub fn lane_order(channels: usize, slots: &[Option<u16>], virtual_slots: &[u16]) -> Vec<LaneSlot> {
     let mut order: Vec<LaneSlot> = (0..channels).map(LaneSlot::Channel).collect();
-    let mut placed: Vec<(u16, usize)> = slots
+    let mut placed: Vec<(u16, u8, usize)> = slots
         .iter()
         .enumerate()
-        .filter_map(|(n, slot)| slot.map(|s| (s, n)))
+        .filter_map(|(n, slot)| slot.map(|s| (s, 0, n)))
+        .chain(virtual_slots.iter().enumerate().map(|(n, s)| (*s, 1, n)))
         .collect();
     placed.sort_unstable();
-    for (slot, n) in placed {
+    for (slot, kind, n) in placed {
         let at = usize::from(slot).min(order.len());
-        order.insert(at, LaneSlot::Decoder(n));
+        let lane = if kind == 0 {
+            LaneSlot::Decoder(n)
+        } else {
+            LaneSlot::Virtual(n)
+        };
+        order.insert(at, lane);
     }
     for (n, slot) in slots.iter().enumerate() {
         if slot.is_none() {
@@ -272,6 +354,66 @@ pub fn lane_order(channels: usize, slots: &[Option<u16>]) -> Vec<LaneSlot> {
         }
     }
     order
+}
+
+/// A virtual channel shown as a lane: drawn like a channel, from what its instance published.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VirtualLanePlan {
+    /// The channel (a [`ChannelRef::Virtual`]).
+    pub channel: ChannelRef,
+    /// The name to show: the user's name for the lane, or the channel's own (`P0`).
+    pub name: String,
+    /// The identifier, shown beside the name (`pcf8574_1.P0`).
+    pub identifier: String,
+    /// The colour of the waveform.
+    pub colour: Colour,
+    /// The height of its signal in logical pixels (0: automatic).
+    pub height: u16,
+    /// Its place among the shown lanes.
+    pub slot: u16,
+    /// A real edge lies before the window.
+    pub edge_before: bool,
+    /// A real edge lies after the window.
+    pub edge_after: bool,
+    /// Contiguous, sorted segments that cover every column; what is not known yet (not decoded,
+    /// a not-known range, a gap of the capture) is a [`Segment::Gap`].
+    pub segments: Vec<Segment>,
+    /// What decoder instances draw on top of it, by instance.
+    pub overlays: Vec<(u32, la_decoders::lanes::Plan)>,
+}
+
+/// What the plan of a virtual lane needs from the storage.
+pub(crate) struct VirtualSegments {
+    pub(crate) segments: Vec<Segment>,
+    pub(crate) edge_before: bool,
+    pub(crate) edge_after: bool,
+    pub(crate) probes: u64,
+}
+
+/// The segments of virtual channel `channel` of `channels` over `window`, and whether real edges
+/// lie on either side. `None` when the storage refuses the query.
+pub(crate) fn virtual_segments(
+    capture: &Snapshot,
+    channels: &DerivedSnapshot,
+    channel: u8,
+    window: &ViewWindow,
+    pixels: u32,
+) -> Option<VirtualSegments> {
+    let end = window.start.checked_add(window.length)?;
+    let result = channels
+        .viewport(capture, channel, window.start, end, pixels)
+        .ok()?;
+    let source = EdgeSource::Derived {
+        capture,
+        channels,
+        channel,
+    };
+    Some(VirtualSegments {
+        segments: fold(&result.pixels, window, pixels),
+        edge_before: real_edge_before(source, window.start).is_some(),
+        edge_after: real_edge_after(source, end.saturating_sub(1)).is_some(),
+        probes: result.stats.probes,
+    })
 }
 
 /// What a decoder instance draws on top of one channel.
@@ -317,6 +459,8 @@ pub struct FramePlan {
     pub lanes: Vec<LanePlan>,
     /// The overlays of decoder instances on the shown channels (filled in by the shell).
     pub overlays: Vec<OverlayPlan>,
+    /// One plan per shown virtual lane (filled in by the shell).
+    pub virtual_lanes: Vec<VirtualLanePlan>,
     /// Cost counters.
     pub stats: PlanStats,
 }
@@ -326,7 +470,8 @@ impl FramePlan {
     #[must_use]
     pub fn order(&self) -> Vec<LaneSlot> {
         let slots: Vec<Option<u16>> = self.lanes.iter().map(|l| l.slot).collect();
-        lane_order(self.channels.len(), &slots)
+        let virtual_slots: Vec<u16> = self.virtual_lanes.iter().map(|l| l.slot).collect();
+        lane_order(self.channels.len(), &slots, &virtual_slots)
     }
 
     fn blank(state: FrameState, window: &ViewWindow, pixels: u32) -> Self {
@@ -341,6 +486,7 @@ impl FramePlan {
             markers: Vec::new(),
             lanes: Vec::new(),
             overlays: Vec::new(),
+            virtual_lanes: Vec::new(),
             stats: PlanStats::default(),
         }
     }
@@ -414,6 +560,7 @@ fn build_inner(
         markers: Vec::new(),
         lanes: Vec::new(),
         overlays: Vec::new(),
+        virtual_lanes: Vec::new(),
         stats: PlanStats::default(),
     };
     if length == 0 {
@@ -444,14 +591,18 @@ fn build_inner(
         plan.stats.probes = plan.stats.probes.saturating_add(result.stats.probes);
         let segments = fold(&result.pixels, window, pixels);
         plan.stats.segments = plan.stats.segments.saturating_add(segments.len());
+        let source = EdgeSource::Capture {
+            snapshot,
+            channel: view.channel,
+        };
         plan.channels.push(ChannelPlan {
             channel: view.channel,
             name: view.name.clone(),
             colour: view.colour,
             height: view.height,
-            edge_before: real_edge_before(snapshot, view.channel, window.start).is_some(),
-            edge_after: real_edge_after(snapshot, view.channel, end.saturating_sub(1)).is_some(),
-            edge_at_start: sample_marks && changes_at(snapshot, view.channel, window.start),
+            edge_before: real_edge_before(source, window.start).is_some(),
+            edge_after: real_edge_after(source, end.saturating_sub(1)).is_some(),
+            edge_at_start: sample_marks && source.changes_at(window.start),
             segments,
         });
     }

@@ -87,6 +87,7 @@ fn lanes(shell: &Shell) -> Vec<String> {
         .map(|slot| match slot {
             LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
             LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
+            LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
         })
         .collect()
 }

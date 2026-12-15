@@ -602,16 +602,16 @@ pub struct Placement {
 pub struct Pointer {
     /// Pixels from the left of the signal area.
     pub x: f32,
-    /// The channel whose band the pointer is in; `None` over the ruler, the legend, empty space
-    /// or a decoder lane.
-    pub lane: Option<u8>,
+    /// The channel whose band the pointer is in (a channel of the capture or a shown virtual
+    /// channel); `None` over the ruler, the legend, empty space or a decoder lane.
+    pub lane: Option<la_decoders::ChannelRef>,
 }
 
 /// A transition a marker snaps to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Snapped {
-    /// The channel.
-    pub channel: u8,
+    /// The channel (of the capture, or virtual).
+    pub channel: la_decoders::ChannelRef,
     /// The position of the transition.
     pub position: u64,
 }

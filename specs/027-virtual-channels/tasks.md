@@ -323,7 +323,7 @@ channel and is saved in the session.
 **Independent Test**: show P0–P2, check their lanes against the derived transitions at every zoom, and save and
 reopen them.
 
-- [ ] T041 [P] [US2] Write failing tests in `crates/host/tests/virtual_channels.rs`:
+- [X] T041 [P] [US2] Write failing tests in `crates/host/tests/virtual_channels.rs`:
   - `ShowVirtualChannel` puts the lane right under the instance's lane, after its other shown channels, in channel
     order (clarification of 2026-12-15);
   - unchecking removes it, and assignments stay;
@@ -336,10 +336,10 @@ reopen them.
     - "next edge" and "previous edge" work on a virtual lane;
     - the time between two markers on its edges equals the distance between the `DerivedSnapshot` transitions;
     - nothing snaps beyond the watermark or inside a not-known range.
-- [ ] T042 [US2] Add `VirtualLane` and `Presentation::virtual_lanes` to `crates/host/src/presentation.rs`. Implement
+- [X] T042 [US2] Add `VirtualLane` and `Presentation::virtual_lanes` to `crates/host/src/presentation.rs`. Implement
   `Command::ShowVirtualChannel` and `Shell::virtual_channels(instance)` in `crates/host/src/command.rs` and
   `crates/host/src/shell.rs`.
-- [ ] T043 [US2] Add `LaneSlot::Virtual`, `FramePlan::virtual_lanes` (summary, overlays, name, identifier, colour,
+- [X] T043 [US2] Add `LaneSlot::Virtual`, `FramePlan::virtual_lanes` (summary, overlays, name, identifier, colour,
   height, mark) and their placement to `crates/host/src/plan.rs`. Extend `move_lane` and the lane commands in
   `crates/host/src/decoders.rs`. Make edge snapping and edge navigation in `crates/host/src/snap.rs` and
   `crates/host/src/plan.rs` (next and previous transition) go through a lane source that is either the capture's

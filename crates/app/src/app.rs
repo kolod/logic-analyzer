@@ -6191,7 +6191,11 @@ mod tests {
         use std::time::Duration;
         let mut app = app_with_capture("dwell");
         let _ = app.update(Message::AreaResized(1000.0));
-        let lane = app.plan.channels.first().map(|c| c.channel);
+        let lane = app
+            .plan
+            .channels
+            .first()
+            .map(|c| la_decoders::ChannelRef::Physical(c.channel));
         let _ = app.update(Message::Run(Command::BeginPlacement(
             la_host::markers::Kind::Single,
         )));
@@ -6240,7 +6244,11 @@ mod tests {
         use std::time::Duration;
         let mut app = app_with_capture("dwell-stop");
         let _ = app.update(Message::AreaResized(1000.0));
-        let lane = app.plan.channels.first().map(|c| c.channel);
+        let lane = app
+            .plan
+            .channels
+            .first()
+            .map(|c| la_decoders::ChannelRef::Physical(c.channel));
         let _ = app.update(Message::Run(Command::BeginPlacement(
             la_host::markers::Kind::Single,
         )));

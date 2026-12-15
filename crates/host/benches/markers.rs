@@ -99,7 +99,10 @@ fn time_resolve(shell: &Shell) -> f64 {
             let start = Instant::now();
             for k in 0..200 {
                 let x = ((round * 200 + k) % 1_990) as f32 + 3.5;
-                let resolved = shell.resolve_pointer(Pointer { x, lane: Some(0) });
+                let resolved = shell.resolve_pointer(Pointer {
+                    x,
+                    lane: Some(la_decoders::ChannelRef::Physical(0)),
+                });
                 std::hint::black_box(resolved);
             }
             start.elapsed().as_secs_f64() * 1e6 / 200.0

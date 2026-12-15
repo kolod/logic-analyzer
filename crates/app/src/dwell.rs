@@ -111,7 +111,10 @@ mod tests {
     use super::*;
 
     fn at(x: f32, lane: Option<u8>) -> Pointer {
-        Pointer { x, lane }
+        Pointer {
+            x,
+            lane: lane.map(la_decoders::ChannelRef::Physical),
+        }
     }
 
     #[test]
