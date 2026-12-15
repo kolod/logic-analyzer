@@ -38,8 +38,13 @@ pub const UNKNOWN_DECODER: &str = "decoder.unknown_decoder";
 /// Some saved options of a decoder were not understood and were skipped.
 pub const OPTIONS_SKIPPED: &str = "decoder.options_skipped";
 
+/// A virtual channel names an instance that does not exist or a channel it does not publish.
+pub const VIRTUAL_CHANNEL_UNKNOWN: &str = "decoder.virtual_channel_unknown";
+/// A bus has fewer lines than it needs, more than it can have, or a gap.
+pub const BUS_SIZE: &str = "decoder.bus_size";
+
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 15] = [
+pub const ALL_CODES: [&str; 17] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -55,6 +60,8 @@ pub const ALL_CODES: [&str; 15] = [
     SECTION_INVALID,
     UNKNOWN_DECODER,
     OPTIONS_SKIPPED,
+    VIRTUAL_CHANNEL_UNKNOWN,
+    BUS_SIZE,
 ];
 
 macro_rules! constructor {
@@ -168,7 +175,7 @@ mod tests {
         assert!(codes.iter().all(|c| c.starts_with("decoder.")));
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 15);
+        assert_eq!(codes.len(), ALL_CODES.len());
     }
 
     #[test]
@@ -181,3 +188,15 @@ mod tests {
         assert_eq!(options_skipped("x").code(), OPTIONS_SKIPPED);
     }
 }
+constructor!(
+    /// A virtual channel that does not exist was chosen.
+    virtual_channel_unknown,
+    InvalidInput,
+    VIRTUAL_CHANNEL_UNKNOWN
+);
+constructor!(
+    /// A bus has a wrong number of lines or a gap.
+    bus_size,
+    InvalidInput,
+    BUS_SIZE
+);

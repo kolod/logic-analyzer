@@ -179,8 +179,8 @@ impl Params {
     /// Values out of range are clamped, never an error.
     #[must_use]
     pub fn from_setup(setup: &Setup, seed: u64) -> Option<Self> {
-        let scl = *setup.channels.get("scl")?;
-        let sda = *setup.channels.get("sda")?;
+        let scl = setup.physical("scl")?;
+        let sda = setup.physical("sda")?;
         let option = |key: &str, default: i64| setup.generator.get(key).copied().unwrap_or(default);
         Some(Self {
             scl,
@@ -516,8 +516,8 @@ pub fn source(setup: &Setup, seed: u64) -> Option<I2cSource> {
 pub fn claimed_channels(setup: &Setup) -> u32 {
     ["scl", "sda"]
         .iter()
-        .filter_map(|role| setup.channels.get(*role))
-        .filter_map(|c| 1_u32.checked_shl(u32::from(*c)))
+        .filter_map(|role| setup.physical(role))
+        .filter_map(|c| 1_u32.checked_shl(u32::from(c)))
         .fold(0, |mask, bit| mask | bit)
 }
 

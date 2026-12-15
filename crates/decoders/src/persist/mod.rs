@@ -110,9 +110,13 @@ pub fn results_of(
     for annotation in &block.annotations {
         let store = match annotation.target {
             Target::Lane => &mut lane,
-            Target::Channel(c) => overlays
-                .entry(c)
-                .or_insert_with(|| Store::new(unlimited, Arc::clone(budget))),
+            // DANN 1 holds physical targets only.
+            Target::Channel(c) => {
+                let Some(c) = c.physical() else { continue };
+                overlays
+                    .entry(c)
+                    .or_insert_with(|| Store::new(unlimited, Arc::clone(budget)))
+            }
         };
         store.insert(annotation.clone())?;
     }

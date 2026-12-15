@@ -94,25 +94,25 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Channel references, descriptor, setup (R3–R6, decoder API 2.0)
 
-- [ ] T009 [P] Write failing tests in `crates/decoders/tests/channel_ref.rs`:
+- [X] T009 [P] Write failing tests in `crates/decoders/tests/channel_ref.rs`:
   - `ChannelRef` ordering and equality;
   - the identifier helpers: `{decoder}_{ordinal}.{name}`, `0` and `1`, and physical names through a callback;
   - `Physical` bounds checks.
-- [ ] T010 Implement `ChannelRef` and its helpers in `crates/decoders/src/channel_ref.rs`, and re-export it from
+- [X] T010 Implement `ChannelRef` and its helpers in `crates/decoders/src/channel_ref.rs`, and re-export it from
   `crates/decoders/src/lib.rs`.
-- [ ] T011 Write failing tests in `crates/decoders/tests/descriptors.rs`:
+- [X] T011 Write failing tests in `crates/decoders/tests/descriptors.rs`:
   - `virtual_channels`: name rules, uniqueness, at most 32;
   - `buses`: the prefix rules (letters, at most 8 bytes, unique), no signal role named `{prefix}{digits}`,
     `1 ≤ max ≤ 32`, `min ≤ max`, none for item readers;
   - at most 96 channels read in total;
   - `DECODER_API_VERSION == "2.0"`.
-- [ ] T012 Add `VirtualChannel`, `Bus`, `Descriptor::virtual_channels` and `Descriptor::buses` with their validation
+- [X] T012 Add `VirtualChannel`, `Bus`, `Descriptor::virtual_channels` and `Descriptor::buses` with their validation
   to `crates/decoders/src/descriptor.rs`.
   - Set `DECODER_API_VERSION` to `2.0` in `crates/decoders/src/lib.rs` and the `Version:` line of
     `docs/decoder-api.md`.
   - Add `buses: &[]` and `virtual_channels: &[]` to every existing descriptor: i2c, spi, uart, modbus and the
     descriptors in `crates/decoders/src/testing.rs`.
-- [ ] T013 Write failing tests in `crates/decoders/tests/setup_refs.rs`:
+- [X] T013 Write failing tests in `crates/decoders/tests/setup_refs.rs`:
   - assignments by `ChannelRef` validate;
   - refused, each with its code (contracts/decoder-api-2.0.md, "Setup validation"):
     - a `Physical` index out of range;
@@ -124,14 +124,14 @@ Every existing decoder behaves as before, with its tests green.
     - a role that is neither a signal nor a line `{prefix}{n}` with `n < max`;
   - `Setup::below()` lists item sources and virtual sources without duplicates;
   - `ordinal` is kept.
-- [ ] T014 Change `Setup` in `crates/decoders/src/setup.rs`:
+- [X] T014 Change `Setup` in `crates/decoders/src/setup.rs`:
   - `channels: BTreeMap<String, ChannelRef>`, with bus lines as ordinary roles (`D0`…), plus `ordinal`; no separate
     bus map;
   - `below()` over virtual references;
   - the validation rules of T013.
 
   Make every struct literal in the workspace compile (the decoders, `testing.rs`, the host, the app).
-- [ ] T015 Change `Target::Channel(u8)` to `Target::Channel(ChannelRef)` in `crates/decoders/src/model.rs`, and
+- [X] T015 Change `Target::Channel(u8)` to `Target::Channel(ChannelRef)` in `crates/decoders/src/model.rs`, and
   `Bounds` validation to check the reference against the setup's channels.
   - Update every decoder that targets an overlay: `crates/decoders/src/decoders/clocked_bits.rs`,
     `crates/decoders/src/decoders/i2c/bus.rs`, `uart`, `spi`, `modbus` and any other the compiler reports. They take

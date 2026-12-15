@@ -7,6 +7,7 @@
 
 use super::varint::{Invalid, Reader, Writer};
 use super::{Rejection, intern};
+use crate::ChannelRef;
 use crate::model::{
     Annotation, Bounds, Item, Kind, MAX_ARG_BYTES, MAX_ARGS, MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
     Payload, Shape, Style, Target, Text,
@@ -119,7 +120,7 @@ pub fn encode(blocks: &[Block]) -> Vec<u8> {
             b.varint(length);
             b.varint(match annotation.target {
                 Target::Lane => 0,
-                Target::Channel(c) => u64::from(c).saturating_add(1),
+                Target::Channel(c) => c.physical().map_or(0, |c| u64::from(c).saturating_add(1)),
             });
             // Bits 0 to 2 the colour, 3 to 5 the shape, 6 the error flag, 7 "no colour" (the colour
             // of the signal), in which case the colour bits are zero.
@@ -309,9 +310,9 @@ fn read_blocks(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Blo
                 kind,
                 target: match target {
                     0 => Target::Lane,
-                    n => Target::Channel(
+                    n => Target::Channel(ChannelRef::Physical(
                         u8::try_from(n.saturating_sub(1)).map_err(|_| Invalid("a channel"))?,
-                    ),
+                    )),
                 },
                 style: Style {
                     colour: (style & 0x80 == 0).then_some(style & 7),

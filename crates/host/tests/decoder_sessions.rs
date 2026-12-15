@@ -15,6 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, wait_operation};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::ID;
 use la_decoders::persist::deco;
 use la_decoders::run::ChunkLimits;
@@ -383,7 +384,9 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
     save(&mut shell, &path);
     // A record of a decoder that does not exist, between the two others.
     let mut future = Setup::new(40, "vendor.future");
-    future.channels.insert("clock".into(), 1);
+    future
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(1));
     future
         .options
         .insert("mode".into(), Value::Choice("fast".into()));

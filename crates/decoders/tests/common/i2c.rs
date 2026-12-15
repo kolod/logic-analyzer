@@ -318,6 +318,7 @@ pub fn load_fixture(name: &str) -> Fixture {
 
 use std::sync::atomic::AtomicBool;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::i2c::{DESCRIPTOR, ID, create};
 use la_decoders::model::{Annotation, Item, Kind, Shape, Target, Text};
 use la_decoders::run::{ChunkLimits, Outcome, Pass, Sink, run_pass};
@@ -327,8 +328,12 @@ use la_decoders::store::{Budget, Limits};
 /// The setup of an I2C instance with SCL on [`SCL`] and SDA on [`SDA`] and these options.
 pub fn setup(options: &[(&str, Value)]) -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("scl".into(), SCL);
-    setup.channels.insert("sda".into(), SDA);
+    setup
+        .channels
+        .insert("scl".into(), ChannelRef::Physical(SCL));
+    setup
+        .channels
+        .insert("sda".into(), ChannelRef::Physical(SDA));
     for (id, value) in options {
         setup.options.insert((*id).into(), value.clone());
     }
@@ -397,7 +402,7 @@ fn expected_of(annotation: &Annotation) -> Expected {
         block,
         channel: match annotation.target {
             Target::Lane => None,
-            Target::Channel(c) => Some(c),
+            Target::Channel(c) => c.physical(),
         },
         kind: kind.to_owned(),
         positions,

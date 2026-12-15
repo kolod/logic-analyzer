@@ -5,7 +5,8 @@ use std::collections::BTreeMap;
 
 use la_core::Error;
 
-use crate::descriptor::{Descriptor, Input, OptionKind};
+use crate::ChannelRef;
+use crate::descriptor::{Descriptor, Input, OptionKind, split_line};
 use crate::error;
 use crate::registry::Registry;
 use crate::text::sanitize;
@@ -54,8 +55,13 @@ pub struct Setup {
     /// The instances a decoder with several item inputs reads, by role (decoder API 1.4); empty for
     /// every other decoder.
     pub inputs: BTreeMap<String, InstanceId>,
-    /// The channel of each signal role; a role without an entry has no channel.
-    pub channels: BTreeMap<String, u8>,
+    /// The channel of each signal role and bus line (`d0`, `d1`, ...); a role without an entry has
+    /// no channel (decoder API 2.0: a physical channel, a constant level or a channel another
+    /// instance publishes).
+    pub channels: BTreeMap<String, ChannelRef>,
+    /// The number of the instance among the instances of the same decoder in the capture, from 1,
+    /// never reused; it names the channels the instance publishes (`pcf8574_1.P0`).
+    pub ordinal: u32,
     /// The value of each option; a missing option takes its default.
     pub options: BTreeMap<String, Value>,
     /// Whether the lane is shown.
@@ -75,26 +81,41 @@ impl Setup {
             source: Source::Capture,
             inputs: BTreeMap::new(),
             channels: BTreeMap::new(),
+            ordinal: 1,
             options: BTreeMap::new(),
             lane_visible: true,
             generator: BTreeMap::new(),
         }
     }
 
-    /// The instances this one reads: the `source` instance, or the distinct instances of `inputs` in
-    /// role order; empty for a decoder that reads the capture.
+    /// The instances this one reads: the `source` instance, the instances of `inputs` in role order,
+    /// then the instances whose channels it reads in role order, each once; empty for a decoder that
+    /// reads only physical channels and constants.
     #[must_use]
     pub fn below(&self) -> Vec<InstanceId> {
         let mut found: Vec<InstanceId> = Vec::new();
-        if let Source::Instance(id) = self.source {
-            found.push(id);
-        }
-        for id in self.inputs.values() {
-            if !found.contains(id) {
-                found.push(*id);
+        let source = match self.source {
+            Source::Instance(id) => Some(id),
+            Source::Capture => None,
+        };
+        let channels = self.channels.values().filter_map(|c| c.instance());
+        for id in source
+            .into_iter()
+            .chain(self.inputs.values().copied())
+            .chain(channels)
+        {
+            if !found.contains(&id) {
+                found.push(id);
             }
         }
         found
+    }
+
+    /// The physical channel of a role; `None` when the role has no channel or reads a constant
+    /// level or a channel another instance publishes (generators write physical channels only).
+    #[must_use]
+    pub fn physical(&self, role: &str) -> Option<u8> {
+        self.channels.get(role).and_then(|c| c.physical())
     }
 
     /// The value of an option: the chosen one, or the default of the descriptor.
@@ -167,44 +188,81 @@ impl Setup {
         if sanitize(&self.name).chars().count() > MAX_NAME_CHARS {
             return Err(refused("name", "longer than the limit"));
         }
-        self.validate_channels(descriptor, channels, complete)?;
+        self.validate_channels(registry, descriptor, &others, channels, complete)?;
+        self.validate_buses(descriptor, complete)?;
         self.validate_options(descriptor)?;
         self.validate_source(registry, descriptor, &others, complete)
     }
 
     fn validate_channels(
         &self,
+        registry: &Registry,
         descriptor: &Descriptor,
+        others: &[&Setup],
         channels: u8,
         complete: bool,
     ) -> Result<(), Error> {
         for (role, channel) in &self.channels {
             let setting = format!("channels.{role}");
-            if descriptor.signal(role).is_none() {
-                return Err(refused(&setting, "unknown signal"));
+            if !descriptor.reads_role(role) {
+                let beyond =
+                    split_line(role).is_some_and(|(prefix, _)| descriptor.bus(prefix).is_some());
+                return Err(if beyond {
+                    error::bus_size(format!("{setting}: beyond the last line of the bus"))
+                } else {
+                    refused(&setting, "unknown signal")
+                });
             }
-            if *channel >= channels {
-                return Err(refused(&setting, "the channel does not exist"));
-            }
-        }
-        for signal in descriptor.signals {
-            let setting = format!("channels.{}", signal.role);
-            match self.channels.get(signal.role) {
-                None if signal.required && complete => {
-                    return Err(refused(&setting, "a channel is required"));
+            match *channel {
+                ChannelRef::Physical(index) if index >= channels => {
+                    return Err(refused(&setting, "the channel does not exist"));
                 }
-                None => {}
-                Some(channel) => {
-                    let shared = self.channels.iter().any(|(other, c)| {
-                        other != signal.role
-                            && c == channel
-                            && !(signal.may_share
-                                && descriptor.signal(other).is_some_and(|s| s.may_share))
-                    });
-                    if shared {
-                        return Err(refused(&setting, "the channel is used by another signal"));
+                ChannelRef::Physical(_) | ChannelRef::Constant(_) => {}
+                ChannelRef::Virtual { instance, channel } => {
+                    if instance == self.instance {
+                        return Err(error::stack_cycle(format!(
+                            "{setting}: an instance cannot read its own channels"
+                        )));
+                    }
+                    let declared = others
+                        .iter()
+                        .find(|o| o.instance == instance)
+                        .and_then(|o| registry.get(&o.decoder))
+                        .is_some_and(|d| usize::from(channel) < d.virtual_channels.len());
+                    if !declared {
+                        return Err(error::virtual_channel_unknown(format!(
+                            "{setting}: instance {instance} publishes no channel {channel}"
+                        )));
                     }
                 }
+            }
+        }
+        // A channel is read by one role, except constants and signals that may share.
+        for (role, channel) in &self.channels {
+            if matches!(channel, ChannelRef::Constant(_)) {
+                continue;
+            }
+            let may_share = |r: &str| descriptor.signal(r).is_some_and(|s| s.may_share);
+            let shared = self.channels.iter().any(|(other, c)| {
+                other != role && c == channel && !(may_share(role) && may_share(other))
+            });
+            if shared {
+                return Err(refused(
+                    &format!("channels.{role}"),
+                    "the channel is used by another signal",
+                ));
+            }
+        }
+        if complete {
+            if let Some(signal) = descriptor
+                .signals
+                .iter()
+                .find(|s| s.required && !self.channels.contains_key(s.role))
+            {
+                return Err(refused(
+                    &format!("channels.{}", signal.role),
+                    "a channel is required",
+                ));
             }
         }
         if complete
@@ -219,6 +277,33 @@ impl Setup {
                 &format!("channels.{first}"),
                 "a channel is required for at least one of the roles",
             ));
+        }
+        Ok(())
+    }
+
+    /// The lines of each bus are assigned from line 0 with no gap; a complete setup has at least
+    /// `min` of them.
+    fn validate_buses(&self, descriptor: &Descriptor, complete: bool) -> Result<(), Error> {
+        for bus in descriptor.buses {
+            let assigned = (0..bus.max)
+                .filter(|line| self.channels.contains_key(&bus.line_role(*line)))
+                .count();
+            let length = (0..bus.max)
+                .take_while(|line| self.channels.contains_key(&bus.line_role(*line)))
+                .count();
+            if assigned != length {
+                return Err(error::bus_size(format!(
+                    "channels.{}: line {length} is not assigned but a later line is",
+                    bus.line_role(u8::try_from(length).unwrap_or(u8::MAX))
+                )));
+            }
+            if complete && length < usize::from(bus.min) {
+                return Err(error::bus_size(format!(
+                    "channels.{}: the bus needs at least {} lines, {length} are assigned",
+                    bus.line_role(0),
+                    bus.min
+                )));
+            }
         }
         Ok(())
     }
@@ -261,7 +346,7 @@ impl Setup {
                 .is_some_and(|d| d.outputs.contains(&kind))
         };
         match (descriptor.input, self.source) {
-            (Input::Signals, Source::Capture) => return self.no_inputs(),
+            (Input::Signals, Source::Capture) => self.no_inputs()?,
             (Input::Signals, Source::Instance(_)) => {
                 return Err(error::stack_incompatible(
                     "source: this decoder reads channels, not another decoder",

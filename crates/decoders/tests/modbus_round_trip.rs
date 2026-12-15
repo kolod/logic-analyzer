@@ -15,6 +15,7 @@ mod common;
 use common::modbus::{Decoded, run_at};
 use common::uart::{Cfg, decode_capture};
 use common::{Part, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::modbus::{ID, items::Event};
 use la_decoders::generators::modbus::{
     PlantedError, claim, expected, expected_errors, slot_length, source,
@@ -74,7 +75,9 @@ fn uart_setup(case: &Case, id: u32, channel: u8) -> Setup {
     };
     let mut setup = common::uart::setup(&cfg);
     setup.instance = id;
-    setup.channels.insert("line".into(), channel);
+    setup
+        .channels
+        .insert("line".into(), ChannelRef::Physical(channel));
     setup
 }
 

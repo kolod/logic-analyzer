@@ -558,8 +558,13 @@ impl Shell {
     /// switched off has nothing to read.
     #[must_use]
     pub fn channels_are_recorded(state: &State, setup: &Setup) -> bool {
-        Self::recorded_channels(state)
-            .is_none_or(|recorded| setup.channels.values().all(|c| recorded.contains(c)))
+        Self::recorded_channels(state).is_none_or(|recorded| {
+            setup
+                .channels
+                .values()
+                .filter_map(|c| c.physical())
+                .all(|c| recorded.contains(&c))
+        })
     }
 
     pub(crate) fn setup_is_ready(&self, state: &State, setup: &Setup) -> bool {
@@ -1068,7 +1073,7 @@ impl Shell {
         let results = self.decoders.results.get(&instance)?;
         let snapshot = match reference.target {
             Target::Lane => &results.lane,
-            Target::Channel(c) => results.overlays.get(&c)?,
+            Target::Channel(c) => results.overlays.get(&c.physical()?)?,
         };
         snapshot
             .find(reference.start, reference.id)
@@ -1142,9 +1147,9 @@ impl Shell {
             .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?;
         let snapshot = match selection.annotation.target {
             Target::Lane => &results.lane,
-            Target::Channel(c) => results
-                .overlays
-                .get(&c)
+            Target::Channel(c) => c
+                .physical()
+                .and_then(|c| results.overlays.get(&c))
                 .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?,
         };
         let mut probes = 0;

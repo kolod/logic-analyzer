@@ -9,6 +9,7 @@
 use iced::alignment::Vertical;
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Size, Theme};
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::BlockOutline;
 use la_decoders::lanes::{Cell, DenseCell, MarkCell, Plan, SpanCell};
 use la_decoders::model::{Shape, Style, Target};
@@ -718,7 +719,7 @@ pub fn hit_test(
             return Some(Hit {
                 instance: overlay.instance,
                 annotation: AnnotationRef {
-                    target: Target::Channel(overlay.channel),
+                    target: Target::Channel(ChannelRef::Physical(overlay.channel)),
                     id,
                     start,
                 },

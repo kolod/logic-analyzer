@@ -13,6 +13,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 
 use common::modbus::{Wire, answer3, one, read3, run, two};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::modbus::ITEM;
 use la_decoders::decoders::modbus::items::{
     Event, HEADER, MAX_DATA, MESSAGE, REQUEST, RESPONSE, UNANSWERED,
@@ -129,7 +130,7 @@ fn the_modbus_decoder_can_be_the_middle_of_a_chain_of_three() {
     // UART <- Modbus <- reader: three deep; a fourth level above is fine, a fifth is refused.
     let registry = Registry::builtin();
     let mut uart = Setup::new(1, "uart");
-    uart.channels.insert("line".into(), 0);
+    uart.channels.insert("line".into(), ChannelRef::Physical(0));
     let mut modbus = Setup::new(2, "modbus");
     modbus.inputs.insert("tx".into(), 1);
     assert!(modbus.validate(&registry, &[uart.clone()], 4).is_ok());

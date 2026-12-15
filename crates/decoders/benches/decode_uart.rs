@@ -18,6 +18,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::uart::{DESCRIPTOR, ID};
 use la_decoders::generators::uart::source;
 use la_decoders::registry::Registry;
@@ -31,7 +32,9 @@ const SAMPLES: u64 = 30_000_000;
 
 fn main() {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("line".into(), 0);
+    setup
+        .channels
+        .insert("line".into(), ChannelRef::Physical(0));
     // 20 samples to a bit: the densest traffic the generator makes.
     setup
         .options

@@ -18,6 +18,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::i2c::{DESCRIPTOR, ID};
 use la_decoders::generators::i2c::source;
 use la_decoders::registry::Registry;
@@ -31,8 +32,8 @@ const SAMPLES: u64 = 30_000_000;
 
 fn main() {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("scl".into(), 0);
-    setup.channels.insert("sda".into(), 1);
+    setup.channels.insert("scl".into(), ChannelRef::Physical(0));
+    setup.channels.insert("sda".into(), ChannelRef::Physical(1));
     // A fixed seed: the benchmark is deterministic.
     let mut generator = source(&setup, 3).unwrap();
     let mut capture = Capture::new(CaptureConfig {

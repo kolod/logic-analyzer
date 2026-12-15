@@ -87,6 +87,8 @@ error-decoder-too_many_stuck = Varios decodificadores dejaron de responder y sig
 error-decoder-section_invalid = La parte de decodificadores de este archivo de sesión está dañada. Se restauraron los decodificadores que se pudieron leer; la captura y el resto de la sesión no se ven afectados.
 error-decoder-unknown_decoder = Esta sesión usa un decodificador que esta versión de la aplicación no tiene. Se omitió y se restauró el resto de la sesión.
 error-decoder-options_skipped = Algunas opciones guardadas de un decodificador no se entendieron y se omitieron, por lo que se usan los valores predeterminados. Revise la configuración del decodificador.
+error-decoder-virtual_channel_unknown = Ese canal virtual no existe: su decodificador se quitó o ya no lo publica, por lo que no se cambió nada. Elija otro canal.
+error-decoder-bus_size = Las líneas de ese bus deben elegirse en orden, desde la primera, hasta el número que permite el decodificador, por lo que no se cambió nada. Elija la línea siguiente o quite la última.
 
 ### WeAct LogicAnalyzer
 

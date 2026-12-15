@@ -16,6 +16,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 
 use common::capture_from_edges;
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, Signal};
 use la_decoders::input::{Chunk, SignalReader};
 use la_decoders::model::{Item, Payload};
@@ -43,6 +44,8 @@ static DESCRIPTOR: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// What a test decoder says about its progress.
@@ -123,7 +126,9 @@ fn capture() -> la_storage::Capture {
 
 fn pass(report: Report, emit: bool) -> Pass {
     let mut setup = Setup::new(1, "test.holder");
-    setup.channels.insert("clock".into(), 0);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
     Pass::new(
         &DESCRIPTOR,
         setup,

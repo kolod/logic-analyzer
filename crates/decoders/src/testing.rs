@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use la_core::Error;
 
+use crate::ChannelRef;
 use crate::descriptor::{Descriptor, Input, InputRole, Signal};
 use crate::input::{Chunk, ItemChunk, SignalReader};
 use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target, Text};
@@ -59,6 +60,8 @@ const fn descriptor(id: &'static str) -> Descriptor {
         lane_rows: 3,
         needs_one_of: &[],
         block_outline: crate::descriptor::BlockOutline::Rectangle,
+        buses: &[],
+        virtual_channels: &[],
     }
 }
 
@@ -152,7 +155,7 @@ enum Kind0 {
 struct Fixture {
     kind: Kind0,
     chunks: u64,
-    channel: u8,
+    channel: Option<ChannelRef>,
     pending: Option<Item>,
 }
 
@@ -253,7 +256,7 @@ impl Run for Fixture {
                     ),
                     annotation(
                         Kind::Point { at: chunk.start },
-                        Target::Channel(200),
+                        Target::Channel(ChannelRef::Physical(200)),
                         Text::Literal("channel".into()),
                     ),
                     annotation(
@@ -382,7 +385,7 @@ macro_rules! create {
             Ok(Box::new(Fixture {
                 kind: $kind,
                 chunks: 0,
-                channel: setup.channels.get("clock").copied().unwrap_or(0),
+                channel: setup.channels.get("clock").copied(),
                 pending: None,
             }))
         }
@@ -437,7 +440,9 @@ pub fn registry() -> Registry {
 #[must_use]
 pub fn setup(descriptor: &Descriptor, instance: u32) -> Setup {
     let mut setup = Setup::new(instance, descriptor.id);
-    setup.channels.insert("clock".into(), 0);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
     setup
 }
 

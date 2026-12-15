@@ -87,6 +87,8 @@ error-decoder-too_many_stuck = Mehrere Decoder antworten nicht mehr und hängen 
 error-decoder-section_invalid = Der Decoder-Teil dieser Sitzungsdatei ist beschädigt. Die lesbaren Decoder wurden wiederhergestellt; die Aufnahme und der Rest der Sitzung sind nicht betroffen.
 error-decoder-unknown_decoder = Diese Sitzung verwendet einen Decoder, den diese Version der Anwendung nicht hat. Er wurde übersprungen und der Rest der Sitzung wurde wiederhergestellt.
 error-decoder-options_skipped = Einige gespeicherte Decoder-Optionen wurden nicht verstanden und übersprungen, deshalb gelten dafür die Standardwerte. Prüfen Sie die Decoder-Einstellungen.
+error-decoder-virtual_channel_unknown = Diesen virtuellen Kanal gibt es nicht: Sein Decoder wurde entfernt oder stellt ihn nicht mehr bereit, deshalb wurde nichts geändert. Wählen Sie einen anderen Kanal.
+error-decoder-bus_size = Die Leitungen dieses Busses müssen der Reihe nach ab der ersten gewählt werden, bis zur Anzahl, die der Decoder erlaubt, deshalb wurde nichts geändert. Wählen Sie die nächste Leitung oder entfernen Sie die letzte.
 
 ### WeAct LogicAnalyzer
 

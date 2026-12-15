@@ -16,6 +16,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 
 use common::{Part, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::{DESCRIPTOR, ID};
 use la_decoders::generators::clocked_bits::{
     OPTION_ERROR_RATE, OPTION_ERRORS, Params, expected, expected_errors, source,
@@ -36,8 +37,12 @@ fn seeds() -> u64 {
 
 fn setup(options: &[(&str, Value)], errors: bool) -> Setup {
     let mut setup = Setup::new(3, ID);
-    setup.channels.insert("clock".into(), 2);
-    setup.channels.insert("data".into(), 5);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(2));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(5));
     for (id, value) in options {
         setup.options.insert((*id).into(), value.clone());
     }

@@ -7,6 +7,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::model::{Annotation, Item, Kind, Payload, Shape, Style, Target, Text};
 use la_decoders::persist::Rejection;
 use la_decoders::persist::dann::{Block, Context, decode, encode};
@@ -174,7 +175,7 @@ fn a_hand_written_block_is_read_as_the_contract_says() {
                     at: 25,
                     rising: true
                 },
-                Target::Channel(2),
+                Target::Channel(ChannelRef::Physical(2)),
                 1,
                 Shape::Arrow,
                 Text::Literal("clk".into()),
@@ -433,7 +434,7 @@ fn a_randomized_fuzzer_finds_nothing() {
 fn an_annotation_without_a_colour_round_trips_and_is_written_with_bit_seven() {
     let mut a = annotation(
         Kind::Point { at: 5 },
-        Target::Channel(1),
+        Target::Channel(ChannelRef::Physical(1)),
         0,
         Shape::Dot,
         Text::Literal("x".into()),

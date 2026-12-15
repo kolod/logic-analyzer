@@ -10,6 +10,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, OptionKind, OptionSpec, Signal};
 use la_decoders::persist::Rejection;
 use la_decoders::persist::deco::{Context, Parsed, Record, assemble, decode, encode_instance};
@@ -165,6 +166,8 @@ static ALL_KINDS: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 static READER: Descriptor = Descriptor {
     id: "test.reader",
@@ -179,6 +182,8 @@ static READER: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 fn registry() -> Registry {
@@ -251,8 +256,8 @@ fn a_hand_written_instance_is_read_as_the_contract_says() {
     assert_eq!(setup.decoder, "sample.clocked_bits");
     assert_eq!(setup.source, Source::Capture);
     assert!(setup.lane_visible);
-    assert_eq!(setup.channels.get("clock"), Some(&0));
-    assert_eq!(setup.channels.get("data"), Some(&1));
+    assert_eq!(setup.channels.get("clock"), Some(&ChannelRef::Physical(0)));
+    assert_eq!(setup.channels.get("data"), Some(&ChannelRef::Physical(1)));
     assert_eq!(setup.options.get("bits"), Some(&Value::Integer(12)));
     // The writer produces exactly these bytes.
     assert_eq!(encode_instance(&setup, 1), spec.bytes());
@@ -440,8 +445,12 @@ fn unknown_decoders_and_options_are_kept_byte_for_byte() {
 #[test]
 fn the_writer_is_deterministic() {
     let mut setup = Setup::new(1, "test.all_kinds");
-    setup.channels.insert("data".into(), 3);
-    setup.channels.insert("clock".into(), 2);
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(3));
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(2));
     setup
         .options
         .insert("order".into(), Value::Choice("msb".into()));

@@ -157,7 +157,11 @@ impl Sink {
         }
         let result = match annotation.target {
             Target::Lane => self.lane.insert(annotation),
-            Target::Channel(channel) => {
+            Target::Channel(target) => {
+                let Some(channel) = target.physical() else {
+                    self.refused.note(Refusal::Target);
+                    return Ok(());
+                };
                 let budget = Arc::clone(&self.budget);
                 self.overlays
                     .entry(channel)

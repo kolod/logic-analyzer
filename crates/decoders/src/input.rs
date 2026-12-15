@@ -82,7 +82,7 @@ impl SignalReader {
         let roles = descriptor
             .signals
             .iter()
-            .filter_map(|s| setup.channels.get(s.role).map(|c| (s.role, *c)))
+            .filter_map(|s| setup.physical(s.role).map(|c| (s.role, c)))
             .collect();
         Self::new(snapshot, roles)
     }

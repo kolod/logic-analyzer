@@ -14,6 +14,7 @@
 
 use la_core::Error;
 
+use crate::ChannelRef;
 use crate::descriptor::{Descriptor, Input, OptionKind, OptionSpec, Signal};
 use crate::input::{Chunk, Level, SignalReader};
 use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target, Text};
@@ -114,12 +115,14 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: crate::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// The state of one pass.
 struct ClockedBits {
-    clock_channel: u8,
-    data_channel: u8,
+    clock_channel: ChannelRef,
+    data_channel: ChannelRef,
     rising: bool,
     msb_first: bool,
     bits: usize,

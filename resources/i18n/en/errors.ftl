@@ -144,6 +144,8 @@ error-decoder-too_many_stuck = Several decoders stopped responding and are still
 error-decoder-section_invalid = The decoder part of this session file is damaged. The decoders that could be read are restored; the capture and the rest of the session are not affected. Check the decoders and set up any that are missing again.
 error-decoder-unknown_decoder = This session uses a decoder that this version of the application does not have. It was skipped and the rest of the session is restored. Update the application if you need that decoder.
 error-decoder-options_skipped = Some saved decoder options were not understood and were skipped, so the defaults are used for them. Check the decoder settings.
+error-decoder-virtual_channel_unknown = That virtual channel does not exist: its decoder was removed or no longer publishes it, so nothing was changed. Choose another channel.
+error-decoder-bus_size = The lines of that bus must be chosen in order, from the first, up to the number the decoder allows, so nothing was changed. Choose the next line or remove the last one.
 
 ### WeAct LogicAnalyzer
 

@@ -11,6 +11,7 @@
 mod common;
 
 use common::spi::{Bus, CLK, Mode, decode, expected_frame, sorted};
+use la_decoders::ChannelRef;
 use la_decoders::model::{Kind, Shape, Target};
 
 const MODES: [(bool, bool); 4] = [(false, false), (false, true), (true, false), (true, true)];
@@ -51,7 +52,7 @@ fn each_mode_reads_at_its_sampling_edge_and_gives_the_expected_words() {
                 matches!(mark.kind, Kind::Edge { rising: r, .. } if r == rising),
                 "cpol {cpol} cpha {cpha}: {mark:?}"
             );
-            assert_eq!(mark.target, Target::Channel(CLK));
+            assert_eq!(mark.target, Target::Channel(ChannelRef::Physical(CLK)));
             assert_eq!(mark.style.shape, Shape::Arrow);
         }
     }

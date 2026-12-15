@@ -9,6 +9,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::modbus::{DESCRIPTOR, ID, ITEM, options};
 use la_decoders::descriptor::{BlockOutline, Input, OptionKind};
 use la_decoders::error;
@@ -18,7 +19,7 @@ use la_decoders::setup::{Setup, Value};
 /// A Modbus setup reading UART instance 1 as `tx`, and the UART instance itself.
 fn pair() -> (Setup, Vec<Setup>) {
     let mut uart = Setup::new(1, "uart");
-    uart.channels.insert("line".into(), 0);
+    uart.channels.insert("line".into(), ChannelRef::Physical(0));
     let mut modbus = Setup::new(2, ID);
     modbus.inputs.insert("tx".into(), 1);
     (modbus.clone(), vec![uart, modbus])

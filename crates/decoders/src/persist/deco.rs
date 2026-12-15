@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use super::Rejection;
 use super::varint::{Invalid, Reader, Writer};
+use crate::ChannelRef;
 use crate::descriptor::{Descriptor, OptionKind};
 use crate::registry::Registry;
 use crate::setup::{MAX_INSTANCES, MAX_NAME_CHARS, MAX_STACK_DEPTH, Setup, Source, Value};
@@ -135,10 +136,15 @@ pub fn encode_instance(setup: &Setup, decoder_version: u16) -> Vec<u8> {
             w.varint(u64::from(*instance).saturating_add(1));
         }
     }
-    w.varint(u64::try_from(setup.channels.len()).unwrap_or(0));
-    for (role, channel) in &setup.channels {
+    let physical: Vec<(&String, u8)> = setup
+        .channels
+        .iter()
+        .filter_map(|(role, c)| c.physical().map(|c| (role, c)))
+        .collect();
+    w.varint(u64::try_from(physical.len()).unwrap_or(0));
+    for (role, channel) in physical {
         w.string(role);
-        w.varint(u64::from(*channel));
+        w.varint(u64::from(channel));
     }
     w.varint(u64::try_from(setup.options.len()).unwrap_or(0));
     for (id, value) in &setup.options {
@@ -363,7 +369,10 @@ fn read_records(
                         return Err(Invalid("a signal role is unknown to its decoder"));
                     }
                 }
-                setup.channels = channels;
+                setup.channels = channels
+                    .into_iter()
+                    .map(|(role, c)| (role, ChannelRef::Physical(c)))
+                    .collect();
                 let mut skipped = 0;
                 for (option, value) in options {
                     match fits(descriptor, &option, &value) {

@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use common::{Lcg, Part, append_parts, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, Signal};
 use la_decoders::error;
 use la_decoders::input::{Chunk, SignalReader};
@@ -53,6 +54,8 @@ static DESCRIPTOR: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// What the decoder was called with, in order.
@@ -175,8 +178,12 @@ fn words(seed: u64, length: usize) -> Vec<u32> {
 
 fn setup() -> Setup {
     let mut setup = Setup::new(1, "test.recorder");
-    setup.channels.insert("clock".into(), 0);
-    setup.channels.insert("data".into(), 1);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(1));
     setup
 }
 

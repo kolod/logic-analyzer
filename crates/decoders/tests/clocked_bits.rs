@@ -16,6 +16,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 
 use common::{Part, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::{BYTE_ITEM, DESCRIPTOR, ID};
 use la_decoders::model::{Item, Kind, Payload, Text};
 use la_decoders::registry::Registry;
@@ -51,8 +52,12 @@ fn bits_of(value: u32, count: usize) -> Vec<bool> {
 
 fn setup(options: &[(&str, Value)]) -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clock".into(), CLOCK);
-    setup.channels.insert("data".into(), DATA);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(CLOCK));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(DATA));
     for (id, value) in options {
         setup.options.insert((*id).into(), value.clone());
     }
@@ -418,13 +423,17 @@ fn the_output_does_not_depend_on_the_chunk_size() {
 fn the_setup_is_validated_against_the_descriptor() {
     let registry = Registry::builtin();
     let mut missing = Setup::new(1, ID);
-    missing.channels.insert("clock".into(), 0);
+    missing
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
     assert!(
         missing.validate(&registry, &[], 2).is_err(),
         "the data channel is required"
     );
     let mut shared = setup(&[]);
-    shared.channels.insert("data".into(), 0);
+    shared
+        .channels
+        .insert("data".into(), ChannelRef::Physical(0));
     assert!(
         shared.validate(&registry, &[], 2).is_err(),
         "one channel for two roles"

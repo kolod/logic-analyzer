@@ -17,6 +17,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::{DESCRIPTOR, ID};
 use la_decoders::generators::clocked_bits::source;
 use la_decoders::registry::Registry;
@@ -30,8 +31,12 @@ const SAMPLES: u64 = 100_000_000;
 
 fn main() {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clock".into(), 0);
-    setup.channels.insert("data".into(), 1);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(1));
     // Long idle stretches between frames keep the annotation count below the limit of an instance.
     setup
         .options

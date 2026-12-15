@@ -1,6 +1,6 @@
 # Decoder API
 
-Version: 1.4
+Version: 2.0
 
 This is the authoritative description of the contract between the decoder framework (`la-decoders`)
 and a decoder (constitution Principle IX). Its constant `la_decoders::DECODER_API_VERSION` and the

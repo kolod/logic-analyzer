@@ -74,8 +74,8 @@ fn number(setup: &Setup, id: &str, default: i64) -> i64 {
 pub fn claimed_channels(setup: &Setup) -> u32 {
     ["clock", "data"]
         .iter()
-        .filter_map(|role| setup.channels.get(*role))
-        .filter_map(|c| 1_u32.checked_shl(u32::from(*c)))
+        .filter_map(|role| setup.physical(role))
+        .filter_map(|c| 1_u32.checked_shl(u32::from(c)))
         .fold(0, |mask, bit| mask | bit)
 }
 
@@ -84,8 +84,8 @@ impl Params {
     /// clock or the data channel is not assigned.
     #[must_use]
     pub fn from_setup(setup: &Setup, seed: u64) -> Option<Self> {
-        let clock = *setup.channels.get("clock")?;
-        let data = *setup.channels.get("data")?;
+        let clock = setup.physical("clock")?;
+        let data = setup.physical("data")?;
         let choice = |id: &str, wanted: &str| {
             matches!(
                 setup.option_value(&crate::decoders::clocked_bits::DESCRIPTOR, id),

@@ -13,6 +13,7 @@ use common::i2c::{
     Bus, Decoded, Expected, GREEN, HALF, ORANGE, SDA, YELLOW, ack_end, byte_arrows, byte_lane,
     decode_with, dot, part, read_tx, sorted, start_block, stop_block, write_tx,
 };
+use la_decoders::ChannelRef;
 use la_decoders::decoders::i2c::items;
 use la_decoders::model::{Item, Payload};
 use la_decoders::registry::Registry;
@@ -302,8 +303,8 @@ fn option_values_that_do_not_exist_are_refused_before_a_run() {
     let registry = Registry::builtin();
     for (option, bad) in [("address", "addr9"), ("radix", "octal"), ("radix", "")] {
         let mut setup = Setup::new(1, "i2c");
-        setup.channels.insert("scl".into(), 0);
-        setup.channels.insert("sda".into(), 1);
+        setup.channels.insert("scl".into(), ChannelRef::Physical(0));
+        setup.channels.insert("sda".into(), ChannelRef::Physical(1));
         setup.options.insert(option.to_owned(), choice(bad));
         let error = setup.validate(&registry, &[], 2).unwrap_err();
         assert_eq!(
@@ -313,8 +314,8 @@ fn option_values_that_do_not_exist_are_refused_before_a_run() {
         );
     }
     let mut setup = Setup::new(1, "i2c");
-    setup.channels.insert("scl".into(), 0);
-    setup.channels.insert("sda".into(), 1);
+    setup.channels.insert("scl".into(), ChannelRef::Physical(0));
+    setup.channels.insert("sda".into(), ChannelRef::Physical(1));
     setup
         .options
         .insert("address".to_owned(), Value::Integer(7));

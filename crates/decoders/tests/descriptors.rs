@@ -10,9 +10,10 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{
-    Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Signal,
-    is_identifier,
+    Bus, Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Signal,
+    VirtualChannel, is_identifier,
 };
 use la_decoders::error;
 use la_decoders::registry::Registry;
@@ -75,6 +76,8 @@ static LOW: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// Reads `byte` items and produces `word` items.
@@ -91,6 +94,8 @@ static MIDDLE: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// Reads `word` items and produces nothing.
@@ -107,6 +112,8 @@ static TOP: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 fn registry() -> Registry {
@@ -119,8 +126,12 @@ fn registry() -> Registry {
 
 fn low(instance: u32) -> Setup {
     let mut setup = Setup::new(instance, "test.low");
-    setup.channels.insert("clock".into(), 0);
-    setup.channels.insert("data".into(), 1);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(1));
     setup
 }
 
@@ -327,7 +338,9 @@ fn an_unknown_decoder_is_refused_and_named() {
 fn channels_must_exist_be_assigned_and_not_shared() {
     // A channel the capture does not have.
     let mut setup = low(1);
-    setup.channels.insert("data".into(), 8);
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(8));
     let (code, detail) = refusal(&setup, &[]);
     assert_eq!(
         (code, detail.contains("channels.data")),
@@ -343,7 +356,9 @@ fn channels_must_exist_be_assigned_and_not_shared() {
     );
     // A role the decoder does not have.
     let mut setup = low(1);
-    setup.channels.insert("mystery".into(), 3);
+    setup
+        .channels
+        .insert("mystery".into(), ChannelRef::Physical(3));
     let (code, detail) = refusal(&setup, &[]);
     assert_eq!(
         (code, detail.contains("channels.mystery")),
@@ -351,15 +366,21 @@ fn channels_must_exist_be_assigned_and_not_shared() {
     );
     // Two roles on one channel where sharing is not allowed.
     let mut setup = low(1);
-    setup.channels.insert("data".into(), 0);
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(0));
     let (code, _) = refusal(&setup, &[]);
     assert_eq!(code, error::INVALID_SETUP);
     // An optional role may stay unassigned, and two roles that both allow sharing may share
     // (here only `enable` allows it, so sharing with `clock` is still refused).
     let mut setup = low(1);
-    setup.channels.insert("enable".into(), 5);
+    setup
+        .channels
+        .insert("enable".into(), ChannelRef::Physical(5));
     assert!(setup.validate(&registry(), &[], 8).is_ok());
-    setup.channels.insert("enable".into(), 0);
+    setup
+        .channels
+        .insert("enable".into(), ChannelRef::Physical(0));
     assert_eq!(refusal(&setup, &[]).0, error::INVALID_SETUP);
 }
 
@@ -535,6 +556,8 @@ const fn group(needs_one_of: &'static [&'static str]) -> Descriptor {
         lane_rows: 3,
         needs_one_of,
         block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+        buses: &[],
+        virtual_channels: &[],
     }
 }
 
@@ -560,19 +583,19 @@ fn a_complete_setup_needs_one_of_the_roles_but_a_partial_one_does_not() {
     let mut registry = Registry::new();
     registry.register(descriptor).unwrap();
     let mut setup = Setup::new(1, "test.group");
-    setup.channels.insert("c".into(), 2);
+    setup.channels.insert("c".into(), ChannelRef::Physical(2));
     let error = setup.validate(&registry, &[], 8).unwrap_err();
     assert_eq!(error.code(), error::INVALID_SETUP);
     assert!(error.detail().contains("channels.a"), "{}", error.detail());
     assert!(setup.validate_partial(&registry, &[], 8).is_ok());
     for role in ["a", "b"] {
         let mut one = setup.clone();
-        one.channels.insert(role.into(), 0);
+        one.channels.insert(role.into(), ChannelRef::Physical(0));
         assert!(one.validate(&registry, &[], 8).is_ok(), "{role}");
     }
     let mut both = setup.clone();
-    both.channels.insert("a".into(), 0);
-    both.channels.insert("b".into(), 1);
+    both.channels.insert("a".into(), ChannelRef::Physical(0));
+    both.channels.insert("b".into(), ChannelRef::Physical(1));
     assert!(both.validate(&registry, &[], 8).is_ok());
 }
 
@@ -636,4 +659,191 @@ fn a_decoder_with_item_roles_validates_and_malformed_roles_are_refused() {
         ..base
     };
     assert!(with_signals.validate().is_err());
+}
+
+// ---- decoder API 2.0: virtual channels and buses (specs/027-virtual-channels, T011) ----
+
+const fn vc(name: &'static str) -> VirtualChannel {
+    VirtualChannel { name }
+}
+
+const fn bus(prefix: &'static str, min: u8, max: u8) -> Bus {
+    Bus {
+        prefix,
+        label: "decoder-test-signal",
+        min,
+        max,
+    }
+}
+
+static PINS: [VirtualChannel; 8] = [
+    vc("P0"),
+    vc("P1"),
+    vc("P2"),
+    vc("P3"),
+    vc("P4"),
+    vc("P5"),
+    vc("P6"),
+    vc("P7"),
+];
+static THIRTY_THREE: [VirtualChannel; 33] = {
+    const NAMES: [&str; 33] = [
+        "Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9", "Q10", "Q11", "Q12", "Q13",
+        "Q14", "Q15", "Q16", "Q17", "Q18", "Q19", "Q20", "Q21", "Q22", "Q23", "Q24", "Q25", "Q26",
+        "Q27", "Q28", "Q29", "Q30", "Q31", "Q32",
+    ];
+    let mut out = [vc("Q0"); 33];
+    let mut i = 0;
+    while i < 33 {
+        out[i] = vc(NAMES[i]);
+        i += 1;
+    }
+    out
+};
+static D_BUS: [Bus; 1] = [bus("d", 1, 8)];
+static TWO_BUSES: [Bus; 2] = [bus("d", 0, 32), bus("a", 0, 32)];
+
+#[test]
+fn virtual_channels_are_validated() {
+    let ok = Descriptor {
+        virtual_channels: &PINS,
+        ..LOW
+    };
+    assert_eq!(ok.validate(), Ok(()));
+    static BAD: [&[VirtualChannel]; 5] = [
+        &[VirtualChannel { name: "" }],
+        &[VirtualChannel { name: "0P" }],
+        &[VirtualChannel { name: "P.0" }],
+        &[VirtualChannel {
+            name: "ABCDEFGHIJKLMNOPQ",
+        }],
+        &[vc("P0"), vc("P0")],
+    ];
+    for channels in BAD {
+        let d = Descriptor {
+            virtual_channels: channels,
+            ..LOW
+        };
+        assert!(d.validate().is_err(), "{channels:?}");
+    }
+    let too_many = Descriptor {
+        virtual_channels: &THIRTY_THREE,
+        ..LOW
+    };
+    assert!(too_many.validate().is_err());
+    // A decoder that reads items may publish channels (the PCF8574 does).
+    let reader = Descriptor {
+        input: Input::Items("byte"),
+        signals: &[],
+        needs_one_of: &[],
+        virtual_channels: &PINS,
+        ..LOW
+    };
+    assert_eq!(reader.validate(), Ok(()));
+    assert_eq!(reader.virtual_channel("P3"), Some(3));
+    assert_eq!(reader.virtual_channel("P8"), None);
+}
+
+#[test]
+fn buses_are_validated() {
+    let ok = Descriptor {
+        buses: &D_BUS,
+        ..LOW
+    };
+    assert_eq!(ok.validate(), Ok(()));
+    assert_eq!(
+        ok.bus_line("d0").map(|(b, n)| (b.prefix, n)),
+        Some(("d", 0))
+    );
+    assert_eq!(
+        ok.bus_line("d7").map(|(b, n)| (b.prefix, n)),
+        Some(("d", 7))
+    );
+    assert!(ok.bus_line("d8").is_none(), "beyond max");
+    assert!(ok.bus_line("d01").is_none(), "a leading zero");
+    assert!(ok.bus_line("d").is_none());
+    assert!(ok.bus_line("clock").is_none());
+    assert!(ok.reads_role("d3") && ok.reads_role("clock") && !ok.reads_role("x"));
+    assert_eq!(
+        Descriptor {
+            buses: &TWO_BUSES,
+            ..LOW
+        }
+        .validate(),
+        Ok(())
+    );
+    static BAD: [&[Bus]; 7] = [
+        &[bus("", 0, 8)],
+        &[bus("D", 0, 8)],
+        &[bus("d1", 0, 8)],
+        &[bus("abcdefghi", 0, 8)],
+        &[bus("d", 0, 0)],
+        &[bus("d", 0, 33)],
+        &[bus("d", 9, 8)],
+    ];
+    for buses in BAD {
+        let d = Descriptor { buses, ..LOW };
+        assert!(d.validate().is_err(), "{buses:?}");
+    }
+    static REPEATED: [Bus; 2] = [bus("d", 0, 8), bus("d", 0, 4)];
+    assert!(
+        Descriptor {
+            buses: &REPEATED,
+            ..LOW
+        }
+        .validate()
+        .is_err()
+    );
+    // A signal role that reads like a line of a bus.
+    static CLASH: [Signal; 1] = [signal("d3", false, false)];
+    assert!(
+        Descriptor {
+            signals: &CLASH,
+            needs_one_of: &[],
+            buses: &D_BUS,
+            ..LOW
+        }
+        .validate()
+        .is_err()
+    );
+    // A decoder that reads items declares no buses.
+    assert!(
+        Descriptor {
+            input: Input::Items("byte"),
+            signals: &[],
+            needs_one_of: &[],
+            buses: &D_BUS,
+            ..LOW
+        }
+        .validate()
+        .is_err()
+    );
+}
+
+#[test]
+fn at_most_96_channels_are_read() {
+    static THREE: [Bus; 3] = [bus("d", 0, 32), bus("a", 0, 32), bus("c", 0, 32)];
+    // LOW has 3 signals: 3 + 96 > 96.
+    assert!(
+        Descriptor {
+            buses: &THREE,
+            ..LOW
+        }
+        .validate()
+        .is_err()
+    );
+    static FITS: [Bus; 3] = [bus("d", 0, 32), bus("a", 0, 32), bus("c", 0, 29)];
+    assert_eq!(
+        Descriptor {
+            buses: &FITS,
+            ..LOW
+        }
+        .validate(),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_decoder_api_is_version_2_0() {
+    assert_eq!(la_decoders::DECODER_API_VERSION, "2.0");
 }

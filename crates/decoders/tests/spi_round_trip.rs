@@ -12,6 +12,7 @@
 mod common;
 
 use common::spi::{CLK, EN, MISO, MOSI, Mode, decode_with, setup};
+use la_decoders::ChannelRef;
 use la_decoders::generators::spi::{Params, PlantedError, expected, expected_errors, source};
 use la_decoders::model::{Annotation, Kind, Target, Text};
 use la_decoders::run::ChunkLimits;
@@ -279,9 +280,10 @@ fn shared_bus(devices: usize, modes: &[Mode], generator: &[(&str, i64)]) -> Vec<
             let mode = modes[i % modes.len()];
             let mut setup = setup_with(&mode, generator);
             setup.instance = u32::try_from(i + 1).unwrap();
-            setup
-                .channels
-                .insert("enable".into(), FIRST_ENABLE + u8::try_from(i).unwrap());
+            setup.channels.insert(
+                "enable".into(),
+                ChannelRef::Physical(FIRST_ENABLE + u8::try_from(i).unwrap()),
+            );
             setup
         })
         .collect()
@@ -460,10 +462,18 @@ fn the_registry_makes_one_claim_for_each_bus_with_the_channels_of_all_its_device
     // Another bus, on another clock channel, is another claim.
     let mut other = shared_bus(1, &modes(), &[]);
     other[0].instance = 9;
-    other[0].channels.insert("clk".into(), 6);
-    other[0].channels.insert("mosi".into(), 7);
-    other[0].channels.insert("miso".into(), 8);
-    other[0].channels.insert("enable".into(), 9);
+    other[0]
+        .channels
+        .insert("clk".into(), ChannelRef::Physical(6));
+    other[0]
+        .channels
+        .insert("mosi".into(), ChannelRef::Physical(7));
+    other[0]
+        .channels
+        .insert("miso".into(), ChannelRef::Physical(8));
+    other[0]
+        .channels
+        .insert("enable".into(), ChannelRef::Physical(9));
     let mut both = shared.clone();
     both.extend(other);
     assert_eq!(registry.claims(&both).len(), 2);

@@ -354,7 +354,8 @@ fn check_decoders(shell: &Shell) -> Result<(), String> {
             .setup
             .channels
             .values()
-            .any(|c| *c >= channels.max(1))
+            .filter_map(|c| c.physical())
+            .any(|c| c >= channels.max(1))
             && channels > 0
         {
             return Err(format!(

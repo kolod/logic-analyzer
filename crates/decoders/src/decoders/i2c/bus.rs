@@ -25,6 +25,7 @@ use la_storage::Gap;
 
 use super::items::{self, Event};
 use super::text::{self, Display};
+use crate::ChannelRef;
 use crate::input::{Edge, Level, SignalReader};
 use crate::model::{Annotation, Kind, Style, Target, Text};
 use crate::run::{DecodeError, Sink};
@@ -117,8 +118,8 @@ struct Byte {
 /// The bus state machine.
 #[derive(Debug, Clone)]
 pub struct Bus {
-    scl_channel: u8,
-    sda_channel: u8,
+    scl_channel: ChannelRef,
+    sda_channel: ChannelRef,
     period: u64,
     display: Display,
     /// Everything before this position has been processed.
@@ -172,7 +173,12 @@ impl Bus {
     /// A machine for these channels that has seen nothing; `period` is the bus clock period in
     /// samples (at least 1).
     #[must_use]
-    pub fn new(scl_channel: u8, sda_channel: u8, period: u64, display: Display) -> Self {
+    pub fn new(
+        scl_channel: ChannelRef,
+        sda_channel: ChannelRef,
+        period: u64,
+        display: Display,
+    ) -> Self {
         Self {
             scl_channel,
             sda_channel,

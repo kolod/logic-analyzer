@@ -7,6 +7,7 @@
 //! capture before it is stored ([`Annotation::validate`], [`Item::validate`]); a refused record is
 //! counted and never stored.
 
+use crate::ChannelRef;
 use crate::text::sanitize;
 
 /// The number of colours in the fixed palette an annotation can choose from.
@@ -95,8 +96,9 @@ pub enum Kind {
 pub enum Target {
     /// The lane of the decoder.
     Lane,
-    /// An overlay on this channel of the capture.
-    Channel(u8),
+    /// An overlay on a channel the decoder reads (decoder API 2.0: physical, constant or published
+    /// by another instance).
+    Channel(ChannelRef),
 }
 
 /// The text of an annotation.
@@ -233,7 +235,7 @@ impl Annotation {
                 }
             }
         }
-        if let Target::Channel(channel) = self.target {
+        if let Target::Channel(ChannelRef::Physical(channel)) = self.target {
             if channel >= bounds.channels {
                 return Err(Refusal::Target);
             }

@@ -14,6 +14,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Lcg, Part, append_parts, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::{DESCRIPTOR, ID};
 use la_decoders::model::{Kind, Text};
 use la_decoders::registry::Registry;
@@ -29,8 +30,12 @@ fn noisy(seed: u64, length: usize) -> Vec<u32> {
 
 fn sample_setup() -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clock".into(), 0);
-    setup.channels.insert("data".into(), 1);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(1));
     setup
 }
 

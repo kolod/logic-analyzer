@@ -3144,7 +3144,11 @@ impl App {
             }
             let (channel_choices, unrecorded_assigned) = self.channel_choices(instance);
             for signal in &entry.signals {
-                let current = instance.setup.channels.get(&signal.role).copied();
+                let current = instance
+                    .setup
+                    .channels
+                    .get(&signal.role)
+                    .and_then(|c| c.physical());
                 let selected = channel_choices.iter().find(|c| c.value == current).cloned();
                 let role = signal.role.clone();
                 block = block.push(labelled(
@@ -3297,7 +3301,12 @@ impl App {
             label: self.t("decoder-channel-none"),
         }];
         let recorded = la_host::Shell::recorded_channels(state);
-        let assigned: Vec<u8> = instance.setup.channels.values().copied().collect();
+        let assigned: Vec<u8> = instance
+            .setup
+            .channels
+            .values()
+            .filter_map(|c| c.physical())
+            .collect();
         let mut unrecorded_assigned = false;
         for style in &state.presentation.channels {
             let is_recorded = recorded

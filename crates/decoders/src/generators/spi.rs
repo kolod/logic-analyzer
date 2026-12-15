@@ -133,10 +133,10 @@ impl Params {
     /// options are clamped, never an error.
     #[must_use]
     pub fn from_setup(setup: &Setup, seed: u64) -> Option<Self> {
-        let clk = *setup.channels.get("clk")?;
-        let enable = setup.channels.get("enable").copied();
-        let mosi = setup.channels.get("mosi").copied();
-        let miso = setup.channels.get("miso").copied();
+        let clk = setup.physical("clk")?;
+        let enable = setup.physical("enable");
+        let mosi = setup.physical("mosi");
+        let miso = setup.physical("miso");
         if mosi.is_none() && miso.is_none() {
             return None;
         }
@@ -313,7 +313,7 @@ impl Bus {
     fn new(setups: &[&Setup], clk: u8, seed: u64) -> Option<Self> {
         let all: Vec<Params> = setups
             .iter()
-            .filter(|s| s.channels.get("clk") == Some(&clk))
+            .filter(|s| s.physical("clk") == Some(clk))
             .filter_map(|s| Params::from_setup(s, seed))
             .collect();
         let mut devices: Vec<Params> = all.iter().filter(|p| p.enable.is_some()).copied().collect();
@@ -379,7 +379,7 @@ impl SignalSource for SpiSource {
 /// The source for a setup alone on its bus and a capture seed, or `None` if a signal is not assigned.
 #[must_use]
 pub fn source(setup: &Setup, seed: u64) -> Option<SpiSource> {
-    let clk = *setup.channels.get("clk")?;
+    let clk = setup.physical("clk")?;
     Params::from_setup(setup, seed)?;
     Bus::new(&[setup], clk, seed).map(|bus| SpiSource { bus })
 }
@@ -397,8 +397,8 @@ pub fn bus_source(setups: &[Setup], clk: u8, seed: u64) -> Option<SpiSource> {
 pub fn claimed_channels(setup: &Setup) -> u32 {
     ["clk", "enable", "mosi", "miso"]
         .iter()
-        .filter_map(|role| setup.channels.get(*role))
-        .filter_map(|c| 1_u32.checked_shl(u32::from(*c)))
+        .filter_map(|role| setup.physical(role))
+        .filter_map(|c| 1_u32.checked_shl(u32::from(c)))
         .fold(0, |mask, bit| mask | bit)
 }
 
@@ -410,7 +410,7 @@ pub fn claims(setups: &[Setup]) -> Vec<Claim> {
     let mut clocks: Vec<u8> = setups
         .iter()
         .filter(|s| Params::from_setup(s, 0).is_some())
-        .filter_map(|s| s.channels.get("clk").copied())
+        .filter_map(|s| s.physical("clk"))
         .collect();
     clocks.sort_unstable();
     clocks.dedup();
@@ -419,9 +419,7 @@ pub fn claims(setups: &[Setup]) -> Vec<Claim> {
         .filter_map(|clk| {
             let members: Vec<Setup> = setups
                 .iter()
-                .filter(|s| {
-                    s.channels.get("clk") == Some(&clk) && Params::from_setup(s, 0).is_some()
-                })
+                .filter(|s| s.physical("clk") == Some(clk) && Params::from_setup(s, 0).is_some())
                 .cloned()
                 .collect();
             let channels = Bus::new(&members.iter().collect::<Vec<_>>(), clk, 0)?.channel_mask();
@@ -702,7 +700,7 @@ fn analyse_in(setups: &[Setup], index: usize, seed: u64, length: u64) -> Analysi
     let Some(setup) = setups.get(index) else {
         return empty;
     };
-    let Some(clk) = setup.channels.get("clk").copied() else {
+    let Some(clk) = setup.physical("clk") else {
         return empty;
     };
     let refs: Vec<&Setup> = setups.iter().collect();

@@ -10,6 +10,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::uart::{DESCRIPTOR, ID, create};
 use la_decoders::model::{Annotation, Item, Kind, Shape, Style, Target, Text};
 use la_decoders::run::{ChunkLimits, Outcome, Pass, Sink, run_pass};
@@ -340,7 +341,7 @@ pub fn break_block(start: u64, end: u64) -> Annotation {
 pub fn dot(at: u64) -> Annotation {
     annotation(
         Kind::Point { at },
-        Target::Channel(LINE),
+        Target::Channel(ChannelRef::Physical(LINE)),
         None,
         Shape::Dot,
         "ann-uart-start",
@@ -353,7 +354,7 @@ pub fn dot(at: u64) -> Annotation {
 pub fn arrow(at: u64) -> Annotation {
     annotation(
         Kind::Point { at },
-        Target::Channel(LINE),
+        Target::Channel(ChannelRef::Physical(LINE)),
         None,
         Shape::Arrow,
         "ann-uart-bit-read",
@@ -405,7 +406,7 @@ fn key_of(text: &Text) -> String {
 fn sort_key(a: &Annotation) -> (Option<u8>, (u64, u64), String) {
     let channel = match a.target {
         Target::Lane => None,
-        Target::Channel(c) => Some(c),
+        Target::Channel(c) => c.physical(),
     };
     (channel, a.span(), key_of(&a.text))
 }
@@ -415,7 +416,9 @@ fn sort_key(a: &Annotation) -> (Option<u8>, (u64, u64), String) {
 /// The setup of a UART instance for a configuration.
 pub fn setup(cfg: &Cfg) -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("line".into(), LINE);
+    setup
+        .channels
+        .insert("line".into(), ChannelRef::Physical(LINE));
     let choice = |s: &str| Value::Choice(s.to_owned());
     setup.options.insert(
         "baud".into(),
@@ -484,7 +487,7 @@ impl Decoded {
     pub fn overlay(&self) -> Vec<Annotation> {
         self.all
             .iter()
-            .filter(|a| a.target == Target::Channel(LINE))
+            .filter(|a| a.target == Target::Channel(ChannelRef::Physical(LINE)))
             .cloned()
             .collect()
     }
