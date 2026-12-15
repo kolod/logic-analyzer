@@ -9,6 +9,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
@@ -50,7 +51,7 @@ fn shell_with_sample(dir: &TempDir) -> (Shell, u32) {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -186,7 +187,7 @@ fn the_notice_of_a_fault_follows_the_language() {
         Command::SetDecoderChannel {
             id,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     settle(&mut shell);

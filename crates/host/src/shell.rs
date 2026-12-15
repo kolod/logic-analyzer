@@ -6,7 +6,6 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use la_core::Error;
-use la_decoders::ChannelRef;
 use la_decoders::setup::Setup;
 use la_devices::{
     AcquisitionOptions, ChannelSet, DeviceDescriptor, DeviceId, DeviceRegistry, RegistryConfig,
@@ -1030,7 +1029,7 @@ impl Shell {
             Command::SetDecoderChannel { id, role, channel } => {
                 self.edit_decoder(state, id, |setup| match channel {
                     Some(channel) => {
-                        setup.channels.insert(role, ChannelRef::Physical(channel));
+                        setup.channels.insert(role, channel);
                     }
                     None => {
                         setup.channels.remove(&role);

@@ -8,8 +8,8 @@
 
 | Item | Type | Meaning |
 |---|---|---|
-| `InstanceView::setup` | `Setup` with `ChannelRef` assignments (bus lines as roles `D0`…), `ordinal` | as decoder API 2.0 |
-| `InstanceView::identifier_prefix` | `String` | `{decoder}_{ordinal}`, e.g. `pcf8574_1` |
+| `InstanceView::setup` | `Setup` with `ChannelRef` assignments (bus lines as roles `d0`…), `ordinal` | as decoder API 2.0 |
+| `InstanceView::identifier_prefix()` | `String` (a method, computed from the setup) | `{decoder}_{ordinal}`, e.g. `pcf8574_1` |
 | `CatalogueEntry::buses` | `Vec<CatalogueBus>` | prefix, label, min, max |
 | `CatalogueEntry::virtual_channels` | `Vec<String>` | the names of the channels the decoder publishes |
 | `Presentation::virtual_lanes` | `Vec<VirtualLane>` | the shown virtual lanes, in display order (data-model.md) |
@@ -17,7 +17,7 @@
 
 ## Queries
 
-- `Shell::channel_choices(instance, role) -> Vec<ChannelChoice>` (`role` may be a bus line, `D3`): the picker's
+- `Shell::channel_choices(instance, role) -> Vec<ChannelChoice>` (`role` may be a bus line, `d3`): the picker's
   list, grouped and ordered. It contains "none" (for an optional role), the constants, the physical channels
   (recorded ones, plus an assigned one that is not recorded, flagged), and one group per other instance that publishes
   virtual channels. It leaves out the channels that would close a cycle, and marks the channels used by other roles of

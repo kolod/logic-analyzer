@@ -171,7 +171,11 @@ fn every_kind_of_reference_round_trips_with_ordinals_and_forward_references() {
         bus(
             3,
             1,
-            &[virt(2, 0), ChannelRef::Constant(true), ChannelRef::Physical(3)],
+            &[
+                virt(2, 0),
+                ChannelRef::Constant(true),
+                ChannelRef::Physical(3),
+            ],
         ),
         // A reference to a record that comes later.
         copy(4, 5, virt(5, 0)),
@@ -220,8 +224,14 @@ fn older_versions_are_too_old_and_newer_ones_newer() {
         channels: CHANNELS,
         instances: &[1],
     };
-    assert_eq!(dann::decode(&[1, 0, 0], &dann_context), Err(Rejection::TooOld));
-    assert_eq!(dann::decode(&[3, 0, 0], &dann_context), Err(Rejection::Newer));
+    assert_eq!(
+        dann::decode(&[1, 0, 0], &dann_context),
+        Err(Rejection::TooOld)
+    );
+    assert_eq!(
+        dann::decode(&[3, 0, 0], &dann_context),
+        Err(Rejection::Newer)
+    );
     assert!(matches!(
         dann::decode(&[0, 0, 0], &dann_context),
         Err(Rejection::Invalid(_))
@@ -532,7 +542,11 @@ fn check_deco(registry: &Registry, bytes: &[u8]) {
     let mut rebuilt = Vec::new();
     for r in &decoded.records {
         let left = decoded.unassigned.iter().any(|(id, _)| *id == r.id);
-        if let Some(p) = r.parsed.as_ref().filter(|p| p.skipped_options == 0 && !left) {
+        if let Some(p) = r
+            .parsed
+            .as_ref()
+            .filter(|p| p.skipped_options == 0 && !left)
+        {
             assert_eq!(
                 encode_instance(&p.setup, p.decoder_version),
                 r.raw,
@@ -586,7 +600,11 @@ fn rich_deco() -> Vec<u8> {
         bus(
             3,
             1,
-            &[virt(2, 0), ChannelRef::Constant(true), ChannelRef::Physical(3)],
+            &[
+                virt(2, 0),
+                ChannelRef::Constant(true),
+                ChannelRef::Physical(3),
+            ],
         ),
         copy(4, 3, virt(3, 0)),
     ])

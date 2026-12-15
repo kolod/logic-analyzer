@@ -418,10 +418,7 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
     spec.channels = vec![("clock", 9)];
     assert_eq!(rejected(&ok(&spec)), "a channel is beyond the capture");
     spec.channels = vec![("mystery", 1)];
-    assert_eq!(
-        rejected(&ok(&spec)),
-        "a role is unknown to its decoder"
-    );
+    assert_eq!(rejected(&ok(&spec)), "a role is unknown to its decoder");
     // Options: order, a value outside its range, of the wrong type.
     let mut spec = all_kinds(1, 0);
     spec.options.swap(0, 1);

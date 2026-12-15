@@ -1885,7 +1885,7 @@ impl App {
                 self.run(Command::SetDecoderChannel {
                     id,
                     role,
-                    channel: choice.value,
+                    channel: choice.value.map(la_decoders::ChannelRef::Physical),
                 })
             }
             Message::DecoderOptionPicked(id, option, choice) => {

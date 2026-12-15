@@ -13,6 +13,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, read_logs};
@@ -49,7 +50,7 @@ fn the_log_names_the_code_and_the_decoder_but_not_the_instance_name_or_annotatio
         shell.apply(Command::SetDecoderChannel {
             id,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         });
         shell.apply(Command::RenameDecoder {
             id,

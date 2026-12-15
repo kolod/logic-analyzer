@@ -141,7 +141,7 @@ fn channels(shell: &mut Shell, id: u32, assign: &[(&str, Option<u8>)]) {
             Command::SetDecoderChannel {
                 id,
                 role: (*role).to_owned(),
-                channel: *channel,
+                channel: channel.map(ChannelRef::Physical),
             },
         );
     }

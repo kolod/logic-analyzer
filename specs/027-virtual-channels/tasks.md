@@ -237,16 +237,16 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Host runtime (R5, R8)
 
-- [ ] T028 In `crates/host/src/decoders.rs`:
+- [X] T028 In `crates/host/src/decoders.rs`:
   - keep one `DerivedChannels` per instance that publishes channels (`DecoderRuntime::channels`, next to `streams`);
   - pass the derived sources to `JobSpec` when a pass starts;
   - an instance waits while a source has not started, as with item streams;
   - restart dependants through `Setup::below()`;
   - drop the derived channels of a removed instance.
-- [ ] T029 Give every instance an ordinal when it is added (`next ordinal per decoder id`, kept in the decoder state of
+- [X] T029 Give every instance an ordinal when it is added (`next ordinal per decoder id`, kept in the decoder state of
   the capture, and restored from and saved to `DECO` 3) in `crates/host/src/decoders.rs` and
   `crates/host/src/decoder_sessions.rs`. Add `InstanceView::identifier_prefix`.
-- [ ] T030 Raise `HOST_API_VERSION` to `4.0` in `crates/host/src/lib.rs` and the `Version:` line of `docs/host-api.md`.
+- [X] T030 Raise `HOST_API_VERSION` to `4.0` in `crates/host/src/lib.rs` and the `Version:` line of `docs/host-api.md`.
   - Change `Command::SetDecoderChannel` to take `Option<ChannelRef>`.
   - Change `Shell::decoder_channels`, `recorded_channels` and `channels_are_recorded` to work with references.
   - Update `crates/app/src/app.rs` so the existing chooser still offers the physical channels (as `ChannelRef::Physical`)

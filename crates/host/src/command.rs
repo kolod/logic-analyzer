@@ -434,14 +434,15 @@ pub enum Command {
         /// The new setup.
         setup: Setup,
     },
-    /// Assigns a channel to a signal role of an instance, or none.
+    /// Assigns a channel (physical, constant or virtual) to a signal role or bus line of an
+    /// instance, or none.
     SetDecoderChannel {
         /// The instance.
         id: u32,
-        /// The signal role.
+        /// The signal role or bus line (`d3`).
         role: String,
         /// The channel, or none.
-        channel: Option<u8>,
+        channel: Option<la_decoders::ChannelRef>,
     },
     /// Sets one option of an instance.
     SetDecoderOption {

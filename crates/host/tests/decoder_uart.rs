@@ -135,7 +135,7 @@ fn add(shell: &mut Shell, baud: i64) -> u32 {
         Command::SetDecoderChannel {
             id,
             role: "line".to_owned(),
-            channel: Some(LINE),
+            channel: Some(ChannelRef::Physical(LINE)),
         },
     );
     done(
@@ -252,7 +252,7 @@ fn a_setup_without_the_line_waits_and_bad_options_are_refused_and_the_choice_is_
         Command::SetDecoderChannel {
             id,
             role: "line".to_owned(),
-            channel: Some(LINE),
+            channel: Some(ChannelRef::Physical(LINE)),
         },
     );
     done(
@@ -419,7 +419,7 @@ fn two_decoders_on_two_lines_each_read_their_own_traffic() {
         Command::SetDecoderChannel {
             id: second,
             role: "line".to_owned(),
-            channel: Some(3),
+            channel: Some(ChannelRef::Physical(3)),
         },
     );
     done(

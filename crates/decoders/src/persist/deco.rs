@@ -12,8 +12,8 @@ use super::Rejection;
 use super::varint::{Invalid, Reader, Writer};
 use crate::ChannelRef;
 use crate::descriptor::{Descriptor, OptionKind};
-use crate::registry::Registry;
 use crate::error;
+use crate::registry::Registry;
 use crate::setup::{
     InstanceId, MAX_INSTANCES, MAX_NAME_CHARS, MAX_STACK_DEPTH, Setup, Source, Value,
 };
@@ -273,7 +273,9 @@ fn read_ordinals(reader: &mut Reader<'_>) -> Result<BTreeMap<String, u32>, Inval
     for _ in 0..count {
         let decoder = identifier(reader)?;
         if previous.as_ref().is_some_and(|p| *p >= decoder) {
-            return Err(Invalid("the next ordinals are not in ascending decoder order"));
+            return Err(Invalid(
+                "the next ordinals are not in ascending decoder order",
+            ));
         }
         let next = u32::try_from(reader.varint()?)
             .ok()
@@ -528,7 +530,9 @@ fn check_ordinals(records: &[Record], next: &BTreeMap<String, u32>) -> Result<()
     for record in records {
         let (decoder, ordinal) = decoder_and_ordinal(&record.raw)?;
         if next.get(&decoder).is_none_or(|n| ordinal >= *n) {
-            return Err(Invalid("an ordinal is not below the next ordinal of its decoder"));
+            return Err(Invalid(
+                "an ordinal is not below the next ordinal of its decoder",
+            ));
         }
         if !seen.insert((decoder, ordinal)) {
             return Err(Invalid("an ordinal repeats"));

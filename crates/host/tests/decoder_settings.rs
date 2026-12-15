@@ -9,6 +9,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::TempDir;
@@ -88,7 +89,7 @@ fn a_new_limit_applies_to_the_next_pass_and_never_to_a_running_one() {
         Command::SetDecoderChannel {
             id,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     done(&mut shell, Command::SetDecoderMemoryLimit(16 * MIB));
@@ -115,7 +116,7 @@ fn a_new_limit_applies_to_the_next_pass_and_never_to_a_running_one() {
         Command::SetDecoderChannel {
             id: grows,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     let deadline = Instant::now() + Duration::from_secs(30);

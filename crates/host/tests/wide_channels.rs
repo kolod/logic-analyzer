@@ -9,6 +9,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -163,7 +164,7 @@ fn a_decoder_assigned_to_a_channel_above_31_runs() {
             Command::SetDecoderChannel {
                 id,
                 role: role.to_owned(),
-                channel,
+                channel: channel.map(ChannelRef::Physical),
             },
         );
     }

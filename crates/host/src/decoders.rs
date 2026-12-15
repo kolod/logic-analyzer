@@ -15,7 +15,8 @@ use la_decoders::lanes::{self, LANE_ROWS, OVERLAY_ROWS};
 use la_decoders::model::{Annotation, Kind, Target, Text};
 use la_decoders::registry::Registry;
 use la_decoders::run::{
-    ChunkLimits, DEFAULT_CHUNK_EDGES, DEFAULT_CHUNK_SPAN, Ended, Job, JobSpec, Outcome, Results,
+    ChunkLimits, DEFAULT_CHUNK_EDGES, DEFAULT_CHUNK_SPAN, DerivedSource, Ended, Job, JobSpec,
+    Outcome, Results,
 };
 use la_decoders::setup::{MAX_INSTANCES, MAX_STACK_DEPTH, Setup, Source};
 use la_decoders::stack::{ItemStream, dependants, stack_order};
@@ -155,6 +156,15 @@ pub struct InstanceView {
     pub refused: u64,
 }
 
+impl InstanceView {
+    /// The start of the identifiers of the virtual channels of this instance: `{decoder}_{ordinal}`,
+    /// e.g. `pcf8574_1` (a channel is then `pcf8574_1.P0`).
+    #[must_use]
+    pub fn identifier_prefix(&self) -> String {
+        format!("{}_{}", self.setup.decoder, self.setup.ordinal)
+    }
+}
+
 /// The reason a decoder command was refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
@@ -288,6 +298,9 @@ pub(crate) struct DecoderRuntime {
     pub(crate) results: ResultsMap,
     /// The items of the latest pass of each instance, read by the instances stacked on it.
     pub(crate) streams: BTreeMap<u32, ItemStream>,
+    /// The virtual channels of the latest pass of each instance that publishes some, read by the
+    /// instances that take their signals from them.
+    pub(crate) channels: BTreeMap<u32, DerivedSource>,
     /// Saved results that are being checked and rebuilt on a worker.
     pub(crate) loading: Option<std::sync::mpsc::Receiver<LoadOutcome>>,
     /// A new memory limit that waits for the running passes to end.
@@ -339,6 +352,7 @@ impl DecoderRuntime {
             pending_limit: None,
             loading: None,
             streams: BTreeMap::new(),
+            channels: BTreeMap::new(),
             deadlines: la_decoders::run::Deadlines::default(),
             chunk_limits: ChunkLimits {
                 max_edges: DEFAULT_CHUNK_EDGES,
@@ -366,6 +380,7 @@ impl DecoderRuntime {
         });
         self.results.retain(keep);
         self.streams.retain(|id, _| keep(*id));
+        self.channels.retain(|id, _| keep(*id));
         self.queue.retain(|id| keep(*id));
     }
 }
@@ -608,6 +623,9 @@ impl Shell {
             job.cancel();
         }
         self.decoders.queue.retain(|queued| *queued != id);
+        // The channels of the abandoned pass are not read by new passes: the instances that read
+        // them wait until this one starts again.
+        self.decoders.channels.remove(&id);
         self.apply_pending_decoder_limit();
         let kept = keep_old && self.decoders.results.contains_key(&id);
         if !kept {
@@ -679,8 +697,32 @@ impl Shell {
                 (!missing && !streams.is_empty()).then_some(streams)
             }
         };
-        let started = match (ready, source, input) {
-            (true, Some(source), Some(input)) => Some((source, descriptor, input)),
+        // The virtual channels read: one source for each distinct instance; while one of them has
+        // not started, this instance waits and is started when it starts.
+        let channel_sources: Option<Vec<(u32, DerivedSource)>> = {
+            let mut sources: Vec<(u32, DerivedSource)> = Vec::new();
+            let mut missing = false;
+            for reference in instance.setup.channels.values() {
+                let ChannelRef::Virtual {
+                    instance: below, ..
+                } = reference
+                else {
+                    continue;
+                };
+                if sources.iter().any(|(id, _)| id == below) {
+                    continue;
+                }
+                match self.decoders.channels.get(below) {
+                    Some(derived) => sources.push((*below, derived.clone())),
+                    None => missing = true,
+                }
+            }
+            (!missing).then_some(sources)
+        };
+        let started = match (ready, source, input, channel_sources) {
+            (true, Some(source), Some(input), Some(channel_sources)) => {
+                Some((source, descriptor, input, channel_sources))
+            }
             _ => None,
         };
         let mut view = instance;
@@ -703,11 +745,18 @@ impl Shell {
             }
             return;
         }
-        if let Some((source, descriptor, input)) = started {
+        if let Some((source, descriptor, input, channel_sources)) = started {
             match self.decoders.registry.create(&view.setup) {
                 Ok(run) => {
                     let output = ItemStream::new();
                     self.decoders.streams.insert(id, output.clone());
+                    // A decoder that publishes channels gets a new source for this pass; the
+                    // instances that read them start again below and take it.
+                    let channel_output = (!descriptor.virtual_channels.is_empty()).then(|| {
+                        let derived = DerivedSource::new();
+                        self.decoders.channels.insert(id, derived.clone());
+                        derived
+                    });
                     let job = Job::spawn(JobSpec {
                         descriptor,
                         setup: view.setup.clone(),
@@ -721,8 +770,8 @@ impl Shell {
                         deadlines: self.decoders.deadlines,
                         output,
                         inputs: input,
-                        channel_sources: Vec::new(),
-                        channel_output: None,
+                        channel_sources,
+                        channel_output,
                     });
                     self.decoders.jobs.insert(id, job);
                     view.state = InstanceState::Running;
@@ -779,16 +828,19 @@ impl Shell {
     /// A new capture starts: every instance decodes it from the start.
     pub(crate) fn restart_decoders(&mut self, state: &mut State) {
         state.decoders.selection = None;
-        // Instances that read the capture start; the ones stacked on them follow.
+        // Instances that read only the capture start; the ones that read items or virtual channels
+        // of others follow when those start.
         let ids: Vec<u32> = state
             .decoders
             .instances
             .iter()
             .filter(|i| {
-                self.decoders
-                    .registry
-                    .get(&i.setup.decoder)
-                    .is_some_and(|d| matches!(d.input, Input::Signals))
+                i.setup.below().is_empty()
+                    && self
+                        .decoders
+                        .registry
+                        .get(&i.setup.decoder)
+                        .is_some_and(|d| matches!(d.input, Input::Signals))
             })
             .map(|i| i.id)
             .collect();
@@ -859,6 +911,7 @@ impl Shell {
             }
             self.decoders.results.remove(gone);
             self.decoders.streams.remove(gone);
+            self.decoders.channels.remove(gone);
         }
         state.decoders.instances.retain(|i| !doomed.contains(&i.id));
         for gone in &doomed {
@@ -1068,6 +1121,8 @@ impl Shell {
             job.cancel();
         }
         self.decoders.results.remove(&id);
+        self.decoders.streams.remove(&id);
+        self.decoders.channels.remove(&id);
         state.decoders.instances.retain(|i| i.id != id);
         state.presentation.forget_decoder(id);
         if state
@@ -1749,12 +1804,19 @@ impl Shell {
         match outcome {
             LoadOutcome::Loaded(blocks) => {
                 for block in blocks {
-                    // Something the user did meanwhile (a new pass) wins over saved results.
+                    // Something the user did meanwhile (a new pass) wins over saved results. An
+                    // instance whose virtual channels others read decodes again: the file does not
+                    // hold the channels.
                     let waiting = state
                         .decoders
                         .instance(block.instance)
                         .is_some_and(|v| v.state == InstanceState::Waiting);
-                    if !waiting {
+                    let channels_read = state.decoders.instances.iter().any(|i| {
+                        i.setup.channels.values().any(|c| {
+                            matches!(c, ChannelRef::Virtual { instance, .. } if *instance == block.instance)
+                        })
+                    });
+                    if !waiting || channels_read {
                         continue;
                     }
                     self.decoders

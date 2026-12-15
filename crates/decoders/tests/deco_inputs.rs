@@ -236,36 +236,30 @@ fn what_is_invalid_is_refused_and_says_what() {
     // The flag bit with the decoder's own `source` also set to an instance: the record is read, the
     // setup validation (not this reader) refuses the combination; the reader needs the source to be an
     // earlier record.
-    let bad_source = payload(
-        &[
-            producer(1),
-            spec(2, TWO_ROLES.id, 9, 3, Some(&[("a", 1)]), false),
-        ],
-    );
+    let bad_source = payload(&[
+        producer(1),
+        spec(2, TWO_ROLES.id, 9, 3, Some(&[("a", 1)]), false),
+    ]);
     assert!(rejected(&bad_source).contains("earlier"));
 }
 
 #[test]
 fn a_chain_over_four_deep_through_an_input_is_refused() {
     let registry = testing::registry();
-    let ok = payload(
-        &[
-            producer(1),
-            reader(2, &[("a", 1)]),
-            reader(3, &[("a", 2)]),
-            reader(4, &[("a", 3)]),
-        ],
-    );
+    let ok = payload(&[
+        producer(1),
+        reader(2, &[("a", 1)]),
+        reader(3, &[("a", 2)]),
+        reader(4, &[("a", 3)]),
+    ]);
     assert_eq!(decode(&ok, &context(&registry)).unwrap().records.len(), 4);
-    let deep = payload(
-        &[
-            producer(1),
-            reader(2, &[("a", 1)]),
-            reader(3, &[("a", 2)]),
-            reader(4, &[("a", 3)]),
-            reader(5, &[("a", 4), ("b", 1)]),
-        ],
-    );
+    let deep = payload(&[
+        producer(1),
+        reader(2, &[("a", 1)]),
+        reader(3, &[("a", 2)]),
+        reader(4, &[("a", 3)]),
+        reader(5, &[("a", 4), ("b", 1)]),
+    ]);
     assert!(rejected(&deep).contains("deeper"), "{}", rejected(&deep));
 }
 

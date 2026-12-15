@@ -1,6 +1,6 @@
 # Host API
 
-Version: 3.1
+Version: 4.0
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -140,7 +140,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `DismissAllNotices` | |
 | Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options and no channels yet; refused with `decoder.too_many_instances` at eight instances |
 | | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass |
-| | `SetDecoderChannel { id, role, channel }` | one channel assignment (or none); same validation and effect |
+| | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect |
 | | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
@@ -402,6 +402,10 @@ signal data, channel names or marker names.
 
 ## Compatibility
 
+Version 4.0 (virtual channels, spec 027) breaks 3.x: a setup assigns `ChannelRef`s instead of
+channel numbers (decoder API 2.0), `SetDecoderChannel` takes an `Option<ChannelRef>`, instances have
+an `ordinal` and `InstanceView::identifier_prefix()`, and sessions are saved with `DECO` 3 and `DANN`
+2; the decoder sections of older files are not read. The rest of 4.0 is described as it lands.
 Version 3.1 adds the opening of files from outside: `OpenFiles`, `ReportUnknownArguments`,
 `State::queued_files` and the notice `notice-unknown-option`. Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
 `KeepCapture`, `ShowTab`, `NextTab`, `PreviousTab`, `CopyToTab`, `CloseTab`, `Changes::TABS`,
