@@ -8,7 +8,7 @@ after `DECO`, against the instances `DECO` created.
 
 ```text
 version            u8          = 1
-lane_count         varint      0..=256
+lane_count         varint      1..=256
 repeat lane_count times, in display order of the virtual lanes:
     instance       varint      an instance id of DECO
     channel        varint      < 32, a virtual channel that instance's descriptor declares
@@ -28,8 +28,9 @@ A `(instance, channel)` pair appears at most once.
 - If the payload is malformed, the section is dropped with a warning (`session.section_ignored`). The rest of the file
   opens. The lanes are a view preference, and the rule of `LAYT` applies.
 - An entry whose instance is not in `DECO`, or whose channel the descriptor does not declare, is dropped. One warning
-  names how many entries were dropped.
-- A newer version is kept as bytes and written back unchanged, as `LAYT` does.
+  (`notice-virtual-lanes-dropped`) names how many entries were dropped.
+- A newer version is kept as bytes and written back unchanged, as `LAYT` does, with an information notice
+  (`notice-virtual-lanes-newer`).
 
 ## Writer
 

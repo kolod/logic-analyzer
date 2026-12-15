@@ -145,7 +145,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
 | | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare |
-| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane |
+| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane; the lanes are saved in the `VLAN` section |
 | | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances are stacked on it the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything above it, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched |
 | | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
@@ -411,6 +411,18 @@ has a height of its own, and otherwise the section is version 1 as before. It is
 least one height differs from automatic, so a file of an earlier version stays byte-compatible. A reader that does not know the section keeps it as an extra and
 writes it back unchanged; an invalid payload opens the capture with automatic heights and a
 `host.layout_invalid` warning, a newer one is kept untouched with a notice.
+
+## The `VLAN` section of a session file
+
+The lanes of virtual channels (4.0) are stored in the optional `VLAN` section
+(`specs/027-virtual-channels/contracts/vlan-section.md`): a version, a count and, per lane in the
+order of `Presentation::virtual_lanes`, the instance, the channel, the flags (visible, custom colour),
+the colour, the name, the height and the slot. It is written only when at least one virtual channel
+is shown, and it is read after `DECO`. An invalid payload opens the file without the lanes and with a
+`host.virtual_lanes_invalid` warning and is not written back; entries whose instance `DECO` did not
+restore, or whose channel the decoder does not declare, are dropped with one
+`notice-virtual-lanes-dropped` warning that gives their number; a newer version is kept untouched
+with a `notice-virtual-lanes-newer` notice.
 
 ## Recent files
 

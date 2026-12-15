@@ -18,6 +18,8 @@ pub const SETTINGS_WRITE: &str = "host.settings_write";
 pub const VIEW_INVALID: &str = "host.view_invalid";
 /// The `LAYT` section of an opened file is invalid; the capture opens with automatic heights.
 pub const LAYOUT_INVALID: &str = "host.layout_invalid";
+/// The `VLAN` section of an opened file is invalid; the capture opens without its virtual lanes.
+pub const VIRTUAL_LANES_INVALID: &str = "host.virtual_lanes_invalid";
 /// The frame plan could not be built; the view shows the "cannot draw" state.
 pub const RENDER_FAILED: &str = "host.render_failed";
 /// A command failed unexpectedly (a contained panic or an impossible state).
@@ -32,12 +34,13 @@ pub const TAB_UNLOAD_FAILED: &str = "host.tab_unload_failed";
 pub const TABS_FILE_DAMAGED: &str = "host.tabs_file_damaged";
 
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 10] = [
+pub const ALL_CODES: [&str; 11] = [
     SETTINGS_UNREADABLE,
     SETTINGS_INVALID,
     SETTINGS_WRITE,
     VIEW_INVALID,
     LAYOUT_INVALID,
+    VIRTUAL_LANES_INVALID,
     RENDER_FAILED,
     INTERNAL,
     INVALID_COMMAND,
@@ -85,6 +88,12 @@ pub fn view_invalid(detail: impl Into<String>) -> Error {
 #[must_use]
 pub fn layout_invalid(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::Corrupt, LAYOUT_INVALID, detail)
+}
+
+/// The `VLAN` section of an opened file is invalid.
+#[must_use]
+pub fn virtual_lanes_invalid(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Corrupt, VIRTUAL_LANES_INVALID, detail)
 }
 
 /// The frame plan could not be built.

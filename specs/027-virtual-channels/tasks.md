@@ -344,12 +344,12 @@ reopen them.
   `crates/host/src/decoders.rs`. Make edge snapping and edge navigation in `crates/host/src/snap.rs` and
   `crates/host/src/plan.rs` (next and previous transition) go through a lane source that is either the capture's
   channel or a `DerivedSnapshot` channel, keeping their fixed number of indexed probes. Make T041 pass.
-- [ ] T044 [P] [US2] Write failing tests for `VLAN` in `crates/host/tests/virtual_sessions.rs`:
+- [X] T044 [P] [US2] Write failing tests for `VLAN` in `crates/host/tests/virtual_sessions.rs`:
   - round trip and canonical form;
-  - a malformed payload is dropped with `session.section_ignored`, and the file still opens;
+  - a malformed payload is dropped with `host.virtual_lanes_invalid`, and the file still opens;
   - entries for unknown instances or channels are dropped, with one warning;
   - a newer version is kept and written back.
-- [ ] T045 [US2] Implement `crates/host/src/vlan_section.rs` (contracts/vlan-section.md), and read and write it in
+- [X] T045 [US2] Implement `crates/host/src/vlan_section.rs` (contracts/vlan-section.md), and read and write it in
   `crates/host/src/sessions.rs` after `DECO`. Make T044 pass, and add random-input tests for the `VLAN` reader in
   `crates/host/tests/virtual_sessions.rs`, in the style of T027.
 - [ ] T046 [US2] Draw virtual lanes in `crates/app/src/signal_view.rs` with the existing waveform code fed by the plan:
