@@ -23,6 +23,9 @@ pub enum Rejection {
     Invalid(Invalid),
     /// The payload is of a newer version: it is kept as it is and not interpreted.
     Newer,
+    /// The payload is of a version this one no longer reads (`DECO` 1 and 2, `DANN` 1): the host
+    /// drops the section and keeps the rest of the file.
+    TooOld,
 }
 
 /// The most distinct strings kept for the life of the process (see [`intern`]).
@@ -65,6 +68,7 @@ pub fn block_of(
     results: &Results,
     items: Vec<Item>,
     instance: u32,
+    decoder_version: u16,
     setup_version: u64,
     incomplete: bool,
 ) -> dann::Block {
@@ -85,6 +89,7 @@ pub fn block_of(
     annotations.sort_by_key(|a| a.span().0);
     dann::Block {
         instance,
+        decoder_version,
         setup_version,
         covered: results.coverage.covered,
         incomplete: incomplete || results.coverage.incomplete,

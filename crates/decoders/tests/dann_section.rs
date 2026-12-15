@@ -1,4 +1,5 @@
-//! The `DANN` section against hand-written bytes of `contracts/deco-section.md` (spec US5, SC-008).
+//! The `DANN` section against hand-written bytes of `contracts/deco-section.md` (spec US5, SC-008), in
+//! payload version 2 (`specs/027-virtual-channels/contracts/deco-section-3.md`).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -52,6 +53,7 @@ const CONTEXT: Context<'static> = Context {
 /// One block by hand: instance 1, covered 1,000, three annotations and two items.
 fn block_bytes() -> Vec<u8> {
     let mut b = varint(1);
+    b.extend(varint(1)); // decoder version
     b.extend(varint(5)); // setup version
     b.extend(varint(1_000)); // covered
     b.push(0); // flags
@@ -67,11 +69,12 @@ fn block_bytes() -> Vec<u8> {
     b.extend(varint(0));
     b.extend(varint(1));
     b.extend(string("0x5A"));
-    // A rising edge at 25 (delta 15) on channel 2 (target 3), error, literal text.
+    // A rising edge at 25 (delta 15) on physical channel 2 (tag 1), error, literal text.
     b.push(2);
     b.extend(varint(15));
     b.extend(varint(0));
-    b.extend(varint(3));
+    b.push(1);
+    b.extend(varint(2));
     b.push(1 | (1 << 3) | (1 << 6));
     b.push(0);
     b.extend(string("clk"));
@@ -102,7 +105,7 @@ fn block_bytes() -> Vec<u8> {
 }
 
 fn payload(blocks: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = vec![1];
+    let mut out = vec![2];
     out.extend(varint(1));
     out.extend(string("ann-test-byte"));
     out.extend(varint(blocks.len() as u64));
@@ -116,6 +119,7 @@ fn rejected(bytes: &[u8]) -> String {
     match decode(bytes, &CONTEXT) {
         Err(Rejection::Invalid(why)) => why.0.to_owned(),
         Err(Rejection::Newer) => "newer".to_owned(),
+        Err(Rejection::TooOld) => "too old".to_owned(),
         Ok(_) => panic!("accepted"),
     }
 }
@@ -149,11 +153,12 @@ fn a_hand_written_block_is_read_as_the_contract_says() {
     assert_eq!(
         (
             block.instance,
+            block.decoder_version,
             block.setup_version,
             block.covered,
             block.incomplete
         ),
-        (1, 5, 1_000, false)
+        (1, 1, 5, 1_000, false)
     );
     let message = |args: Vec<String>| Text::Message {
         key: "ann-test-byte",
@@ -216,8 +221,8 @@ fn a_hand_written_block_is_read_as_the_contract_says() {
 
 #[test]
 fn an_empty_and_a_maximal_state_round_trip() {
-    assert_eq!(decode(&[1, 0, 0], &CONTEXT).unwrap(), vec![]);
-    assert_eq!(encode(&[]), vec![1, 0, 0]);
+    assert_eq!(decode(&[2, 0, 0], &CONTEXT).unwrap(), vec![]);
+    assert_eq!(encode(&[]), vec![2, 0, 0]);
     // Two instances, one with a thousand annotations and a few items.
     let annotations: Vec<Annotation> = (0..1_000_u64)
         .map(|i| {
@@ -243,6 +248,7 @@ fn an_empty_and_a_maximal_state_round_trip() {
     let blocks = vec![
         Block {
             instance: 1,
+            decoder_version: 1,
             setup_version: 1,
             covered: 1_000,
             incomplete: true,
@@ -251,6 +257,7 @@ fn an_empty_and_a_maximal_state_round_trip() {
         },
         Block {
             instance: 2,
+            decoder_version: 65_535,
             setup_version: 9,
             covered: 0,
             incomplete: false,
@@ -275,8 +282,9 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
         payload(&[b])
     };
     // The version, framing, trailing bytes.
-    assert_eq!(rejected(&[0]), "the version is not 1");
-    assert_eq!(rejected(&[2]), "newer");
+    assert_eq!(rejected(&[0]), "the version is not 2");
+    assert_eq!(rejected(&[1]), "too old");
+    assert_eq!(rejected(&[3]), "newer");
     let mut trailing = payload(&[block_bytes()]);
     trailing.push(0);
     assert_eq!(rejected(&trailing), "bytes remain after the last block");
@@ -289,13 +297,18 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
         rejected(&payload(&[block_bytes(), block_bytes()])),
         "a block repeats an instance"
     );
-    // A reserved bit in the flags (the byte after the three varints of the header).
-    assert_eq!(rejected(&with(&|b| b[4] = 2)), "a reserved bit is set");
+    // A decoder version of 0.
+    assert_eq!(
+        rejected(&with(&|b| b[1] = 0)),
+        "a decoder version is outside 1..=65535"
+    );
+    // A reserved bit in the flags (the byte after the four varints of the header).
+    assert_eq!(rejected(&with(&|b| b[5] = 2)), "a reserved bit is set");
     // Counts larger than the block, before anything is allocated.
     assert_eq!(
         rejected(&with(&|b| {
-            let bigger = [vec![1, 5, 0xe8, 0x07, 0], varint(4_000_000), varint(0)].concat();
-            b.splice(0..8, bigger);
+            let bigger = [vec![1, 1, 5, 0xe8, 0x07, 0], varint(4_000_000), varint(0)].concat();
+            b.splice(0..9, bigger);
         })),
         "the counts are larger than the block"
     );
@@ -314,18 +327,18 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
     };
     assert_eq!(rejected(&broken_index), "a string index is out of range");
     assert_eq!(
-        rejected(&with(&|b| b[11] = 0x80 | 3)),
+        rejected(&with(&|b| b[12] = 0x80 | 3)),
         "a reserved bit is set"
     );
-    assert_eq!(rejected(&with(&|b| b[11] = 7 << 3)), "a shape is unknown");
+    assert_eq!(rejected(&with(&|b| b[12] = 7 << 3)), "a shape is unknown");
     assert_eq!(
-        rejected(&with(&|b| b[7] = 9)),
+        rejected(&with(&|b| b[8] = 9)),
         "an annotation kind is unknown"
     );
     // Beyond the capture: a range ending past it, an edge on a channel the capture lacks.
     assert_eq!(
         rejected(&with(&|b| {
-            b.splice(9..10, [0xe8, 0x07]);
+            b.splice(10..11, [0xe8, 0x07]);
         })),
         "an annotation does not fit the capture"
     );
@@ -341,13 +354,13 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
         "a text is not in its sanitized form"
     );
     // The string table: a repeat, an entry never used.
-    let mut repeated = vec![1];
+    let mut repeated = vec![2];
     repeated.extend(varint(2));
     repeated.extend(string("a"));
     repeated.extend(string("a"));
     repeated.extend(varint(0));
     assert_eq!(rejected(&repeated), "a string repeats in the table");
-    let mut unused = vec![1];
+    let mut unused = vec![2];
     unused.extend(varint(1));
     unused.extend(string("never-used"));
     unused.extend(varint(0));
@@ -357,11 +370,11 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
     );
     // The table longer than the payload.
     assert_eq!(
-        rejected(&[1, 0xe8, 0x07]),
+        rejected(&[2, 0xe8, 0x07]),
         "the string table is longer than the payload"
     );
     // A varint that is not canonical.
-    assert_eq!(rejected(&[1, 0x80, 0x00]), "varint is not canonical");
+    assert_eq!(rejected(&[2, 0x80, 0x00]), "varint is not canonical");
 }
 
 #[test]
@@ -443,6 +456,7 @@ fn an_annotation_without_a_colour_round_trips_and_is_written_with_bit_seven() {
     a.style.colour = None;
     let block = Block {
         instance: 1,
+        decoder_version: 1,
         setup_version: 1,
         covered: 10,
         incomplete: false,
@@ -475,6 +489,7 @@ fn the_block_shapes_and_the_error_flag_round_trip_and_shape_seven_is_refused() {
     );
     let block = Block {
         instance: 1,
+        decoder_version: 1,
         setup_version: 1,
         covered: 20,
         incomplete: false,

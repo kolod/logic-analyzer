@@ -233,6 +233,9 @@ pub struct DecoderState {
     pub limits: DecoderLimits,
     /// The id the next instance gets (ids are never reused).
     pub(crate) next_id: u32,
+    /// For each decoder id, the ordinal the next instance of that decoder gets (ordinals are never
+    /// reused within a capture).
+    pub(crate) next_ordinals: BTreeMap<String, u32>,
     /// Records of the opened file that are written back as they were read.
     pub(crate) kept: Vec<crate::decoder_sessions::Kept>,
 }
@@ -252,6 +255,7 @@ impl DecoderState {
                 memory_bytes: DEFAULT_MEMORY_LIMIT,
             },
             next_id: 1,
+            next_ordinals: BTreeMap::new(),
             kept: Vec::new(),
         }
     }
@@ -968,7 +972,7 @@ impl Shell {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
         let id = state.decoders.next_id;
-        let setup = Setup::new(id, decoder);
+        let mut setup = Setup::new(id, decoder);
         if state
             .decoders
             .instances
@@ -980,6 +984,13 @@ impl Shell {
             return Ok(Self::refuse(state, &error));
         }
         state.decoders.next_id = id.saturating_add(1);
+        let next = state
+            .decoders
+            .next_ordinals
+            .entry(decoder.to_owned())
+            .or_insert(1);
+        setup.ordinal = *next;
+        *next = next.saturating_add(1);
         state.decoders.refusal = None;
         state.decoders.instances.push(InstanceView {
             id,
@@ -1011,6 +1022,7 @@ impl Shell {
         };
         setup.instance = id;
         setup.decoder = current.setup.decoder.clone();
+        setup.ordinal = current.setup.ordinal;
         setup.name = sanitize_text(&setup.name, MAX_NAME_CHARS);
         let others = Self::other_setups(state, id);
         let channels = Self::decoder_channels(state);
@@ -1680,6 +1692,9 @@ impl Shell {
                 Err(la_decoders::persist::Rejection::Invalid(why)) => LoadOutcome::Invalid(why.0),
                 Err(la_decoders::persist::Rejection::Newer) => {
                     LoadOutcome::Invalid("newer version")
+                }
+                Err(la_decoders::persist::Rejection::TooOld) => {
+                    LoadOutcome::Invalid("an older version")
                 }
                 Ok(blocks) => {
                     let mut loaded = Vec::new();

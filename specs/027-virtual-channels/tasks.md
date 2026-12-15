@@ -203,7 +203,7 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Persistence (R12, contracts/deco-section-3.md)
 
-- [ ] T024 Write failing tests in `crates/decoders/tests/persist_v3.rs`:
+- [X] T024 Write failing tests in `crates/decoders/tests/persist_v3.rs`:
   - **round trips**: `DECO` 3 with physical, constant and virtual references, forward virtual references, buses,
     ordinals and next ordinals; `DANN` 2 with the four kinds of target and `decoder_ver` in each block;
   - **canonical form**: re-encoding a loaded payload gives the same bytes;
@@ -226,12 +226,12 @@ Every existing decoder behaves as before, with its tests green.
     make a chain too deep, loads; the later reference (record order, then role order) is left unassigned; one
     `decoder.stack_cycle` / `decoder.stack_too_deep` is reported per instance; and the result is the same on every
     load.
-- [ ] T025 Implement `DECO` 3 in `crates/decoders/src/persist/deco.rs`:
+- [X] T025 Implement `DECO` 3 in `crates/decoders/src/persist/deco.rs`:
   - write and read only version 3;
   - load in two steps: create every instance, then resolve the references;
   - return the next ordinals.
-- [ ] T026 Implement `DANN` 2 in `crates/decoders/src/persist/dann.rs` (targets as `ChannelRef`), and make T024 pass.
-- [ ] T027 [P] Add random-input tests for the `DECO` 3 and `DANN` 2 readers in `crates/decoders/tests/persist_v3.rs`,
+- [X] T026 Implement `DANN` 2 in `crates/decoders/src/persist/dann.rs` (targets as `ChannelRef`), and make T024 pass.
+- [X] T027 [P] Add random-input tests for the `DECO` 3 and `DANN` 2 readers in `crates/decoders/tests/persist_v3.rs`,
   in the style of `crates/session/tests/fuzz.rs`: seeded random and mutated payloads, with no panic, every result
   either a value or a typed rejection, and accepted payloads re-encoding canonically.
 

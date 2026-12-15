@@ -72,6 +72,7 @@ pub(crate) struct CopySource {
     recorded: Option<la_devices::ChannelSet>,
     instances: Vec<InstanceView>,
     next_id: u32,
+    next_ordinals: BTreeMap<String, u32>,
 }
 
 /// The per-tab part of the state of one tab that is not shown.
@@ -95,6 +96,7 @@ pub(crate) struct Document {
     pub(crate) refusal: Option<Refusal>,
     pub(crate) selection: Option<Selection>,
     pub(crate) next_id: u32,
+    pub(crate) next_ordinals: BTreeMap<String, u32>,
     pub(crate) kept: Vec<crate::decoder_sessions::Kept>,
     /// Its temporary file, once written (`research.md` R3, R4).
     pub(crate) temp_path: Option<PathBuf>,
@@ -131,6 +133,7 @@ impl Document {
             refusal: None,
             selection: None,
             next_id: 0,
+            next_ordinals: BTreeMap::new(),
             kept: Vec::new(),
             temp_path: None,
             resident: true,
@@ -296,6 +299,7 @@ pub(crate) fn park(state: &mut State) -> Document {
         refusal: state.decoders.refusal.take(),
         selection: state.decoders.selection.take(),
         next_id: std::mem::take(&mut state.decoders.next_id),
+        next_ordinals: std::mem::take(&mut state.decoders.next_ordinals),
         kept: std::mem::take(&mut state.decoders.kept),
         temp_path,
         resident: std::mem::replace(&mut strip.shown_resident, true),
@@ -335,6 +339,7 @@ pub(crate) fn unpark(state: &mut State, document: Document) {
     state.decoders.refusal = document.refusal;
     state.decoders.selection = document.selection;
     state.decoders.next_id = document.next_id;
+    state.decoders.next_ordinals = document.next_ordinals;
     state.decoders.kept = document.kept;
     let id = state.strip.shown;
     state.strip.touch(id);
@@ -611,6 +616,7 @@ impl Shell {
                 recorded: state.capture.as_ref().map(|c| c.description.enabled_mask()),
                 instances: state.decoders.instances.clone(),
                 next_id: state.decoders.next_id,
+                next_ordinals: state.decoders.next_ordinals.clone(),
             }
         } else {
             let document = state
@@ -632,6 +638,7 @@ impl Shell {
                     .map(|c| c.description.enabled_mask()),
                 instances: document.instances.clone(),
                 next_id: document.next_id,
+                next_ordinals: document.next_ordinals.clone(),
             }
         };
         let mut changes = Changes::NONE;
@@ -682,6 +689,16 @@ impl Shell {
             state.decoders.selection = None;
             state.decoders.refusal = None;
             state.decoders.next_id = state.decoders.next_id.max(source.next_id);
+            // The copied instances keep their ordinals; the next ones stay above every ordinal
+            // either tab gave.
+            for (decoder, next) in &source.next_ordinals {
+                let slot = state
+                    .decoders
+                    .next_ordinals
+                    .entry(decoder.clone())
+                    .or_insert(1);
+                *slot = (*slot).max(*next);
+            }
             for (id, height) in &source.presentation.decoder_heights {
                 if state.decoders.instance(*id).is_some() {
                     state.presentation.set_decoder_height(*id, *height);
@@ -914,6 +931,7 @@ impl Shell {
         state.presentation = kept.presentation.clone();
         state.decoders.instances = kept.instances.iter().map(fresh_instance).collect();
         state.decoders.next_id = kept.next_id;
+        state.decoders.next_ordinals = kept.next_ordinals.clone();
         sync_presentation(state);
         let id = kept.id;
         state.strip.order.insert(1, id);

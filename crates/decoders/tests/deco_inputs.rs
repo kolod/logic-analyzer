@@ -1,4 +1,5 @@
-//! The `DECO` section with item inputs: payload version 2 (decoder API 1.4, spec 021, research R4).
+//! The `DECO` section with item inputs (decoder API 1.4, spec 021, research R4), in payload version 3
+//! (`specs/027-virtual-channels/contracts/deco-section-3.md`).
 //!
 //! The vectors are written here byte by byte with a tiny encoder of their own, independent of the
 //! writer under test.
@@ -11,8 +12,12 @@
     clippy::panic
 )]
 
+use std::collections::BTreeMap;
+
 use la_decoders::persist::Rejection;
-use la_decoders::persist::deco::{Context, Record, assemble, decode, encode_instance};
+use la_decoders::persist::deco::{
+    Context, Record, assemble, decode, encode_instance, record_identity,
+};
 use la_decoders::registry::Registry;
 use la_decoders::setup::Setup;
 use la_decoders::testing::{self, LOWER_BYTES, TWO_ROLES};
@@ -42,8 +47,8 @@ fn record(content: &[u8]) -> Vec<u8> {
     out
 }
 
-/// A record of the test decoders: `source` as saved (0 = capture), `flags`, an inputs block when given,
-/// the channel `clock` on 0 when `channels`.
+/// A record of the test decoders (its ordinal is its id): `source` as saved (0 = capture), `flags`,
+/// an inputs block when given, the channel `clock` on physical channel 0 when `channels`.
 fn spec(
     id: u64,
     decoder: &str,
@@ -55,6 +60,7 @@ fn spec(
     let mut out = varint(id);
     out.extend(string(decoder));
     out.extend(varint(1));
+    out.extend(varint(id));
     out.extend(string(""));
     out.extend(varint(source));
     out.push(flags);
@@ -68,6 +74,7 @@ fn spec(
     if channels {
         out.extend(varint(1));
         out.extend(string("clock"));
+        out.push(0);
         out.extend(varint(0));
     } else {
         out.extend(varint(0));
@@ -77,8 +84,21 @@ fn spec(
     out
 }
 
-fn payload(version: u8, records: &[Vec<u8>]) -> Vec<u8> {
-    let mut out = vec![version];
+/// A version 3 payload whose next ordinals are one above the highest ordinal of each decoder.
+fn payload(records: &[Vec<u8>]) -> Vec<u8> {
+    let mut next: BTreeMap<String, u64> = BTreeMap::new();
+    for r in records {
+        if let Some((decoder, ordinal)) = record_identity(r) {
+            let slot = next.entry(decoder).or_insert(1);
+            *slot = (*slot).max(u64::from(ordinal) + 1);
+        }
+    }
+    let mut out = vec![3];
+    out.extend(varint(next.len() as u64));
+    for (decoder, n) in &next {
+        out.extend(string(decoder));
+        out.extend(varint(*n));
+    }
     out.extend(varint(records.len() as u64));
     for r in records {
         out.extend(record(r));
@@ -98,6 +118,7 @@ fn rejected(bytes: &[u8]) -> String {
     match decode(bytes, &context(&registry)) {
         Err(Rejection::Invalid(why)) => why.0.to_owned(),
         Err(Rejection::Newer) => "newer".to_owned(),
+        Err(Rejection::TooOld) => "too old".to_owned(),
         Ok(_) => panic!("accepted"),
     }
 }
@@ -110,85 +131,92 @@ fn reader(id: u64, inputs: &[(&str, u64)]) -> Vec<u8> {
     spec(id, TWO_ROLES.id, 0, 3, Some(inputs), false)
 }
 
-#[test]
-fn a_section_without_item_inputs_is_written_as_version_1() {
-    let mut setup = testing::setup(&LOWER_BYTES, 1);
-    setup.lane_visible = true;
-    let bytes = assemble(&[encode_instance(&setup, 1)]);
-    assert_eq!(bytes[0], 1);
-    assert_eq!(bytes, payload(1, &[producer(1)]));
+/// The next ordinals of the setups.
+fn ordinals(setups: &[&Setup]) -> BTreeMap<String, u32> {
+    let mut next = BTreeMap::new();
+    for setup in setups {
+        let slot = next.entry(setup.decoder.clone()).or_insert(1);
+        *slot = (*slot).max(setup.ordinal + 1);
+    }
+    next
 }
 
 #[test]
-fn an_instance_with_inputs_is_written_as_version_2_with_its_flag_and_block() {
+fn a_section_without_item_inputs_is_written_as_version_3() {
+    let mut setup = testing::setup(&LOWER_BYTES, 1);
+    setup.lane_visible = true;
+    let bytes = assemble(&ordinals(&[&setup]), &[encode_instance(&setup, 1)]);
+    assert_eq!(bytes[0], 3);
+    assert_eq!(bytes, payload(&[producer(1)]));
+}
+
+#[test]
+fn an_instance_with_inputs_is_written_with_its_flag_and_block() {
     let low = testing::setup(&LOWER_BYTES, 1);
     let mut two = testing::setup_roles(&TWO_ROLES, 3, &[("b", 2), ("a", 1)]);
     two.lane_visible = true;
-    let other = testing::setup(&LOWER_BYTES, 2);
-    let bytes = assemble(&[
-        encode_instance(&low, 1),
-        encode_instance(&other, 1),
-        encode_instance(&two, 1),
-    ]);
-    assert_eq!(bytes[0], 2);
+    two.ordinal = 3;
+    let mut other = testing::setup(&LOWER_BYTES, 2);
+    other.ordinal = 2;
+    let bytes = assemble(
+        &ordinals(&[&low, &other, &two]),
+        &[
+            encode_instance(&low, 1),
+            encode_instance(&other, 1),
+            encode_instance(&two, 1),
+        ],
+    );
     assert_eq!(
         bytes,
-        payload(
-            2,
-            &[producer(1), producer(2), reader(3, &[("a", 1), ("b", 2)])]
-        )
+        payload(&[producer(1), producer(2), reader(3, &[("a", 1), ("b", 2)])])
     );
 }
 
 #[test]
-fn version_2_round_trips_and_a_version_1_payload_still_reads() {
+fn inputs_round_trip_and_older_versions_are_too_old() {
     let registry = testing::registry();
     let low = testing::setup(&LOWER_BYTES, 1);
     let mut two = testing::setup_roles(&TWO_ROLES, 2, &[("a", 1)]);
     two.lane_visible = true;
-    let bytes = assemble(&[encode_instance(&low, 1), encode_instance(&two, 1)]);
-    let records = decode(&bytes, &context(&registry)).unwrap();
-    assert_eq!(records.len(), 2);
-    let parsed = records[1].parsed.clone().unwrap();
+    let next = ordinals(&[&low, &two]);
+    let bytes = assemble(&next, &[encode_instance(&low, 1), encode_instance(&two, 1)]);
+    let decoded = decode(&bytes, &context(&registry)).unwrap();
+    assert_eq!(decoded.records.len(), 2);
+    let parsed = decoded.records[1].parsed.clone().unwrap();
     assert_eq!(parsed.setup.inputs, two.inputs);
     assert_eq!(parsed.setup.below(), vec![1]);
-    let again = assemble(&records.iter().map(|r| r.raw.clone()).collect::<Vec<_>>());
-    assert_eq!(again, bytes);
-    // A version 1 payload (no flag bit) reads as it always did.
-    let v1 = payload(1, &[producer(1)]);
-    assert_eq!(decode(&v1, &context(&registry)).unwrap().len(), 1);
+    let raws: Vec<Vec<u8>> = decoded.records.iter().map(|r| r.raw.clone()).collect();
+    assert_eq!(assemble(&decoded.next_ordinals, &raws), bytes);
+    // Payloads of versions 1 and 2 are no longer read.
+    assert_eq!(rejected(&[1, 0]), "too old");
+    assert_eq!(rejected(&[2, 0]), "too old");
 }
 
 #[test]
 fn a_newer_version_is_refused_as_newer() {
-    assert_eq!(rejected(&payload(3, &[])), "newer");
+    assert_eq!(rejected(&[4, 0, 0]), "newer");
 }
 
 #[test]
 fn what_is_invalid_is_refused_and_says_what() {
-    // The flag bit in a version 1 payload.
-    let one = payload(1, &[producer(1), reader(2, &[("a", 1)])]);
-    assert!(!rejected(&one).is_empty());
     // An input that is not an earlier record.
-    let forward = payload(2, &[reader(2, &[("a", 5)]), producer(5)]);
+    let forward = payload(&[reader(2, &[("a", 5)]), producer(5)]);
     assert!(
         rejected(&forward).contains("earlier"),
         "{}",
         rejected(&forward)
     );
     // A role repeated or out of order.
-    let repeated = payload(2, &[producer(1), reader(2, &[("a", 1), ("a", 1)])]);
+    let repeated = payload(&[producer(1), reader(2, &[("a", 1), ("a", 1)])]);
     assert!(!rejected(&repeated).is_empty());
-    let unordered = payload(2, &[producer(1), reader(2, &[("b", 1), ("a", 1)])]);
+    let unordered = payload(&[producer(1), reader(2, &[("b", 1), ("a", 1)])]);
     assert!(!rejected(&unordered).is_empty());
     // An unknown role.
-    let unknown = payload(2, &[producer(1), reader(2, &[("zzz", 1)])]);
+    let unknown = payload(&[producer(1), reader(2, &[("zzz", 1)])]);
     assert!(!rejected(&unknown).is_empty());
     // A count of 0 and a count above 4.
-    let mut zero = payload(2, &[producer(1)]);
     let mut empty = spec(2, TWO_ROLES.id, 0, 3, Some(&[]), false);
-    zero[1] = 2;
-    zero.extend(record(&empty));
+    let zero = payload(&[producer(1), empty]);
     assert!(!rejected(&zero).is_empty());
     empty = spec(
         2,
@@ -198,18 +226,17 @@ fn what_is_invalid_is_refused_and_says_what() {
         Some(&[("a", 1), ("b", 1), ("c", 1), ("d", 1), ("e", 1)]),
         false,
     );
-    let many = payload(2, &[producer(1), empty]);
+    let many = payload(&[producer(1), empty]);
     assert!(!rejected(&many).is_empty());
     // Bytes remaining in a record.
     let mut extra = reader(2, &[("a", 1)]);
     extra.push(0);
-    let remaining = payload(2, &[producer(1), extra]);
+    let remaining = payload(&[producer(1), extra]);
     assert!(!rejected(&remaining).is_empty());
     // The flag bit with the decoder's own `source` also set to an instance: the record is read, the
     // setup validation (not this reader) refuses the combination; the reader needs the source to be an
     // earlier record.
     let bad_source = payload(
-        2,
         &[
             producer(1),
             spec(2, TWO_ROLES.id, 9, 3, Some(&[("a", 1)]), false),
@@ -222,7 +249,6 @@ fn what_is_invalid_is_refused_and_says_what() {
 fn a_chain_over_four_deep_through_an_input_is_refused() {
     let registry = testing::registry();
     let ok = payload(
-        2,
         &[
             producer(1),
             reader(2, &[("a", 1)]),
@@ -230,9 +256,8 @@ fn a_chain_over_four_deep_through_an_input_is_refused() {
             reader(4, &[("a", 3)]),
         ],
     );
-    assert_eq!(decode(&ok, &context(&registry)).unwrap().len(), 4);
+    assert_eq!(decode(&ok, &context(&registry)).unwrap().records.len(), 4);
     let deep = payload(
-        2,
         &[
             producer(1),
             reader(2, &[("a", 1)]),
@@ -245,14 +270,16 @@ fn a_chain_over_four_deep_through_an_input_is_refused() {
 }
 
 #[test]
-fn an_unknown_decoders_record_is_kept_as_bytes_inside_a_version_2_payload() {
+fn an_unknown_decoders_record_is_kept_as_bytes() {
     let registry = testing::registry();
     let unknown = spec(9, "future.decoder", 0, 1, None, true);
-    let bytes = payload(2, &[producer(1), reader(2, &[("a", 1)]), unknown.clone()]);
-    let records: Vec<Record> = decode(&bytes, &context(&registry)).unwrap();
+    let bytes = payload(&[producer(1), reader(2, &[("a", 1)]), unknown.clone()]);
+    let decoded = decode(&bytes, &context(&registry)).unwrap();
+    let records: &[Record] = &decoded.records;
     assert!(records[2].parsed.is_none());
     assert_eq!(records[2].raw, unknown);
-    let again = assemble(&records.iter().map(|r| r.raw.clone()).collect::<Vec<_>>());
+    let raws: Vec<Vec<u8>> = records.iter().map(|r| r.raw.clone()).collect();
+    let again = assemble(&decoded.next_ordinals, &raws);
     assert_eq!(again, bytes);
 }
 

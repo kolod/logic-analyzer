@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, wait_operation};
-use la_decoders::decoders::i2c::ID;
 use la_host::{Command, Outcome, Shell, ShellConfig};
 use la_session::{Control, LoadLimits, SessionData};
 
@@ -120,16 +119,15 @@ fn saving_such_a_file_drops_the_section_that_is_not_read() {
 }
 
 #[test]
-fn a_file_of_feature_008_opens_with_its_decoder_and_saved_results() {
+fn a_file_of_feature_008_opens_without_its_decoders_and_with_a_warning() {
+    // `DECO` 1 and `DANN` 1 are no longer read (spec 027, FR-010): the capture opens, the old
+    // decoder sections are dropped and the user is told.
     let dir = TempDir::new("compat-008");
     let shell = open(&dir, &fixture("feature_008_decoder.lasession"));
     let state = shell.state();
-    assert_eq!(state.decoders.instances.len(), 1);
-    let instance = &state.decoders.instances[0];
-    assert_eq!(instance.setup.decoder, ID);
-    assert!(instance.loaded, "the results came from the file");
-    assert!(!instance.outdated);
-    assert!(state.notices.is_empty(), "{:?}", state.notices);
+    assert!(state.capture.is_some());
+    assert!(state.decoders.instances.is_empty());
+    assert!(!state.notices.is_empty(), "a warning says what was dropped");
     assert!(
         state.presentation.channels.iter().all(|c| c.height == 0),
         "automatic heights"

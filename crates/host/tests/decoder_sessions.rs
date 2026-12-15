@@ -9,6 +9,7 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
@@ -401,10 +402,8 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         .payload
         .clone();
     // Rebuild the payload with the unknown record in the middle.
-    let records: Vec<Vec<u8>> = {
-        let mut r = Reader::new(&original);
-        r.records()
-    };
+    let (mut next, records) = Reader::new(&original).payload();
+    next.insert("vendor.future".into(), 2);
     let mixed: Vec<Vec<u8>> = vec![
         records[0].clone(),
         unknown.clone(),
@@ -412,7 +411,11 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         records[2].clone(),
     ];
     let with_unknown = dir.path().join("future.lasession");
-    rewrite(&path, &with_unknown, vec![("DECO", deco::assemble(&mixed))]);
+    rewrite(
+        &path,
+        &with_unknown,
+        vec![("DECO", deco::assemble(&next, &mixed))],
+    );
     let mut reopened = open(&dir, &with_unknown);
     assert_eq!(
         setups(&reopened).len(),
@@ -429,12 +432,12 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         .1;
     assert_eq!(
         payload,
-        deco::assemble(&mixed),
+        deco::assemble(&next, &mixed),
         "byte for byte, in its place"
     );
 }
 
-/// A reader of the framing of a `DECO` payload, written for this test.
+/// A reader of the framing of a `DECO` 3 payload, written for this test.
 struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -458,17 +461,31 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn records(&mut self) -> Vec<Vec<u8>> {
+    fn bytes(&mut self, length: usize) -> Vec<u8> {
+        let out = self.bytes[..length].to_vec();
+        self.bytes = &self.bytes[length..];
+        out
+    }
+
+    /// The next ordinals and the records.
+    fn payload(&mut self) -> (BTreeMap<String, u32>, Vec<Vec<u8>>) {
         self.bytes = &self.bytes[1..];
-        let count = self.varint();
-        (0..count)
+        let entries = self.varint();
+        let next = (0..entries)
             .map(|_| {
                 let length = self.varint();
-                let record = self.bytes[..length].to_vec();
-                self.bytes = &self.bytes[length..];
-                record
+                let decoder = String::from_utf8(self.bytes(length)).unwrap();
+                (decoder, u32::try_from(self.varint()).unwrap())
             })
-            .collect()
+            .collect();
+        let count = self.varint();
+        let records = (0..count)
+            .map(|_| {
+                let length = self.varint();
+                self.bytes(length)
+            })
+            .collect();
+        (next, records)
     }
 }
 
@@ -479,7 +496,7 @@ fn a_newer_version_gives_an_information_notice_and_is_kept() {
     let path = dir.path().join("a.lasession");
     save(&mut shell, &path);
     let newer = dir.path().join("newer.lasession");
-    let payload = vec![3, 1, 2, 3, 4];
+    let payload = vec![4, 1, 2, 3, 4];
     rewrite(&path, &newer, vec![("DECO", payload.clone())]);
     let mut reopened = open(&dir, &newer);
     assert!(reopened.state().decoders.instances.is_empty());

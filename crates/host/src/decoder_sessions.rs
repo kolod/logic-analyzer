@@ -85,12 +85,20 @@ impl Shell {
             let at = kept.position.min(records.len());
             records.insert(at, kept.raw.clone());
         }
+        // Every next ordinal stays above the ordinals written, those of kept records included.
+        let mut next_ordinals = state.decoders.next_ordinals.clone();
+        for raw in &records {
+            if let Some((decoder, ordinal)) = deco::record_identity(raw) {
+                let slot = next_ordinals.entry(decoder).or_insert(1);
+                *slot = (*slot).max(ordinal.saturating_add(1));
+            }
+        }
         let mut sections = Vec::new();
         if let Some(tag) = tag(DECO_TAG) {
             sections.push(Section {
                 tag,
                 critical: false,
-                payload: deco::assemble(&records),
+                payload: deco::assemble(&next_ordinals, &records),
             });
         }
         if state.decoders.save_results {
@@ -105,7 +113,19 @@ impl Shell {
                         .get(id)
                         .map(la_decoders::stack::ItemStream::items)
                         .unwrap_or_default();
-                    Some(block_of(results, items, *id, 1, view.incomplete))
+                    let decoder_version = self
+                        .decoders
+                        .registry
+                        .get(&view.setup.decoder)
+                        .map_or(1, |d| d.version);
+                    Some(block_of(
+                        results,
+                        items,
+                        *id,
+                        decoder_version,
+                        1,
+                        view.incomplete,
+                    ))
                 })
                 .collect();
             if !blocks.is_empty() {
@@ -143,8 +163,8 @@ impl Shell {
             registry: &self.decoders.registry,
             channels: bounds.channels,
         };
-        let records: Vec<Record> = match deco::decode(&section.payload, &context) {
-            Ok(records) => records,
+        let decoded = match deco::decode(&section.payload, &context) {
+            Ok(decoded) => decoded,
             Err(Rejection::Newer) => {
                 keep.push(section.clone());
                 if let Some(dann) = dann_section {
@@ -167,7 +187,28 @@ impl Shell {
                 );
                 return (keep, true);
             }
+            Err(Rejection::TooOld) => {
+                // The decoders of an older version are dropped with their results; the capture
+                // opens as it is.
+                warn(
+                    state,
+                    &la_decoders::error::section_invalid("DECO: an older version"),
+                );
+                return (keep, true);
+            }
         };
+        state.decoders.next_ordinals = decoded.next_ordinals;
+        for (instance, code) in &decoded.unassigned {
+            notices = true;
+            let detail = format!("instance {instance}: a channel was left unassigned");
+            let error = match *code {
+                la_decoders::error::STACK_CYCLE => la_decoders::error::stack_cycle(detail),
+                la_decoders::error::STACK_TOO_DEEP => la_decoders::error::stack_too_deep(detail),
+                _ => la_decoders::error::virtual_channel_unknown(detail),
+            };
+            warn(state, &error);
+        }
+        let records: Vec<Record> = decoded.records;
         let mut created: Vec<u32> = Vec::new();
         let mut unknown_reported = false;
         let mut skipped_reported = false;
