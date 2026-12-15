@@ -13,6 +13,7 @@
 
 pub mod axis;
 pub mod capture;
+mod channels;
 mod closing;
 mod command;
 pub mod config;
@@ -40,6 +41,7 @@ mod state;
 pub mod status;
 pub mod tabs;
 pub mod view_section;
+mod vlan_section;
 pub mod window;
 
 pub use command::{

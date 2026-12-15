@@ -45,6 +45,7 @@ error-session-worker_failed = El guardado o la apertura de la sesión se detuvo 
 error-storage-channel_out_of_range = Ese canal no existe en esta captura. Elija un canal que la captura tenga.
 error-storage-chunk_empty = El dispositivo entregó un bloque de datos vacío. Pruebe de nuevo; si sigue ocurriendo, infórmelo adjuntando el archivo de registro.
 error-storage-chunk_out_of_order = Los datos llegaron en desorden, por lo que la captura se detuvo. Todo lo capturado hasta ahora se conserva. Pruebe de nuevo; si sigue ocurriendo, infórmelo adjuntando el archivo de registro.
+error-storage-derived_out_of_order = El decodificador produjo la señal de un canal virtual en desorden, por lo que esa parte no se conservó. La captura no se modifica. Infórmelo adjuntando el archivo de registro.
 error-storage-chunk_too_large = El dispositivo entregó de una vez más datos de los que el programa acepta. Pruebe de nuevo con una frecuencia de muestreo menor.
 error-storage-closed = La captura ya terminó y no admite más datos. Inicie una nueva captura.
 error-storage-internal = El programa encontró un problema inesperado al almacenar la captura. Todo lo capturado hasta ahora se conserva. Infórmelo adjuntando el archivo de registro.

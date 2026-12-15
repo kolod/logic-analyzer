@@ -81,6 +81,8 @@ error-storage-channel_out_of_range = That channel does not exist in this capture
 error-storage-chunk_empty = The device delivered an empty block of data. Try again; if it keeps happening, report it with the log file.
 # A block of data did not continue where the capture ended.
 error-storage-chunk_out_of_order = Data arrived out of order, so the capture was stopped. Everything captured so far is kept. Try again; if it keeps happening, report it with the log file.
+# A decoder wrote the levels of one of its virtual channels out of order.
+error-storage-derived_out_of_order = The decoder produced the signal of a virtual channel out of order, so that part was not kept. The capture is not changed. Please report it with the log file.
 # A block of data was larger than the program accepts at once.
 error-storage-chunk_too_large = The device delivered more data at once than the program accepts. Try again with a lower sample rate.
 # Data was added to a capture that has already been finished.

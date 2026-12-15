@@ -45,7 +45,25 @@ impl ChannelState {
             .saturating_add(segments.saturating_mul(SEGMENT_BYTES))
     }
 
-    fn view(&self) -> ChannelData {
+    /// Appends one transition at `position`, which must be greater than the last one, sealing
+    /// the open block into a new slot when it is full (the layout [`crate::CaptureRestorer`]
+    /// builds). Returns `false` only if an internal invariant is broken.
+    pub(crate) fn push_transition(&mut self, position: u64) -> bool {
+        let mut sealed = Vec::new();
+        self.open.push(position, self.transitions, &mut sealed);
+        for block in sealed {
+            let bytes = block_bytes(block.offsets.len());
+            if !segment::push_block(&mut self.segments, self.sealed, block) {
+                return false;
+            }
+            self.sealed = self.sealed.saturating_add(1);
+            self.sealed_bytes = self.sealed_bytes.saturating_add(bytes);
+        }
+        self.transitions = self.transitions.saturating_add(1);
+        true
+    }
+
+    pub(crate) fn view(&self) -> ChannelData {
         ChannelData {
             initial_high: self.initial_high,
             segments: Arc::clone(&self.segments),

@@ -8,7 +8,9 @@
     "synthetic_1e8": {"median_us": 1526.6, "p95_us": 1676.1, "probes": 703952},
     "synthetic_1e9": {"median_us": 2738.8, "p95_us": 3062.6, "probes": 895968},
     "real_1e6": {"median_us": 29.9, "p95_us": 41.2, "probes": 22974},
-    "real_1e7": {"median_us": 75.1, "p95_us": 102.4, "probes": 31998}
+    "derived_1e6": {"median_us": 32.3, "p95_us": 36.8, "probes": 22974},
+    "real_1e7": {"median_us": 75.1, "p95_us": 102.4, "probes": 31998},
+    "derived_1e7": {"median_us": 73.5, "p95_us": 134.0, "probes": 31998}
   },
   "ingest": {
     "1ch_sparse": {"msps": 1075.8},

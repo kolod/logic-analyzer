@@ -15,6 +15,7 @@
 // Used by the generators (T036); declared now so the crate graph is final.
 use la_devices as _;
 
+pub mod channel_ref;
 pub mod decoders;
 pub mod descriptor;
 pub mod error;

@@ -45,6 +45,7 @@ error-session-worker_failed = L'enregistrement ou l'ouverture de la session s'es
 error-storage-channel_out_of_range = Cette voie n'existe pas dans cette acquisition. Choisissez une voie que l'acquisition possède.
 error-storage-chunk_empty = L'appareil a envoyé un bloc de données vide. Réessayez ; si le problème persiste, signalez-le avec le fichier journal.
 error-storage-chunk_out_of_order = Des données sont arrivées dans le désordre, donc l'acquisition a été arrêtée. Tout ce qui a été acquis jusqu'ici est conservé. Réessayez ; si le problème persiste, signalez-le avec le fichier journal.
+error-storage-derived_out_of_order = Le décodeur a produit le signal d'un canal virtuel dans le désordre, donc cette partie n'a pas été conservée. L'acquisition n'est pas modifiée. Signalez-le avec le fichier journal.
 error-storage-chunk_too_large = L'appareil a envoyé en une fois plus de données que le programme n'en accepte. Réessayez avec une fréquence d'échantillonnage plus basse.
 error-storage-closed = L'acquisition est déjà terminée et ne peut plus recevoir de données. Lancez une nouvelle acquisition.
 error-storage-internal = Le programme a rencontré un problème inattendu lors du stockage de l'acquisition. Tout ce qui a été acquis jusqu'ici est conservé. Veuillez le signaler avec le fichier journal.

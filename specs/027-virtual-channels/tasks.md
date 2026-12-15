@@ -33,7 +33,7 @@ All paths are relative to the repository root. On Windows a running application 
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the module skeletons with module doc comments only:
+- [X] T001 Create the module skeletons with module doc comments only:
   - `crates/storage/src/derived.rs` (`mod derived;` in `crates/storage/src/lib.rs`);
   - `crates/decoders/src/channel_ref.rs` (`pub mod channel_ref;` in `crates/decoders/src/lib.rs`);
   - `crates/decoders/src/decoders/pcf8574/mod.rs` and `text.rs` (`pub mod pcf8574;` in
@@ -41,12 +41,12 @@ All paths are relative to the repository root. On Windows a running application 
   - `crates/decoders/src/generators/pcf8574.rs` (`pub mod pcf8574;` in `crates/decoders/src/generators/mod.rs`);
   - `crates/host/src/channels.rs` and `crates/host/src/vlan_section.rs` (`mod` lines in `crates/host/src/lib.rs`);
   - `crates/app/src/channel_picker.rs` (`mod channel_picker;` in `crates/app/src/main.rs`).
-- [ ] T002 [P] Create the test files as empty modules with doc comments:
+- [X] T002 [P] Create the test files as empty modules with doc comments:
   - `crates/storage/tests/derived.rs`;
   - in `crates/decoders/tests/`: `channel_ref.rs`, `setup_refs.rs`, `reader_sources.rs`, `sink_levels.rs`,
     `derived_pass.rs`, `persist_v3.rs`, `pcf8574.rs`, `pcf8574_roundtrip.rs`, `spi_through_expander.rs`;
   - in `crates/host/tests/`: `virtual_channels.rs`, `virtual_sessions.rs`.
-- [ ] T003 [P] Enable the `drop_down` feature of `iced_aw` in `crates/app/Cargo.toml`. Check that `Cargo.lock` gains
+- [X] T003 [P] Enable the `drop_down` feature of `iced_aw` in `crates/app/Cargo.toml`. Check that `Cargo.lock` gains
   no new crate (`git diff Cargo.lock` shows no new `[[package]]`) and that `cargo deny check` passes.
 
 ## Phase 2: Foundational (blocks all stories)
@@ -63,23 +63,24 @@ Every existing decoder behaves as before, with its tests green.
 
 ### Derived channels in storage (R1, R2)
 
-- [ ] T004 Write failing tests in `crates/storage/tests/derived.rs`:
+- [X] T004 Write failing tests in `crates/storage/tests/derived.rs`:
   - **model-based property test**: random sequences of `set_level` / `set_unknown` / `publish(watermark)`, checked
     against a naive `Vec` model for `level_at`, `transitions`, `next_transition`, `previous_transition` and
     `transition_count`;
   - **`viewport` against brute force**: for random windows and pixel counts, the same `PixelSummary`s as computed
     sample by sample, with `missing_data` set in capture gaps, in not-known ranges and beyond the watermark;
   - **snapshots**: a published snapshot never changes after later appends;
-  - **levels**: an equal level adds no transition, and the first level after `set_unknown` always does;
+  - **levels**: an equal level adds no transition, and the first level after `set_unknown` always closes the
+    not-known range (a transition only when the level differs, as rule 3 of the decoder API contract says);
   - **positions**: a position that goes back is refused with a typed error;
   - **memory**: the bytes reported grow with the transitions and match the block accounting of recorded channels.
-- [ ] T005 Move the per-channel parts of `Snapshot::level_at`, `viewport`, `next_transition`, `previous_transition`
+- [X] T005 Move the per-channel parts of `Snapshot::level_at`, `viewport`, `next_transition`, `previous_transition`
   and `transitions` in `crates/storage/src/query.rs` into functions over `(&ChannelData, length, missing ranges)`.
   `Snapshot` calls them with the capture gaps. All existing storage tests and `benches/viewport.rs` must show
   unchanged results.
-- [ ] T006 Add an incremental append to `ChannelData` in `crates/storage/src/channel.rs`: push one transition, and
+- [X] T006 Add an incremental append to `ChannelData` in `crates/storage/src/channel.rs`: push one transition, and
   seal a block when it is full, using the block layout that `CaptureRestorer` builds.
-- [ ] T007 Implement `DerivedChannels` and `DerivedSnapshot` in `crates/storage/src/derived.rs`, as data-model.md
+- [X] T007 Implement `DerivedChannels` and `DerivedSnapshot` in `crates/storage/src/derived.rs`, as data-model.md
   describes:
   - per channel: `ChannelData`, the initial level and the not-known ranges;
   - `watermark` and `ended`;
@@ -88,7 +89,7 @@ Every existing decoder behaves as before, with its tests green.
     ranges plus `[watermark, ∞)`.
 
   Export the types from `crates/storage/src/lib.rs`, and make T004 pass.
-- [ ] T008 [P] Add a derived-channel case to `crates/storage/benches/viewport.rs` (the same transitions as the
+- [X] T008 [P] Add a derived-channel case to `crates/storage/benches/viewport.rs` (the same transitions as the
   recorded case) and record it in `crates/storage/benches/baseline.json` (SC-004: within 10% of recorded).
 
 ### Channel references, descriptor, setup (R3–R6, decoder API 2.0)

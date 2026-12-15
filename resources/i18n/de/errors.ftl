@@ -45,6 +45,7 @@ error-session-worker_failed = Das Speichern oder Öffnen der Sitzung wurde unerw
 error-storage-channel_out_of_range = Dieser Kanal existiert in dieser Aufnahme nicht. Wählen Sie einen Kanal, den die Aufnahme hat.
 error-storage-chunk_empty = Das Gerät hat einen leeren Datenblock geliefert. Versuchen Sie es erneut; wenn es weiterhin passiert, melden Sie es mit der Protokolldatei.
 error-storage-chunk_out_of_order = Daten sind in falscher Reihenfolge eingetroffen, deshalb wurde die Aufnahme beendet. Alles bisher Aufgenommene bleibt erhalten. Versuchen Sie es erneut; wenn es weiterhin passiert, melden Sie es mit der Protokolldatei.
+error-storage-derived_out_of_order = Der Decoder hat das Signal eines virtuellen Kanals in falscher Reihenfolge erzeugt, deshalb wurde dieser Teil nicht übernommen. Die Aufnahme bleibt unverändert. Bitte melden Sie es mit der Protokolldatei.
 error-storage-chunk_too_large = Das Gerät hat auf einmal mehr Daten geliefert, als das Programm annimmt. Versuchen Sie es mit einer niedrigeren Abtastrate erneut.
 error-storage-closed = Die Aufnahme ist bereits beendet und kann keine weiteren Daten aufnehmen. Starten Sie eine neue Aufnahme.
 error-storage-internal = Beim Speichern der Aufnahme ist im Programm ein unerwartetes Problem aufgetreten. Alles bisher Aufgenommene bleibt erhalten. Bitte melden Sie es mit der Protokolldatei.
