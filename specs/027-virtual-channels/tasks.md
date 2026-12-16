@@ -352,13 +352,13 @@ reopen them.
 - [X] T045 [US2] Implement `crates/host/src/vlan_section.rs` (contracts/vlan-section.md), and read and write it in
   `crates/host/src/sessions.rs` after `DECO`. Make T044 pass, and add random-input tests for the `VLAN` reader in
   `crates/host/tests/virtual_sessions.rs`, in the style of T027.
-- [ ] T046 [US2] Draw virtual lanes in `crates/app/src/signal_view.rs` with the existing waveform code fed by the plan:
+- [X] T046 [US2] Draw virtual lanes in `crates/app/src/signal_view.rs` with the existing waveform code fed by the plan:
   the "virtual" mark beside the name, missing parts drawn as not known, and overlays on them.
-- [ ] T047 [US2] Add the decoder menu to the header of the decoder block in `crates/app/src/app.rs`: a button shown
+- [X] T047 [US2] Add the decoder menu to the header of the decoder block in `crates/app/src/app.rs`: a button shown
   only when the instance publishes channels, opening a list of its virtual channels with check marks
   (`ShowVirtualChannel`). Add an `iced_test` test: check P0, see its lane under the expander, uncheck it, and the lane
   goes.
-- [ ] T048 [P] [US2] Add the menu and virtual-lane strings in all six languages under `resources/i18n/*/`.
+- [X] T048 [P] [US2] Add the menu and virtual-lane strings in all six languages under `resources/i18n/*/`.
 
 **Checkpoint**: quickstart scenario 1 passes completely.
 

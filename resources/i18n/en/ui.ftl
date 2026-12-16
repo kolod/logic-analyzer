@@ -99,6 +99,8 @@ view-empty = The capture has no samples.
 view-cannot-draw = The signals cannot be drawn.
 # The default name of a channel; the argument is its number, counted from 0.
 channel-default = Channel { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = virt
 # Title of the question about a capture that is not saved.
 dialog-unsaved-title = Unsaved capture
 # Question about a capture that is not saved.
@@ -690,6 +692,8 @@ decoder-generator-rate = About one byte in this many is cut short
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Cancel
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Channels
 settings-decoder-memory = Memory limit of decoder results
 settings-decoder-memory-note = Shared by all decoders. Applies to the next pass.
 

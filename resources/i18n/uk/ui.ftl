@@ -56,6 +56,8 @@ view-no-capture = Захоплення ще немає. Виберіть при�
 view-empty = У захопленні немає відліків.
 view-cannot-draw = Сигнали неможливо намалювати.
 channel-default = Канал { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = вірт
 dialog-unsaved-title = Незбережене захоплення
 dialog-unsaved-body = Захоплення не збережено. Що з ним зробити?
 dialog-save = Зберегти
@@ -501,6 +503,8 @@ decoder-generator-rate = Приблизно кожен такий за раху�
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Скасувати
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Канали
 settings-decoder-memory = Обмеження пам'яті для результатів декодерів
 settings-decoder-memory-note = Спільне для всіх декодерів. Діє з наступного проходу.
 

@@ -39,9 +39,9 @@ pub enum Message {
     AreaResized(f32),
     /// An icon of the strip at the right edge was clicked: this is the view that results.
     SidePanel(la_host::SidePanel),
-    /// The user clicked the name of a channel (its number and the top of its lane in the view):
-    /// the in-place editor opens over it.
-    EditChannelName(u8, f32),
+    /// The user clicked the name of a channel or of a virtual channel (the channel and the top of
+    /// its lane in the view): the in-place editor opens over it.
+    EditChannelName(ChannelRef, f32),
     /// A lane was dragged from the lane `from` to the lane `to` of the signal view (positions in
     /// the list of the lanes that are shown).
     MoveLane {
@@ -189,6 +189,8 @@ pub enum Message {
     /// A decoder instance was renamed in the panel.
     /// The properties of a decoder are folded or unfolded.
     DecoderToggled(u32),
+    /// The list of the virtual channels of a decoder instance is opened or closed.
+    VirtualChannelsMenu(u32),
     /// A channel was chosen for a signal of a decoder instance.
     DecoderChannelPicked(u32, String, Choice<Option<ChannelRef>>),
     /// A choice option of a decoder instance was changed.
@@ -530,6 +532,8 @@ pub struct App {
     cache: canvas::Cache,
     cache_key: (u64, Variant, la_i18n::Language, bool),
     open_menu: Option<usize>,
+    /// The decoder instance whose list of virtual channels is open in its block.
+    virtual_menu: Option<u32>,
     /// The entry of the open menu (its index in the table) whose submenu is open.
     open_submenu: Option<usize>,
     /// The open menu of a tab.
@@ -594,7 +598,7 @@ pub struct App {
 /// The in-place editor of a channel name.
 #[derive(Debug, Clone)]
 struct ChannelEdit {
-    channel: u8,
+    channel: ChannelRef,
     /// The top of the lane in the signal view, in logical pixels.
     top: f32,
     text: String,
@@ -779,6 +783,7 @@ impl App {
             cache: canvas::Cache::new(),
             cache_key: (0, variant, la_i18n::Language::En, false),
             open_menu: None,
+            virtual_menu: None,
             open_submenu: None,
             tab_menu: None,
             tab_row_hover: false,
@@ -1576,15 +1581,16 @@ impl App {
                 }
             }
             Message::EditChannelName(channel, top) => {
-                let original = self
-                    .shell
-                    .state()
-                    .presentation
-                    .channels
-                    .iter()
-                    .find(|c| c.index == channel)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_default();
+                let presentation = &self.shell.state().presentation;
+                let original = match channel {
+                    ChannelRef::Physical(index) => presentation
+                        .channels
+                        .iter()
+                        .find(|c| c.index == index)
+                        .map(|c| c.name.clone()),
+                    _ => presentation.virtual_lane(channel).map(|l| l.name.clone()),
+                }
+                .unwrap_or_default();
                 self.editing = Some(ChannelEdit {
                     channel,
                     top,
@@ -1605,10 +1611,16 @@ impl App {
                 Task::none()
             }
             Message::ChannelNameAccept => match self.editing.take() {
-                Some(edit) if edit.text != edit.original => self.run(Command::RenameChannel {
-                    channel: edit.channel,
-                    name: edit.text,
-                }),
+                Some(edit) if edit.text != edit.original => match edit.channel {
+                    ChannelRef::Physical(channel) => self.run(Command::RenameChannel {
+                        channel,
+                        name: edit.text,
+                    }),
+                    channel => self.run(Command::EditVirtualLane {
+                        channel,
+                        edit: la_host::presentation::LaneEdit::Rename(edit.text),
+                    }),
+                },
                 _ => Task::none(),
             },
             Message::ChannelNameCancel => {
@@ -1880,6 +1892,14 @@ impl App {
                 if !self.folded_decoders.remove(&id) {
                     self.folded_decoders.insert(id);
                 }
+                Task::none()
+            }
+            Message::VirtualChannelsMenu(id) => {
+                self.virtual_menu = if self.virtual_menu == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
                 Task::none()
             }
             Message::DecoderChannelPicked(id, role, choice) => {
@@ -2982,29 +3002,65 @@ impl App {
             InstanceState::Cancelled => "decoder-state-cancelled",
             InstanceState::Failed => "decoder-state-failed",
         };
-        let mut block = column![
-            row![
-                button(icons::icon(
-                    if folded {
-                        Icon::ChevronRight
+        // The decoder menu: only for an instance that publishes channels.
+        let virtual_channels = self.shell.virtual_channels(id);
+        let mut header = row![
+            button(icons::icon(
+                if folded {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                false,
+            ))
+            .style(button::text)
+            .padding(2)
+            .on_press(Message::DecoderToggled(id)),
+            text(name).size(14).width(Fill),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        let menu_open = self.virtual_menu == Some(id) && !virtual_channels.is_empty();
+        if !virtual_channels.is_empty() {
+            header = header.push(
+                button(text(self.t("decoder-virtual-channels")).size(12))
+                    .style(if menu_open {
+                        button::secondary
                     } else {
-                        Icon::ChevronDown
-                    },
-                    false,
-                ))
+                        button::text
+                    })
+                    .padding([2, 6])
+                    .on_press(Message::VirtualChannelsMenu(id)),
+            );
+        }
+        header = header.push(
+            button(icons::icon(Icon::Trash, false))
                 .style(button::text)
                 .padding(2)
-                .on_press(Message::DecoderToggled(id)),
-                text(name).size(14).width(Fill),
-                button(icons::icon(Icon::Trash, false))
-                    .style(button::text)
-                    .padding(2)
-                    .on_press(Message::Run(Command::RemoveDecoder(id))),
-            ]
-            .spacing(4)
-            .align_y(iced::Alignment::Center)
-        ]
-        .spacing(3);
+                .on_press(Message::Run(Command::RemoveDecoder(id))),
+        );
+        let mut block = column![header].spacing(3);
+        if menu_open {
+            // Its virtual channels with check marks: a checked one is shown as a lane.
+            let mut list = column![].spacing(2);
+            for (channel, label, shown) in virtual_channels {
+                list = list.push(
+                    checkbox(shown)
+                        .label(label)
+                        .size(14)
+                        .text_size(12)
+                        .on_toggle(move |shown| {
+                            Message::Run(Command::ShowVirtualChannel { id, channel, shown })
+                        }),
+                );
+            }
+            block = block.push(container(list).padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 4.0,
+                left: 24.0,
+            }));
+        }
         let mut status = self.t(state_key);
         if instance.state == InstanceState::Running && instance.length > 0 {
             let percent = instance
@@ -3798,10 +3854,13 @@ impl App {
         // The editor of a channel name sits over the canvas, over the name it edits.
         let signal: Element<'_, Message> = match &self.editing {
             Some(edit) => {
-                let placeholder = self.shell.text(
-                    &Key::from_static("channel-default"),
-                    &Args::new().uint("number", u64::from(edit.channel)),
-                );
+                let placeholder = match edit.channel {
+                    ChannelRef::Physical(number) => self.shell.text(
+                        &Key::from_static("channel-default"),
+                        &Args::new().uint("number", u64::from(number)),
+                    ),
+                    channel => self.shell.channel_name(channel),
+                };
                 let editor = text_input(&placeholder, &edit.text)
                     .id(NAME_EDITOR)
                     .size(13)
@@ -4263,6 +4322,123 @@ mod tests {
         }
     }
 
+    /// The shown lanes of the plan from top to bottom: `C<channel>`, `D<instance>` or the identifier
+    /// of a virtual lane.
+    fn lane_names(app: &App) -> Vec<String> {
+        let plan = &app.plan;
+        plan.order()
+            .iter()
+            .map(|slot| match slot {
+                la_host::plan::LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
+                la_host::plan::LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
+                la_host::plan::LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn checking_a_pin_in_the_decoder_menu_shows_its_lane_under_the_expander_and_unchecking_removes_it()
+     {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-virtual-menu");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let add = |app: &mut App, decoder: &str| {
+            let _ = app.update(Message::AddDecoderPicked(Choice {
+                value: decoder.to_owned(),
+                label: String::new(),
+            }));
+            app.shell.state().decoders.instances.last().unwrap().id
+        };
+        let i2c = add(&mut app, "i2c");
+        let expander = add(&mut app, "pcf8574");
+        for (role, channel) in [("scl", 0_u8), ("sda", 1)] {
+            let _ = app.update(Message::DecoderChannelPicked(
+                i2c,
+                role.to_owned(),
+                Choice {
+                    value: Some(ChannelRef::Physical(channel)),
+                    label: String::new(),
+                },
+            ));
+        }
+        let _ = app.update(Message::DecoderSourcePicked(
+            expander,
+            Choice {
+                value: Source::Instance(i2c),
+                label: String::new(),
+            },
+        ));
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app
+            .shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .any(|i| i.state != InstanceState::Finished)
+        {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the decoders did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Only the expander publishes channels: one menu button, in its block.
+        let label = app.t("decoder-virtual-channels");
+        let size = iced::Size::new(1180.0, 720.0);
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click(label.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::VirtualChannelsMenu(id) if *id == expander)),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        // The list of its pins: checking P0 shows its lane right under the expander's lane.
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click("P0");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Run(Command::ShowVirtualChannel { id, channel: 0, shown: true })
+                    if *id == expander
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let names = lane_names(&app);
+        let under = names
+            .iter()
+            .position(|n| *n == format!("D{expander}"))
+            .map(|at| names.get(at + 1));
+        assert_eq!(under, Some(Some(&"pcf8574_1.P0".to_owned())), "{names:?}");
+        // Checked now; unchecking removes the lane.
+        assert!(app.shell.virtual_channels(expander)[0].2);
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click("P0");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Run(Command::ShowVirtualChannel { shown: false, .. })
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(!lane_names(&app).iter().any(|n| n.contains(".P0")));
+        // A decoder that publishes nothing has no menu button.
+        let _ = app.update(Message::Run(Command::RemoveDecoder(expander)));
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(ui.find(label.as_str()).is_err());
+    }
+
     fn app_with_capture(name: &str) -> App {
         let dir = std::env::temp_dir().join(format!("la-app-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -4615,8 +4791,11 @@ mod tests {
         }));
         for language in [la_i18n::Language::En, la_i18n::Language::Uk] {
             let _ = app.update(Message::Run(Command::SetLanguage(language)));
-            let _ = app.update(Message::EditChannelName(0, 40.0));
-            assert_eq!(app.editing.as_ref().map(|e| e.channel), Some(0));
+            let _ = app.update(Message::EditChannelName(ChannelRef::Physical(0), 40.0));
+            assert_eq!(
+                app.editing.as_ref().map(|e| e.channel),
+                Some(ChannelRef::Physical(0))
+            );
             let mut ui = iced_test::Simulator::with_size(
                 crate::fonts::settings(),
                 iced::Size::new(800.0, 560.0),
@@ -5608,7 +5787,7 @@ mod tests {
     fn the_name_editor_accepts_with_enter_and_cancels_with_escape() {
         let _turn = render_turn();
         let mut app = app_with_capture("legend-name");
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput("Clock".to_owned()));
         let _ = app.update(Message::ChannelNameAccept);
         assert!(app.editing.is_none());
@@ -5625,12 +5804,12 @@ mod tests {
         };
         assert_eq!(name(&app), "Clock");
         // Cancelling keeps the old name.
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput("Other".to_owned()));
         let _ = app.update(Message::ChannelNameCancel);
         assert_eq!(name(&app), "Clock");
         // An empty text gives back the default name (the host decides).
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput(String::new()));
         let _ = app.update(Message::ChannelNameAccept);
         assert_eq!(name(&app), "");

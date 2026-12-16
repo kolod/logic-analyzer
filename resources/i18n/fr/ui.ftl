@@ -56,6 +56,8 @@ view-no-capture = Aucune capture pour le moment. Choisissez un appareil et appuy
 view-empty = La capture ne contient aucun échantillon.
 view-cannot-draw = Les signaux ne peuvent pas être dessinés.
 channel-default = Canal { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = virt
 dialog-unsaved-title = Capture non enregistrée
 dialog-unsaved-body = La capture n'a pas été enregistrée. Que souhaitez-vous en faire ?
 dialog-save = Enregistrer
@@ -501,6 +503,8 @@ decoder-generator-rate = Environ un octet sur autant est interrompu
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Annuler
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Canaux
 settings-decoder-memory = Limite de mémoire des résultats des décodeurs
 settings-decoder-memory-note = Partagée par tous les décodeurs. S'applique au prochain passage.
 
