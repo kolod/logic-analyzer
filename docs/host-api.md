@@ -364,6 +364,18 @@ byte (`decoder.unknown_decoder`, `decoder.options_skipped`); a section of a newe
 untouched with an information notice. `Unsaved` becomes `Dirty` when a setup changes, not when a pass
 finishes.
 
+Since 4.0 (`specs/027-virtual-channels`, R12, R17): only `DECO` 3 and `DANN` 2 are read. A `DECO` of
+version 1 or 2 (with its `DANN`) is dropped, never the file: the capture, `VIEW`, markers and `LAYT` open
+without decoders with the warning `session.decoders_dropped`, and the old sections are not written back.
+This holds for the temporary files of the tabs too, so no capture is lost. Records may come in any order:
+an instance is created when everything it reads from can be. Saved results are a cache: a block is used
+only when its `decoder_ver` is the current version of its decoder and the blocks of everything below it
+were used; the others decode again and one information notice `notice-results-outdated` names them
+(their identifier prefixes). An instance whose virtual channels are read always decodes again (the file
+does not hold the channels). Physical channel names a file holds that are no longer allowed (a dot, a
+name repeated ignoring case, or the default label of another unnamed channel) are cleared on opening;
+the first occurrence keeps its name, and one warning `notice-channel-names-cleared` names them.
+
 ## Text and localization
 
 `text` and `notice_text` go through `la-i18n` with the current language and the English fallback.

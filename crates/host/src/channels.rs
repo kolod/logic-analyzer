@@ -275,3 +275,52 @@ fn bus_line(prefix: &str, role: &str) -> Option<u8> {
     }
     digits.parse().ok()
 }
+
+/// The key two channel names are compared by: case is ignored (`CLK` and `clk` are one name).
+#[must_use]
+pub(crate) fn name_key(name: &str) -> String {
+    name.to_lowercase()
+}
+
+/// Clears the names of physical channels that this version does not allow, as an earlier one
+/// did (R12, R13): a name with a dot, a name that repeats one before it (ignoring case), and a
+/// name equal to the default label of another channel left unnamed. The first occurrence in
+/// channel order keeps its name; `0` and `1` are names like any other. Returns the names cleared,
+/// in channel order.
+pub(crate) fn clear_invalid_names(
+    presentation: &mut crate::presentation::Presentation,
+    default_label: &dyn Fn(u8) -> String,
+) -> Vec<String> {
+    let mut cleared: Vec<String> = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for style in &mut presentation.channels {
+        if style.name.is_empty() {
+            continue;
+        }
+        let key = name_key(&style.name);
+        if style.name.contains('.') || seen.contains(&key) {
+            cleared.push(std::mem::take(&mut style.name));
+        } else {
+            seen.push(key);
+        }
+    }
+    let unnamed: Vec<(u8, String)> = presentation
+        .channels
+        .iter()
+        .filter(|s| s.name.is_empty())
+        .map(|s| (s.index, name_key(&default_label(s.index))))
+        .collect();
+    for style in &mut presentation.channels {
+        if style.name.is_empty() {
+            continue;
+        }
+        let key = name_key(&style.name);
+        if unnamed
+            .iter()
+            .any(|(index, label)| *index != style.index && *label == key)
+        {
+            cleared.push(std::mem::take(&mut style.name));
+        }
+    }
+    cleared
+}

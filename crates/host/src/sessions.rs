@@ -520,6 +520,24 @@ impl Shell {
         for (channel, height) in heights {
             presentation.set_height(channel, height);
         }
+        // Names an earlier version allowed and this one does not are cleared, with one warning.
+        let cleared = crate::channels::clear_invalid_names(&mut presentation, &|index| {
+            self.localizer().message(
+                &la_i18n::Key::from_static("channel-default"),
+                &la_i18n::Args::new().uint("number", u64::from(index)),
+            )
+        });
+        if !cleared.is_empty() {
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-channel-names-cleared",
+                    text: Some(cleared.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            notices = true;
+        }
         let limits = window_limits(bounds.length, state.view_size.pixels);
         state.decoders.reset();
         state.capture = Some(view);
@@ -535,7 +553,7 @@ impl Shell {
         state.placement = None;
         state.snap_zoom = None;
         state.drag = None;
-        let (decoder_extras, decoder_notices) =
+        let (decoder_extras, decoder_notices, decoders_dropped) =
             self.apply_decoder_sections(state, deco_section, dann_section, bounds);
         // The heights of the lanes of the instances that were restored.
         for (instance, height) in decoder_heights {
@@ -545,8 +563,9 @@ impl Shell {
         }
         extras.extend(decoder_extras);
         notices |= decoder_notices;
-        // The shown virtual lanes, read against the instances DECO restored.
-        if let Some(section) = vlan_section {
+        // The shown virtual lanes, read against the instances DECO restored; with the decoders of
+        // an earlier version they go too, without a warning of their own.
+        if let Some(section) = vlan_section.filter(|_| !decoders_dropped) {
             notices |= self.apply_vlan_section(state, section, &mut extras);
         }
         state.session_extras = extras;

@@ -29,6 +29,7 @@ error-session-cancelled = Se canceló la operación. No se cambió nada.
 error-session-damaged = El archivo de sesión está dañado y no se puede abrir. Si tiene una copia de seguridad del archivo, ábrala en su lugar.
 error-session-inconsistent = El archivo de sesión contiene datos contradictorios y no se puede abrir. Si tiene una copia de seguridad del archivo, ábrala en su lugar.
 error-session-internal = El programa encontró un problema inesperado al procesar el archivo de sesión. Inténtelo de nuevo; si sigue ocurriendo, infórmelo adjuntando el archivo de registro.
+error-session-decoders_dropped = Los decodificadores de este archivo se configuraron con una versión anterior del programa y no se pueden leer, así que el archivo se abrió sin ellos. La captura, la vista y los marcadores se conservan. Vuelva a añadir los decodificadores si los necesita.
 error-session-invalid_input = No se puede usar el nombre o la ubicación del archivo. Elija otro nombre de archivo u otra carpeta.
 error-session-io_read = No se pudo leer el archivo de sesión. Compruebe que el archivo existe y que tiene permiso para abrirlo, y pruebe de nuevo.
 error-session-io_write = No se pudo guardar el archivo de sesión. Su archivo existente no se modificó. Compruebe que hay espacio libre en el disco y que puede escribir en la carpeta, o elija otra ubicación.

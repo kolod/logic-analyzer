@@ -333,7 +333,7 @@ fn a_damaged_deco_opens_with_a_warning_and_the_capture() {
     let path = dir.path().join("a.lasession");
     save(&mut shell, &path);
     let damaged = dir.path().join("damaged.lasession");
-    rewrite(&path, &damaged, vec![("DECO", vec![1, 200, 7, 7])]);
+    rewrite(&path, &damaged, vec![("DECO", vec![3, 200, 7, 7])]);
     let reopened = open(&dir, &damaged);
     assert!(reopened.state().capture.is_some());
     assert!(reopened.state().decoders.instances.is_empty());
@@ -361,7 +361,7 @@ fn a_damaged_dann_keeps_the_setup_and_the_decoders_run_again() {
     rewrite(
         &path,
         &damaged,
-        vec![("DECO", deco_payload), ("DANN", vec![1, 0, 3, 9, 9, 9])],
+        vec![("DECO", deco_payload), ("DANN", vec![2, 0, 3, 9, 9, 9])],
     );
     let mut reopened = open(&dir, &damaged);
     assert_eq!(setups(&reopened).len(), 3);

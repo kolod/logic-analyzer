@@ -52,6 +52,7 @@ error-session-damaged = The session file is damaged and cannot be opened. If you
 error-session-inconsistent = The session file contains data that does not make sense, so it cannot be opened. If you have a backup copy of the file, open that instead.
 # An internal problem while saving or opening a session.
 error-session-internal = The program hit an unexpected problem while handling the session file. Please try again; if it keeps happening, report it with the log file.
+error-session-decoders_dropped = The decoders in this file were set up by an earlier version of the program and cannot be read, so the file opened without them. Everything captured, the view and the markers are kept. Add the decoders again if you need them.
 # The file name, the folder or another input of a save is unusable.
 error-session-invalid_input = The file name or location cannot be used. Choose another file name or folder.
 # Reading the session file failed (missing, no permission, in use).

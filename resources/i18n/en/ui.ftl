@@ -710,6 +710,8 @@ notice-layout-newer = This file holds signal heights saved by a newer version of
 notice-virtual-lanes-newer = The virtual channels shown in this file come from a newer version and were not shown. They stay in the file as they are.
 notice-virtual-lanes-dropped = { $text } shown virtual channels belong to decoders or channels that are not in this file, so they are not shown.
 notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
+notice-channel-names-cleared = Some channel names of this file are no longer allowed (a name used twice, or one with a dot), so these channels show their default labels: { $text }. Rename them if you want.
+notice-results-outdated = The saved results of these decoders were made by an earlier version of them, so they are being decoded again: { $text }.
 settings-save-decoder-results = Save decoded results with the session
 settings-save-decoder-results-note = Makes the file larger. Without it the decoders run again when the file is opened.
 

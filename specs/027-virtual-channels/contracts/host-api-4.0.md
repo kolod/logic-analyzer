@@ -57,11 +57,12 @@ virtual lane has its own: `EditVirtualLane { channel: ChannelRef, edit: LaneEdit
 - Opening never refuses a file for these reasons; it opens and warns:
   - `session.decoders_dropped`: `DECO` 1 or 2, or `DANN` 1. The capture, view, markers and layout open without
     decoders.
-  - `session.channel_names_cleared`: physical channel names of `VIEW` that repeat (ignoring case, as for renaming) or
-    contain a dot are cleared, and the first occurrence keeps its name.
+  - `notice-channel-names-cleared` (a warning that names them): physical channel names of `VIEW` that repeat
+    (ignoring case, as for renaming), equal the default label of another unnamed channel, or contain a dot are
+    cleared, and the first occurrence keeps its name.
 - Saved results (`DANN`) are a cache: a block is used only when its decoder and every decoder below it have the
-  version they were saved with. The others are dropped, their instances decode again, and one information message
-  `session.results_outdated` names them.
+  version they were saved with. The others are dropped, their instances decode again, and one information notice
+  `notice-results-outdated` names them (their identifier prefixes).
 - A file that cannot be read at all is refused as before, and the current tab is kept as it was.
 - `VLAN` is read and written as [vlan-section.md](vlan-section.md) describes.
 
@@ -69,5 +70,6 @@ virtual lane has its own: `EditVirtualLane { channel: ChannelRef, edit: LaneEdit
 
 `decoder.virtual_channel_unknown`, `decoder.stack_cycle`, `decoder.bus_size`, `decoder.source_incomplete`,
 `decoder.source_removed`, `decoder.pick_not_a_channel`, `channel.name_taken`, `channel.name_has_dot`,
-`session.decoders_dropped` (warning), `session.channel_names_cleared` (warning), `session.results_outdated`
-(information).
+`session.decoders_dropped` (warning). The messages that must name channels or decoders are notices with their names
+as text, since the message of an error code carries no names: `notice-source-removed` (warning),
+`notice-channel-names-cleared` (warning), `notice-results-outdated` (information).

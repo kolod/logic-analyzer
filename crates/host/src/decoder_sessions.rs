@@ -142,14 +142,15 @@ impl Shell {
     }
 
     /// Restores the decoders of an opened session. Returns the sections that stay in the session
-    /// as they are (a newer version's) and whether notices were added.
+    /// as they are (a newer version's), whether notices were added, and whether the decoders of the
+    /// file were dropped as an earlier version's.
     pub(crate) fn apply_decoder_sections(
         &mut self,
         state: &mut State,
         deco_section: Option<&Section>,
         dann_section: Option<&Section>,
         bounds: Bounds,
-    ) -> (Vec<Section>, bool) {
+    ) -> (Vec<Section>, bool, bool) {
         self.clear_decoder_runtime();
         let mut keep: Vec<Section> = Vec::new();
         let mut notices = false;
@@ -157,7 +158,7 @@ impl Shell {
             report_into(state, Severity::Warning, error);
         };
         let Some(section) = deco_section else {
-            return (keep, notices);
+            return (keep, notices, false);
         };
         let context = deco::Context {
             registry: &self.decoders.registry,
@@ -178,23 +179,24 @@ impl Shell {
                     },
                     now_seconds(),
                 );
-                return (keep, true);
+                return (keep, true, false);
             }
             Err(Rejection::Invalid(why)) => {
                 warn(
                     state,
                     &la_decoders::error::section_invalid(format!("DECO: {}", why.0)),
                 );
-                return (keep, true);
+                return (keep, true, false);
             }
             Err(Rejection::TooOld) => {
-                // The decoders of an older version are dropped with their results; the capture
-                // opens as it is.
+                // The decoders of an earlier version are dropped with their results and are not
+                // written back; the capture, the view, the markers and the layout open as they are
+                // (FR-010, R12).
                 warn(
                     state,
-                    &la_decoders::error::section_invalid("DECO: an older version"),
+                    &la_session::error::decoders_dropped("DECO of an earlier version"),
                 );
-                return (keep, true);
+                return (keep, true, true);
             }
         };
         state.decoders.next_ordinals = decoded.next_ordinals;
@@ -209,19 +211,34 @@ impl Shell {
             warn(state, &error);
         }
         let records: Vec<Record> = decoded.records;
+        // The records that can be created: known, and reading only from others that can be. The
+        // order of the records does not matter (a reader may come before its source).
+        let mut usable: Vec<u32> = records
+            .iter()
+            .filter(|r| r.parsed.is_some())
+            .map(|r| r.id)
+            .collect();
+        loop {
+            let before = usable.len();
+            let snapshot = usable.clone();
+            usable.retain(|id| {
+                records
+                    .iter()
+                    .find(|r| r.id == *id)
+                    .and_then(|r| r.parsed.as_ref())
+                    .is_some_and(|p| p.setup.below().iter().all(|b| snapshot.contains(b)))
+            });
+            if usable.len() == before {
+                break;
+            }
+        }
         let mut created: Vec<u32> = Vec::new();
         let mut unknown_reported = false;
         let mut skipped_reported = false;
         let mut all_ids: Vec<u32> = Vec::new();
         for (position, record) in records.into_iter().enumerate() {
             all_ids.push(record.id);
-            let usable = record.parsed.filter(|parsed| {
-                parsed
-                    .setup
-                    .below()
-                    .iter()
-                    .all(|below| created.contains(below))
-            });
+            let usable = record.parsed.filter(|_| usable.contains(&record.id));
             let Some(parsed) = usable else {
                 if !unknown_reported {
                     unknown_reported = true;
@@ -318,6 +335,6 @@ impl Shell {
         if !loading {
             self.start_idle_instances(state, &[]);
         }
-        (keep, notices)
+        (keep, notices, false)
     }
 }

@@ -29,6 +29,7 @@ error-session-cancelled = L'opération a été annulée. Rien n'a été modifié
 error-session-damaged = Le fichier de session est endommagé et ne peut pas être ouvert. Si vous avez une copie de sauvegarde du fichier, ouvrez-la à la place.
 error-session-inconsistent = Le fichier de session contient des données incohérentes et ne peut pas être ouvert. Si vous avez une copie de sauvegarde du fichier, ouvrez-la à la place.
 error-session-internal = Le programme a rencontré un problème inattendu lors du traitement du fichier de session. Veuillez réessayer ; si le problème persiste, signalez-le avec le fichier journal.
+error-session-decoders_dropped = Les décodeurs de ce fichier ont été configurés par une version antérieure du programme et ne peuvent pas être lus, le fichier s'est donc ouvert sans eux. La capture, la vue et les marqueurs sont conservés. Ajoutez de nouveau les décodeurs si vous en avez besoin.
 error-session-invalid_input = Le nom ou l'emplacement du fichier ne peut pas être utilisé. Choisissez un autre nom de fichier ou un autre dossier.
 error-session-io_read = Le fichier de session n'a pas pu être lu. Vérifiez que le fichier existe et que vous avez le droit de l'ouvrir, puis réessayez.
 error-session-io_write = Le fichier de session n'a pas pu être enregistré. Votre fichier existant n'a pas été modifié. Vérifiez qu'il reste de l'espace disque et que vous pouvez écrire dans le dossier, ou choisissez un autre emplacement.

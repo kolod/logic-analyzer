@@ -34,6 +34,8 @@ pub const CANCELLED: &str = "session.cancelled";
 pub const WORKER_FAILED: &str = "session.worker_failed";
 /// A state that cannot be reached from external input; indicates a bug.
 pub const INTERNAL: &str = "session.internal";
+/// The decoders of the file were saved by an earlier version and are not read; the rest opens.
+pub const DECODERS_DROPPED: &str = "session.decoders_dropped";
 
 pub(crate) fn not_a_session(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::Corrupt, NOT_A_SESSION, detail)
@@ -113,6 +115,12 @@ pub(crate) fn worker_failed(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::Internal, WORKER_FAILED, detail)
 }
 
+/// The decoder sections of an opened file are of an earlier version: the capture, the view, the
+/// markers and the layout open without decoders (a warning of the host, never a refusal).
+pub fn decoders_dropped(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, DECODERS_DROPPED, detail)
+}
+
 pub(crate) fn internal(what: &str) -> Error {
     Error::new(
         ErrorKind::Internal,
@@ -145,6 +153,7 @@ mod tests {
             (cancelled(), CANCELLED),
             (worker_failed("x"), WORKER_FAILED),
             (internal("x"), INTERNAL),
+            (decoders_dropped("x"), DECODERS_DROPPED),
         ];
         let mut seen = HashSet::new();
         for (error, code) in cases {

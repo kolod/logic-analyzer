@@ -1987,6 +1987,8 @@ impl Shell {
 /// One instance's results as they come back from the worker that rebuilt them.
 pub(crate) struct LoadedBlock {
     instance: u32,
+    /// The version of the decoder that made the results.
+    decoder_version: u16,
     results: Results,
     stream: ItemStream,
     covered: u64,
@@ -2002,6 +2004,8 @@ pub(crate) enum LoadOutcome {
     Invalid(&'static str),
     /// The results do not fit the memory limit.
     TooBig,
+    /// The section is of an earlier version: every instance decodes again.
+    Outdated,
 }
 
 impl Shell {
@@ -2028,9 +2032,7 @@ impl Shell {
                 Err(la_decoders::persist::Rejection::Newer) => {
                     LoadOutcome::Invalid("newer version")
                 }
-                Err(la_decoders::persist::Rejection::TooOld) => {
-                    LoadOutcome::Invalid("an older version")
-                }
+                Err(la_decoders::persist::Rejection::TooOld) => LoadOutcome::Outdated,
                 Ok(blocks) => {
                     let mut loaded = Vec::new();
                     let mut too_big = false;
@@ -2043,6 +2045,7 @@ impl Shell {
                                     .fold(results.lane.len(), |n, s| n.saturating_add(s.len()));
                                 loaded.push(LoadedBlock {
                                     instance: block.instance,
+                                    decoder_version: block.decoder_version,
                                     results,
                                     stream,
                                     covered: block.covered,
@@ -2081,9 +2084,41 @@ impl Shell {
         self.decoders.loading = None;
         let mut changes = Changes::DECODERS;
         let mut loaded_ids = Vec::new();
+        let mut outdated: Vec<u32> = Vec::new();
         match outcome {
             LoadOutcome::Loaded(blocks) => {
+                // A block is a cache entry (R17): it is used only when its decoder has the version
+                // that made it and the blocks of everything below it were used too.
+                let setups: Vec<Setup> = state
+                    .decoders
+                    .instances
+                    .iter()
+                    .map(|i| i.setup.clone())
+                    .collect();
+                let mut accepted: Vec<u32> = Vec::new();
+                for id in stack_order(&setups) {
+                    let Some(block) = blocks.iter().find(|b| b.instance == id) else {
+                        continue;
+                    };
+                    let Some(setup) = setups.iter().find(|s| s.instance == id) else {
+                        continue;
+                    };
+                    let current = self
+                        .decoders
+                        .registry
+                        .get(&setup.decoder)
+                        .map(|d| d.version);
+                    let below = setup.below().iter().all(|b| accepted.contains(b));
+                    if current == Some(block.decoder_version) && below {
+                        accepted.push(id);
+                    } else {
+                        outdated.push(id);
+                    }
+                }
                 for block in blocks {
+                    if !accepted.contains(&block.instance) {
+                        continue;
+                    }
                     // Something the user did meanwhile (a new pass) wins over saved results. An
                     // instance whose virtual channels others read decodes again: the file does not
                     // hold the channels.
@@ -2125,6 +2160,27 @@ impl Shell {
                 report_into(state, Severity::Warning, &error);
                 changes.insert(Changes::NOTICES);
             }
+            LoadOutcome::Outdated => {
+                outdated = state.decoders.instances.iter().map(|i| i.id).collect();
+            }
+        }
+        if !outdated.is_empty() {
+            let names: Vec<String> = state
+                .decoders
+                .instances
+                .iter()
+                .filter(|i| outdated.contains(&i.id))
+                .map(InstanceView::identifier_prefix)
+                .collect();
+            state.notices.add(
+                Severity::Info,
+                NoticeContent::Info {
+                    key: "notice-results-outdated",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
         }
         self.start_idle_instances(state, &loaded_ids);
         changes

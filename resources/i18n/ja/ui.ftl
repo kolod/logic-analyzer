@@ -521,6 +521,8 @@ notice-layout-newer = このファイルには、新しいバージョンのア�
 notice-virtual-lanes-newer = このファイルで表示していた仮想チャンネルは新しいバージョンで保存されたため、表示しません。ファイルにはそのまま残ります。
 notice-virtual-lanes-dropped = このファイルにないデコーダーまたはチャンネルの仮想チャンネル: { $text } 個。表示しません。
 notice-source-removed = { $text } が削除されました。そのチャンネルを読み取っていたデコーダーの役割は空になりました。別のチャンネルを選んでください。
+notice-channel-names-cleared = このファイルの一部のチャンネル名は使えなくなったため（重複した名前、またはドットを含む名前）、次のチャンネルは既定のラベルで表示されます：{ $text }。必要に応じて名前を付け直してください。
+notice-results-outdated = 次のデコーダーの保存済み結果は以前のバージョンで作成されたため、再度デコードしています：{ $text }。
 settings-save-decoder-results = デコード結果をセッションと一緒に保存する
 settings-save-decoder-results-note = ファイルが大きくなります。保存しない場合は、ファイルを開くときにデコーダーが再実行されます。
 

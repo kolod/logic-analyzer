@@ -521,6 +521,8 @@ notice-layout-newer = Diese Datei enthält Signalhöhen, die von einer neueren V
 notice-virtual-lanes-newer = Die in dieser Datei gezeigten virtuellen Kanäle stammen aus einer neueren Version und werden nicht gezeigt. Sie bleiben unverändert in der Datei.
 notice-virtual-lanes-dropped = Gezeigte virtuelle Kanäle, deren Decoder oder Kanal in dieser Datei fehlt: { $text }. Sie werden nicht gezeigt.
 notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
+notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
+notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.
 settings-save-decoder-results = Decodierte Ergebnisse mit der Sitzung speichern
 settings-save-decoder-results-note = Die Datei wird größer. Ohne dies laufen die Decoder beim Öffnen der Datei erneut.
 

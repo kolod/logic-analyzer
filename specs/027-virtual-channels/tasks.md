@@ -379,7 +379,7 @@ scenario 3.
   - a new instance after a deletion gets the next ordinal, not the freed one.
 - [X] T050 [US6] Implement the removal rule (unassign, not cascade, for virtual references; cascade stays for item
   sources), the single-writer rule and the reasons in `crates/host/src/decoders.rs`. Make T049 pass.
-- [ ] T051 [P] [US6] Write failing tests in `crates/host/tests/virtual_sessions.rs` (FR-010, R12):
+- [X] T051 [P] [US6] Write failing tests in `crates/host/tests/virtual_sessions.rs` (FR-010, R12):
   - a file with `DECO` 2 (and one with `DANN` 1) opens with its capture, `VIEW`, markers and `LAYT`, with no decoder
     instances and the warning `session.decoders_dropped`; saving it again writes no `DECO` 2 / `DANN` 1;
   - a temporary tab file (026) of the previous version with an unsaved capture and decoders is restored at start with
@@ -398,7 +398,7 @@ scenario 3.
     - the `decoder_ver` of the I2C block lowered in the file: the results of I2C, the expander and SPI are all
       dropped and decoded again, the setups are kept, and one `session.results_outdated` names them;
     - only the SPI block outdated: I2C and the expander keep their results, SPI decodes again.
-- [ ] T052 [US6] Implement dropping old decoder sections, clearing invalid names, and accepting `DANN` blocks only
+- [X] T052 [US6] Implement dropping old decoder sections, clearing invalid names, and accepting `DANN` blocks only
   by the version rule of R17 (transitively through `Setup::below()`), in `crates/host/src/sessions.rs`
   and `crates/host/src/decoder_sessions.rs` (also on the restore path of the tabs' temporary files), with localized
   warnings, and make T051 pass.

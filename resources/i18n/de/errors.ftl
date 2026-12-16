@@ -29,6 +29,7 @@ error-session-cancelled = Der Vorgang wurde abgebrochen. Es wurde nichts geände
 error-session-damaged = Die Sitzungsdatei ist beschädigt und kann nicht geöffnet werden. Wenn Sie eine Sicherungskopie der Datei haben, öffnen Sie stattdessen diese.
 error-session-inconsistent = Die Sitzungsdatei enthält widersprüchliche Daten und kann nicht geöffnet werden. Wenn Sie eine Sicherungskopie der Datei haben, öffnen Sie stattdessen diese.
 error-session-internal = Beim Verarbeiten der Sitzungsdatei ist im Programm ein unerwartetes Problem aufgetreten. Bitte versuchen Sie es erneut; wenn es weiterhin passiert, melden Sie es mit der Protokolldatei.
+error-session-decoders_dropped = Die Decoder in dieser Datei wurden mit einer früheren Programmversion eingerichtet und können nicht gelesen werden, deshalb wurde die Datei ohne sie geöffnet. Die Aufzeichnung, die Ansicht und die Markierungen bleiben erhalten. Fügen Sie die Decoder bei Bedarf erneut hinzu.
 error-session-invalid_input = Der Dateiname oder der Speicherort kann nicht verwendet werden. Wählen Sie einen anderen Dateinamen oder Ordner.
 error-session-io_read = Die Sitzungsdatei konnte nicht gelesen werden. Prüfen Sie, ob die Datei existiert und ob Sie sie öffnen dürfen, und versuchen Sie es dann erneut.
 error-session-io_write = Die Sitzungsdatei konnte nicht gespeichert werden. Ihre vorhandene Datei wurde nicht verändert. Prüfen Sie, ob genügend Speicherplatz frei ist und ob Sie in den Ordner schreiben dürfen, oder wählen Sie einen anderen Speicherort.
