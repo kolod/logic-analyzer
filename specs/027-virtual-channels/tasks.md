@@ -370,14 +370,14 @@ their decoders and with invalid names cleared; only unreadable files are refused
 **Independent Test**: the chain I2C → expander → SPI under every change of quickstart scenario 2, steps 11–16, and
 scenario 3.
 
-- [ ] T049 [P] [US6] Write failing tests in `crates/host/tests/virtual_channels.rs`:
+- [X] T049 [P] [US6] Write failing tests in `crates/host/tests/virtual_channels.rs`:
   - removing a source unassigns the roles that read it, makes the setup incomplete with `decoder.source_removed`
     naming it, and clears its results;
   - changing the expander's address re-decodes the SPI decoder;
   - a failing source (fault-injection decoder of `testing.rs`) ends its reader `Cut` with the reason shown;
   - one expander read by two decoders is decoded once (one job);
   - a new instance after a deletion gets the next ordinal, not the freed one.
-- [ ] T050 [US6] Implement the removal rule (unassign, not cascade, for virtual references; cascade stays for item
+- [X] T050 [US6] Implement the removal rule (unassign, not cascade, for virtual references; cascade stays for item
   sources), the single-writer rule and the reasons in `crates/host/src/decoders.rs`. Make T049 pass.
 - [ ] T051 [P] [US6] Write failing tests in `crates/host/tests/virtual_sessions.rs` (FR-010, R12):
   - a file with `DECO` 2 (and one with `DANN` 1) opens with its capture, `VIEW`, markers and `LAYT`, with no decoder

@@ -91,6 +91,7 @@ error-decoder-options_skipped = Einige gespeicherte Decoder-Optionen wurden nich
 error-decoder-virtual_channel_unknown = Diesen virtuellen Kanal gibt es nicht: Sein Decoder wurde entfernt oder stellt ihn nicht mehr bereit, deshalb wurde nichts geändert. Wählen Sie einen anderen Kanal.
 error-decoder-bus_size = Die Leitungen dieses Busses müssen der Reihe nach ab der ersten gewählt werden, bis zur Anzahl, die der Decoder erlaubt, deshalb wurde nichts geändert. Wählen Sie die nächste Leitung oder entfernen Sie die letzte.
 error-decoder-source_incomplete = Der Decoder, dessen Kanäle dieser liest, hat vorzeitig aufgehört, deshalb enden die Ergebnisse dort, wo seine Kanäle enden. Prüfen Sie diesen Decoder und starten Sie ihn dann erneut, um den Rest zu dekodieren.
+error-decoder-source_removed = Der Decoder, dessen Kanäle dieser las, wurde entfernt, deshalb sind diese Rollen jetzt leer und die Ergebnisse wurden gelöscht. Wählen Sie andere Kanäle, um erneut zu dekodieren.
 
 ### WeAct LogicAnalyzer
 

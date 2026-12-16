@@ -44,9 +44,11 @@ pub const VIRTUAL_CHANNEL_UNKNOWN: &str = "decoder.virtual_channel_unknown";
 pub const BUS_SIZE: &str = "decoder.bus_size";
 /// An instance whose channels a decoder reads ended cut or failed: the results end there.
 pub const SOURCE_INCOMPLETE: &str = "decoder.source_incomplete";
+/// The instance whose channels a role read was removed: the role is unassigned.
+pub const SOURCE_REMOVED: &str = "decoder.source_removed";
 
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 18] = [
+pub const ALL_CODES: [&str; 19] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -65,6 +67,7 @@ pub const ALL_CODES: [&str; 18] = [
     VIRTUAL_CHANNEL_UNKNOWN,
     BUS_SIZE,
     SOURCE_INCOMPLETE,
+    SOURCE_REMOVED,
 ];
 
 macro_rules! constructor {
@@ -208,4 +211,10 @@ constructor!(
     source_incomplete,
     Resource,
     SOURCE_INCOMPLETE
+);
+constructor!(
+    /// The instance whose channels a role read was removed.
+    source_removed,
+    InvalidInput,
+    SOURCE_REMOVED
 );

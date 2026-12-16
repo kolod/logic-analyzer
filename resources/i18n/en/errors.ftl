@@ -148,6 +148,7 @@ error-decoder-options_skipped = Some saved decoder options were not understood a
 error-decoder-virtual_channel_unknown = That virtual channel does not exist: its decoder was removed or no longer publishes it, so nothing was changed. Choose another channel.
 error-decoder-bus_size = The lines of that bus must be chosen in order, from the first, up to the number the decoder allows, so nothing was changed. Choose the next line or remove the last one.
 error-decoder-source_incomplete = The decoder whose channels this one reads stopped early, so the results end where its channels end. Check that decoder, then start it again to decode the rest.
+error-decoder-source_removed = The decoder whose channels this one read was removed, so those roles are now empty and the results were cleared. Choose other channels for them to decode again.
 
 ### WeAct LogicAnalyzer
 

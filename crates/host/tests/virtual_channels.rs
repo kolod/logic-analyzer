@@ -739,3 +739,148 @@ fn nothing_snaps_to_a_channel_that_is_not_known() {
     assert_eq!(resolved.snapped, None);
     assert_eq!(resolved.position, first + 2);
 }
+
+// ---- Keeping the chain consistent (spec 027, US6, T049) ------------------------------------
+
+use la_decoders::setup::Value;
+use la_decoders::testing::COPY_FAILS;
+use la_host::notices::NoticeContent;
+
+/// I2C → expander → SPI reading P0 (clock) and P1 (data), all decoded: (shell, expander, spi).
+fn decoded_chain(dir: &TempDir) -> (Shell, u32, u32) {
+    let (mut shell, _, expander) = decoded_expander(dir);
+    let spi = add(&mut shell, "spi");
+    assign(&mut shell, spi, "clk", virt(expander, 0));
+    assign(&mut shell, spi, "mosi", virt(expander, 1));
+    settle(&mut shell);
+    (shell, expander, spi)
+}
+
+fn instance(shell: &Shell, id: u32) -> la_host::decoders::InstanceView {
+    shell.state().decoders.instance(id).unwrap().clone()
+}
+
+#[test]
+fn removing_a_source_unassigns_its_readers_and_says_which_source_went() {
+    let dir = TempDir::new("chain-remove");
+    let (mut shell, expander, spi) = decoded_chain(&dir);
+    assert_eq!(instance(&shell, spi).state, InstanceState::Finished);
+    // Nothing reads the expander's items: it goes at once, without a question, and SPI stays.
+    done(&mut shell, Command::RemoveDecoder(expander));
+    assert!(shell.state().pending_decision.is_none());
+    assert!(shell.state().decoders.instance(expander).is_none());
+    let reader = instance(&shell, spi);
+    assert!(!reader.setup.channels.contains_key("clk"));
+    assert!(!reader.setup.channels.contains_key("mosi"));
+    assert!(!reader.ready);
+    assert_eq!(reader.fault, Some(la_decoders::error::SOURCE_REMOVED));
+    assert_eq!(reader.annotations, 0, "its results are cleared");
+    let named: Vec<String> = shell
+        .state()
+        .notices
+        .iter()
+        .filter_map(|n| match &n.content {
+            NoticeContent::Info {
+                key: "notice-source-removed",
+                text,
+            } => text.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(named[0].contains("pcf8574_1"), "{named:?}");
+    // Assigning again decodes again and the reason goes.
+    let i2c = shell.state().decoders.instances[0].id;
+    assign(&mut shell, spi, "clk", ChannelRef::Physical(0));
+    assign(&mut shell, spi, "mosi", ChannelRef::Physical(1));
+    settle(&mut shell);
+    let reader = instance(&shell, spi);
+    assert_eq!(reader.fault, None);
+    assert_eq!(reader.state, InstanceState::Finished);
+    assert!(shell.state().decoders.instance(i2c).is_some());
+}
+
+#[test]
+fn removing_an_item_source_still_removes_what_is_stacked_on_it_and_unassigns_the_rest() {
+    let dir = TempDir::new("chain-remove-items");
+    let (mut shell, expander, spi) = decoded_chain(&dir);
+    let i2c = shell.state().decoders.instances[0].id;
+    // The expander reads I2C's items: removing I2C asks first, then removes both.
+    let outcome = shell.apply(Command::RemoveDecoder(i2c));
+    assert!(matches!(outcome, Outcome::NeedsDecision(_)), "{outcome:?}");
+    done(&mut shell, Command::Decide(la_host::Decision::Discard));
+    assert!(shell.state().decoders.instance(i2c).is_none());
+    assert!(shell.state().decoders.instance(expander).is_none());
+    let reader = instance(&shell, spi);
+    assert!(reader.setup.channels.is_empty());
+    assert_eq!(reader.fault, Some(la_decoders::error::SOURCE_REMOVED));
+}
+
+#[test]
+fn changing_the_expander_address_decodes_the_reader_again() {
+    let dir = TempDir::new("chain-address");
+    let (mut shell, expander, spi) = decoded_chain(&dir);
+    done(
+        &mut shell,
+        Command::SetDecoderOption {
+            id: expander,
+            option: "address".into(),
+            value: Value::Integer(5),
+        },
+    );
+    let reader = instance(&shell, spi);
+    assert_ne!(reader.state, InstanceState::Finished, "{reader:?}");
+    settle(&mut shell);
+    assert_eq!(instance(&shell, spi).state, InstanceState::Finished);
+    assert_eq!(instance(&shell, expander).state, InstanceState::Finished);
+}
+
+#[test]
+fn a_failing_source_cuts_its_reader_with_the_reason() {
+    let dir = TempDir::new("chain-fails");
+    let mut shell = shell(&dir);
+    shell.set_decoder_chunk_limits(la_decoders::run::ChunkLimits {
+        max_edges: 50,
+        max_span: 500,
+    });
+    let source = add(&mut shell, COPY_FAILS.id);
+    assign(&mut shell, source, "in", ChannelRef::Physical(0));
+    let reader = add(&mut shell, COPY.id);
+    assign(&mut shell, reader, "in", virt(source, 0));
+    settle(&mut shell);
+    assert_eq!(instance(&shell, source).state, InstanceState::Failed);
+    let cut = instance(&shell, reader);
+    assert!(cut.incomplete, "{cut:?}");
+    assert_eq!(cut.fault, Some(la_decoders::error::SOURCE_INCOMPLETE));
+}
+
+#[test]
+fn an_expander_read_by_two_decoders_is_decoded_once() {
+    let dir = TempDir::new("chain-two-readers");
+    let (mut shell, expander, first) = decoded_chain(&dir);
+    let covered = instance(&shell, expander).covered;
+    let second = add(&mut shell, "spi");
+    assign(&mut shell, second, "clk", virt(expander, 0));
+    assign(&mut shell, second, "mosi", virt(expander, 1));
+    // The expander is not decoded again for its new reader.
+    let source = instance(&shell, expander);
+    assert_eq!(source.state, InstanceState::Finished);
+    assert_eq!(source.covered, covered);
+    settle(&mut shell);
+    assert_eq!(instance(&shell, expander).state, InstanceState::Finished);
+    let (a, b) = (instance(&shell, first), instance(&shell, second));
+    assert_eq!(b.state, InstanceState::Finished);
+    assert_eq!(a.annotations, b.annotations);
+}
+
+#[test]
+fn a_new_instance_after_a_deletion_gets_the_next_ordinal() {
+    let dir = TempDir::new("chain-ordinals");
+    let mut shell = shell(&dir);
+    let _first = add(&mut shell, "pcf8574");
+    let second = add(&mut shell, "pcf8574");
+    assert_eq!(instance(&shell, second).identifier_prefix(), "pcf8574_2");
+    done(&mut shell, Command::RemoveDecoder(second));
+    let third = add(&mut shell, "pcf8574");
+    assert_eq!(instance(&shell, third).identifier_prefix(), "pcf8574_3");
+}

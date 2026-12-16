@@ -19,7 +19,7 @@ use la_decoders::run::{
     Outcome, Results,
 };
 use la_decoders::setup::{MAX_INSTANCES, MAX_STACK_DEPTH, Setup, Source};
-use la_decoders::stack::{ItemStream, dependants, stack_order};
+use la_decoders::stack::{ItemStream, stack_order};
 use la_decoders::store::{
     Budget, DEFAULT_MAX_ANNOTATIONS, DEFAULT_MEMORY_LIMIT, Full, Limits as StoreLimits,
 };
@@ -27,6 +27,7 @@ use la_i18n::{Args, Key, Localizer};
 
 use crate::command::{AnnotationTarget, Changes};
 use crate::graveyard::ResultsMap;
+use crate::notices::NoticeContent;
 use crate::notices::Severity;
 use crate::plan::{LanePlan, OverlayPlan};
 use crate::sanitize::{MAX_NAME_CHARS, sanitize_text};
@@ -941,19 +942,34 @@ impl Shell {
     }
 
     /// Removes an instance and every instance stacked on it, after the user agreed.
+    /// Removes `id` and the instances that read its items, directly or through others (they cannot
+    /// run without it). Roles that read the virtual channels of a removed instance are unassigned
+    /// instead (FR-014): their setups become incomplete with `decoder.source_removed`, their results
+    /// are cleared, and one notice names the removed sources.
     pub(crate) fn remove_with_dependants(
         &mut self,
         state: &mut State,
         id: u32,
     ) -> Result<Executed, Reject> {
+        if state.decoders.instance(id).is_none() {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
         let setups: Vec<Setup> = state
             .decoders
             .instances
             .iter()
             .map(|i| i.setup.clone())
             .collect();
-        let mut doomed = dependants(&setups, id);
+        let mut doomed = item_dependants(&setups, id);
         doomed.push(id);
+        // The prefixes of the removed instances, for the notice.
+        let prefixes: BTreeMap<u32, String> = state
+            .decoders
+            .instances
+            .iter()
+            .filter(|i| doomed.contains(&i.id))
+            .map(|i| (i.id, i.identifier_prefix()))
+            .collect();
         for gone in doomed.iter().rev() {
             if let Some(job) = self.decoders.jobs.remove(gone) {
                 job.cancel();
@@ -975,8 +991,55 @@ impl Shell {
             state.decoders.selection = None;
         }
         state.decoders.refusal = None;
+        let mut changes = Changes::DECODERS;
+        // The roles that read a channel of a removed instance are left empty.
+        let mut sources: Vec<u32> = Vec::new();
+        let mut readers: Vec<u32> = Vec::new();
+        for instance in &mut state.decoders.instances {
+            let before = instance.setup.channels.len();
+            instance
+                .setup
+                .channels
+                .retain(|_, channel| match channel.instance() {
+                    Some(source) if doomed.contains(&source) => {
+                        if !sources.contains(&source) {
+                            sources.push(source);
+                        }
+                        false
+                    }
+                    _ => true,
+                });
+            if instance.setup.channels.len() != before {
+                readers.push(instance.id);
+            }
+        }
+        for reader in &readers {
+            // Not ready any more: the pass stops, the results go, and what reads this one starts
+            // again; then the reason is set, after the pass has cleared it.
+            self.start_pass_keeping(state, *reader, false);
+            if let Some(view) = state.decoders.instance_mut(*reader) {
+                view.fault = Some(la_decoders::error::SOURCE_REMOVED);
+                view.incomplete = true;
+            }
+        }
+        if !sources.is_empty() {
+            sources.sort_unstable();
+            let names: Vec<&str> = sources
+                .iter()
+                .filter_map(|s| prefixes.get(s).map(String::as_str))
+                .collect();
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-source-removed",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
+        }
         mark_dirty(state);
-        Ok(Executed::Changed(Changes::DECODERS))
+        Ok(Executed::Changed(changes))
     }
 
     /// What the instance could read from: the capture (for a decoder that reads signals) or an
@@ -1155,35 +1218,6 @@ impl Shell {
         if changes_results || current.state == InstanceState::Waiting {
             self.start_pass_keeping(state, id, true);
         }
-        Ok(Executed::Changed(Changes::DECODERS))
-    }
-
-    pub(crate) fn remove_decoder(
-        &mut self,
-        state: &mut State,
-        id: u32,
-    ) -> Result<Executed, Reject> {
-        if state.decoders.instance(id).is_none() {
-            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
-        }
-        if let Some(job) = self.decoders.jobs.remove(&id) {
-            job.cancel();
-        }
-        self.decoders.results.remove(&id);
-        self.decoders.streams.remove(&id);
-        self.decoders.channels.remove(&id);
-        state.decoders.instances.retain(|i| i.id != id);
-        state.presentation.forget_decoder(id);
-        if state
-            .decoders
-            .selection
-            .as_ref()
-            .is_some_and(|s| s.instance == id)
-        {
-            state.decoders.selection = None;
-        }
-        state.decoders.refusal = None;
-        mark_dirty(state);
         Ok(Executed::Changed(Changes::DECODERS))
     }
 
@@ -1423,6 +1457,8 @@ impl Shell {
             });
             let (incomplete, refused) =
                 stored.map_or((false, 0), |r| (r.coverage.incomplete, r.coverage.refused));
+            // Results cut short by a source (FR-013) say why, unless the pass failed itself.
+            let reason = stored.and_then(|r| r.incomplete_reason);
             if let Some(view) = state.decoders.instance_mut(id) {
                 let before = view.clone();
                 view.state = new_state;
@@ -1437,6 +1473,9 @@ impl Shell {
                     || new_state == InstanceState::Failed;
                 if fault.is_some() {
                     view.fault = fault;
+                } else if finished && reason.is_some() {
+                    view.fault = reason;
+                    view.incomplete = true;
                 }
                 if *view != before {
                     changes.insert(Changes::DECODERS);
@@ -2109,4 +2148,24 @@ impl Shell {
             }
         }
     }
+}
+
+/// The instances that read the items of `id`, directly or through the items of others (not `id`
+/// itself). Reading a virtual channel of `id` does not count: such a role is unassigned when `id`
+/// goes, not removed with it.
+#[must_use]
+pub(crate) fn item_dependants(setups: &[Setup], id: u32) -> Vec<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let mut frontier = vec![id];
+    while let Some(current) = frontier.pop() {
+        for setup in setups {
+            let reads = setup.source == Source::Instance(current)
+                || setup.inputs.values().any(|below| *below == current);
+            if reads && setup.instance != id && !found.contains(&setup.instance) {
+                found.push(setup.instance);
+                frontier.push(setup.instance);
+            }
+        }
+    }
+    found
 }

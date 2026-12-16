@@ -520,6 +520,7 @@ notice-decoders-newer = Este archivo tiene decodificadores de una versión más 
 notice-layout-newer = Este archivo contiene alturas de señales guardadas por una versión más reciente de la aplicación. Se conservan tal cual y no se muestran; la captura se abre con alturas automáticas.
 notice-virtual-lanes-newer = Los canales virtuales mostrados en este archivo proceden de una versión más reciente y no se muestran. Se conservan tal cual en el archivo.
 notice-virtual-lanes-dropped = Canales virtuales mostrados cuyo decodificador o canal no está en este archivo: { $text }. No se muestran.
+notice-source-removed = Se quitó { $text }: los decodificadores que leían sus canales tienen ahora esos roles vacíos. Elija otros canales para ellos.
 settings-save-decoder-results = Guardar los resultados decodificados con la sesión
 settings-save-decoder-results-note = El archivo es más grande. Sin esto, los decodificadores se ejecutan de nuevo al abrir el archivo.
 

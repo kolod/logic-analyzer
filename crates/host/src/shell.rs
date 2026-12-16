@@ -1072,12 +1072,13 @@ impl Shell {
                     .map(|i| i.setup.clone())
                     .collect();
                 if state.decoders.instance(id).is_some()
-                    && !la_decoders::stack::dependants(&setups, id).is_empty()
+                    && !crate::decoders::item_dependants(&setups, id).is_empty()
                 {
-                    // Others read from it: ask first. The capture is not touched.
+                    // Others read its items and go with it: ask first. The capture is not
+                    // touched. Readers of its channels only are unassigned, without a question.
                     return Ok(Executed::Needs(Guarded::RemoveDecoder(id)));
                 }
-                self.remove_decoder(state, id)
+                self.remove_with_dependants(state, id)
             }
             Command::StackDecoder { id, source } => {
                 self.edit_decoder(state, id, |setup| setup.source = source)

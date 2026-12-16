@@ -709,6 +709,7 @@ notice-decoders-newer = This file has decoders from a newer version of the appli
 notice-layout-newer = This file holds signal heights saved by a newer version of the application. They are kept as they are and not shown; the capture opens with automatic heights.
 notice-virtual-lanes-newer = The virtual channels shown in this file come from a newer version and were not shown. They stay in the file as they are.
 notice-virtual-lanes-dropped = { $text } shown virtual channels belong to decoders or channels that are not in this file, so they are not shown.
+notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
 settings-save-decoder-results = Save decoded results with the session
 settings-save-decoder-results-note = Makes the file larger. Without it the decoders run again when the file is opened.
 

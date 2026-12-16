@@ -423,6 +423,14 @@ pub static COPY: Descriptor = Descriptor {
     ..descriptor("test.copy")
 };
 
+/// Like [`COPY`], but its pass returns an error at chunk [`FAULT_AT_CHUNK`]: a source of
+/// virtual channels that fails.
+pub static COPY_FAILS: Descriptor = Descriptor {
+    signals: &COPY_SIGNALS,
+    virtual_channels: &COPY_CHANNELS,
+    ..descriptor("test.copy_fails")
+};
+
 static BUS_D: [crate::descriptor::Bus; 1] = [crate::descriptor::Bus {
     prefix: "d",
     label: "decoder-sample-clocked-bits-signal-clock",
@@ -437,9 +445,13 @@ pub static BUS_VALUE: Descriptor = Descriptor {
     ..descriptor("test.bus_value")
 };
 
-/// The pass of [`COPY`].
+/// The pass of [`COPY`] and of [`COPY_FAILS`].
 struct Copier {
     started: bool,
+    /// The chunks seen so far.
+    chunks: u64,
+    /// The chunk at which the pass fails, if it does.
+    fail_at: Option<u64>,
 }
 
 impl Run for Copier {
@@ -449,6 +461,10 @@ impl Run for Copier {
         reader: &SignalReader,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
+        self.chunks = self.chunks.saturating_add(1);
+        if self.fail_at == Some(self.chunks) {
+            return Err(DecodeError::new("planned error"));
+        }
         // Events in position order: a gap start makes `Q` not known; at its end (and at the start
         // of the pass) `Q` takes the level of the input; an edge is copied.
         let mut events: Vec<(u64, u8, bool)> = Vec::new();
@@ -539,7 +555,23 @@ impl Run for BusValue {
     reason = "the signature of a registry entry"
 )]
 fn create_copy(_: &Setup) -> Result<Box<dyn Run>, Error> {
-    Ok(Box::new(Copier { started: false }))
+    Ok(Box::new(Copier {
+        started: false,
+        chunks: 0,
+        fail_at: None,
+    }))
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature of a registry entry"
+)]
+fn create_copy_fails(_: &Setup) -> Result<Box<dyn Run>, Error> {
+    Ok(Box::new(Copier {
+        started: false,
+        chunks: 0,
+        fail_at: Some(FAULT_AT_CHUNK),
+    }))
 }
 
 #[allow(
@@ -568,6 +600,7 @@ pub fn fixtures() -> Vec<(&'static Descriptor, crate::registry::Create)> {
         (&TOO_MANY_ANNOTATIONS, create_too_many),
         (&INVALID_OUTPUT, create_invalid),
         (&COPY, create_copy),
+        (&COPY_FAILS, create_copy_fails),
         (&BUS_VALUE, create_bus_value),
     ]
 }
