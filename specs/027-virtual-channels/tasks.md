@@ -411,15 +411,18 @@ scenario 3.
   - renaming a decoder instance does not change the identifiers of its virtual channels, and the picker group and the
     virtual lanes take the new name (FR-007, edge case "A decoder renamed by the user").
 - [X] T054 [US6] Implement the name rules in `crates/host/src/channels.rs` and the rename command, and make T053 pass.
-- [ ] T055 [P] [US6] Write failing tests in `crates/host/tests/tabs.rs`: copying decoders (and "All") to another tab
+- [X] T055 [P] [US6] Write failing tests in `crates/host/tests/tabs.rs`: copying decoders (and "All") to another tab
   rewrites virtual references to the copies, gives new ordinals there, unassigns references to instances not copied,
   and copies their shown virtual lanes (research R16).
-- [ ] T056 [US6] Implement the copy rules in `crates/host/src/tabs.rs`, and make T055 pass.
-- [ ] T057 [P] [US6] Add the new error messages (`decoder.virtual_channel_unknown`, `decoder.stack_cycle`,
+- [X] T056 [US6] Implement the copy rules in `crates/host/src/tabs.rs`, and make T055 pass.
+- [X] T057 [P] [US6] Add the new error messages (`decoder.virtual_channel_unknown`, `decoder.stack_cycle`,
   `decoder.source_incomplete`, `decoder.source_removed`, `channel.name_taken`, `channel.name_has_dot`,
   `decoder.stack_too_deep`, `session.decoders_dropped`, `session.channel_names_cleared`, `session.results_outdated`)
   in all six languages, and
   check that each says what happened and what to do (for example "add the decoders again").
+  Done: `session.channel_names_cleared` and `session.results_outdated` are the notices
+  `notice-channel-names-cleared` and `notice-results-outdated`, since they name channels and decoders
+  (contracts/host-api-4.0.md).
 
 **Checkpoint**: quickstart scenario 2 (with the plain chooser) and scenario 3 pass.
 

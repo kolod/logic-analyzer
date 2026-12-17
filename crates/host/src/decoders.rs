@@ -1677,19 +1677,39 @@ impl Shell {
             mark_dirty(state);
             return Ok(Executed::Changed(Changes::PRESENTATION));
         }
-        let (_, decoders, _, _) = self.lane_layout(state);
-        state
-            .presentation
-            .virtual_lanes
-            .push(crate::presentation::VirtualLane {
+        self.add_virtual_lane(
+            state,
+            crate::presentation::VirtualLane {
                 channel: reference,
                 name: String::new(),
                 colour: crate::presentation::virtual_lane_colour(reference),
                 visible: true,
                 height: 0,
-                // Last until it is given its place below.
-                slot: u16::MAX,
-            });
+                slot: 0,
+            },
+        );
+        mark_dirty(state);
+        Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// Adds `lane` (a virtual channel of an instance) right under the lane of its instance, after
+    /// the instance's other shown channels with a lower index; every other lane keeps its place.
+    pub(crate) fn add_virtual_lane(
+        &self,
+        state: &mut State,
+        mut lane: crate::presentation::VirtualLane,
+    ) {
+        let ChannelRef::Virtual {
+            instance: id,
+            channel,
+        } = lane.channel
+        else {
+            return;
+        };
+        let (_, decoders, _, _) = self.lane_layout(state);
+        // Last until it is given its place below.
+        lane.slot = u16::MAX;
+        state.presentation.virtual_lanes.push(lane);
         let (_, _, virtuals, mut order) = self.lane_layout(state);
         let added = state.presentation.virtual_lanes.len().saturating_sub(1);
         let new_slot = virtuals
@@ -1718,8 +1738,6 @@ impl Shell {
             order.insert(at, new_slot);
             pin_lanes(state, &order, &decoders, &virtuals);
         }
-        mark_dirty(state);
-        Ok(Executed::Changed(Changes::PRESENTATION))
     }
 
     /// The virtual channels of an instance, for the decoder's menu: index, name, and whether its
