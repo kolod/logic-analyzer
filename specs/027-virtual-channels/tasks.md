@@ -440,23 +440,23 @@ typing, by groups and by picking a lane.
   - the frame plan says `picking`.
 - [X] T059 [US3] Implement `PickState`, `BeginChannelPick`, `PickLane` and `CancelChannelPick` in
   `crates/host/src/shell.rs` and `crates/host/src/command.rs`, and make T058 pass.
-- [ ] T060 [US3] Implement the picker widget in `crates/app/src/channel_picker.rs` on `iced_aw::DropDown`:
+- [X] T060 [US3] Implement the picker widget in `crates/app/src/channel_picker.rs` on `iced_aw::DropDown`:
   - **closed**: swatch, name and dimmed identifier, or "not assigned";
   - **open**: a `text_input` filter (case-insensitive on name and identifier, Enter picks the first, Escape closes)
     and a `scrollable` of group titles and rows;
   - rows of other roles are dimmed, with "used by {role}";
   - the pick button beside it.
-- [ ] T061 [US3] Replace the signal-role `pick_list` of `crates/app/src/app.rs` with the picker. Add pick mode to
+- [X] T061 [US3] Replace the signal-role `pick_list` of `crates/app/src/app.rs` with the picker. Add pick mode to
   `crates/app/src/signal_view.rs`: a crosshair, the lane under the pointer highlighted, a click sends `PickLane`, and
   Escape or a click outside the lanes sends `CancelChannelPick`.
-- [ ] T062 [US3] Add `iced_test` tests in `crates/app` for US3 acceptance scenarios 1–6:
+- [X] T062 [US3] Add `iced_test` tests in `crates/app` for US3 acceptance scenarios 1–6:
   - the order of the groups;
   - the filter `p2`;
   - Enter and Escape;
   - a dimmed used row;
   - no cycle offered;
   - pick from a lane, and cancel.
-- [ ] T063 [P] [US3] Add the picker strings (group titles, "not assigned", "used by", the pick button's tooltip) in
+- [X] T063 [P] [US3] Add the picker strings (group titles, "not assigned", "used by", the pick button's tooltip) in
   all six languages. Check that a long German label wraps the identifier under the name instead of cutting it.
 
 **Checkpoint**: quickstart scenario 2 passes completely with the picker.

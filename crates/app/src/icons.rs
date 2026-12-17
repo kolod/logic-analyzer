@@ -32,6 +32,8 @@ pub enum Icon {
     ChevronDown,
     /// Two arrows that point right: keep the capture in a tab of its own.
     Keep,
+    /// A crosshair: pick a lane in the signal view.
+    Pick,
 }
 
 /// What an icon draws: the strokes and fills of one icon, in the unit square `0..SIZE`.
@@ -176,6 +178,18 @@ fn paths(icon: Icon) -> Vec<(Path, bool)> {
             (chevron([(4.0, 5.0), (9.0, 10.0), (4.0, 15.0)]), false),
             (chevron([(11.0, 5.0), (16.0, 10.0), (11.0, 15.0)]), false),
         ],
+        Icon::Pick => {
+            let line = |x0: f32, y0: f32, x1: f32, y1: f32| {
+                (Path::line(Point::new(x0, y0), Point::new(x1, y1)), false)
+            };
+            vec![
+                (Path::circle(Point::new(10.0, 10.0), 5.5), false),
+                line(10.0, 1.0, 10.0, 6.0),
+                line(10.0, 14.0, 10.0, 19.0),
+                line(1.0, 10.0, 6.0, 10.0),
+                line(14.0, 10.0, 19.0, 10.0),
+            ]
+        }
     }
 }
 
@@ -242,6 +256,7 @@ mod tests {
             Icon::ChevronRight,
             Icon::ChevronDown,
             Icon::Keep,
+            Icon::Pick,
         ] {
             let list = paths(icon);
             assert!(!list.is_empty(), "{icon:?}");

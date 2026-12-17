@@ -193,6 +193,17 @@ impl Layout {
         None
     }
 
+    /// The lane at height `y`, across the whole width (below the axis edge).
+    #[must_use]
+    pub fn lane_at(&self, y: f32) -> Option<usize> {
+        if y < AXIS_HEIGHT {
+            return None;
+        }
+        self.lanes
+            .iter()
+            .position(|lane| y >= lane.top && y < lane.bottom())
+    }
+
     /// Where a dragged lane lands when released at `y`: the number of lanes whose middle is above `y`.
     #[must_use]
     pub fn landing(&self, y: f32) -> usize {

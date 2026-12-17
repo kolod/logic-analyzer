@@ -186,14 +186,14 @@ impl Shell {
                 let Ok(channel) = u8::try_from(index) else {
                     break;
                 };
-                choices.push(row(
-                    ChannelRef::Virtual {
-                        instance: source.id,
-                        channel,
-                    },
-                    ChoiceGroup::Instance(source.id),
-                    &label,
-                ));
+                let reference = ChannelRef::Virtual {
+                    instance: source.id,
+                    channel,
+                };
+                let mut choice = row(reference, ChoiceGroup::Instance(source.id), &label);
+                // A shown virtual channel has the colour of its lane.
+                choice.colour = state.presentation.virtual_lane(reference).map(|l| l.colour);
+                choices.push(choice);
             }
         }
         choices

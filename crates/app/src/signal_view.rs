@@ -1084,6 +1084,15 @@ impl canvas::Program<Message> for SignalView<'_> {
                     return Some(canvas::Action::publish(Message::ChannelNameAccept).and_capture());
                 }
                 let layout = self.layout(bounds.height, state.scroll);
+                if self.plan.picking {
+                    // Pick mode: the lane under the pointer gives its channel; outside the lanes
+                    // the mode ends.
+                    let command = layout
+                        .lane_at(position.y)
+                        .and_then(|lane| self.order().get(lane).copied())
+                        .map_or(Command::CancelChannelPick, Command::PickLane);
+                    return Some(canvas::Action::publish(Message::Run(command)).and_capture());
+                }
                 if position.x < GUTTER {
                     let LegendHit { lane, zone } = layout.zone_at(position.x, position.y)?;
                     if zone == Zone::Border {
@@ -1398,6 +1407,11 @@ impl canvas::Program<Message> for SignalView<'_> {
             self.draw_hover(&mut overlay, size, position, theme, state.scroll);
         }
         self.draw_lane_drag(&mut overlay, size, theme, state);
+        if self.plan.picking
+            && let Some(position) = cursor.position_in(bounds)
+        {
+            self.draw_pick_highlight(&mut overlay, size, theme, state.scroll, position.y);
+        }
         if state.drag.is_none()
             && state.drag_from.is_none()
             && let Some(position) = cursor.position_in(bounds)
@@ -1470,6 +1484,13 @@ impl canvas::Program<Message> for SignalView<'_> {
             return mouse::Interaction::default();
         };
         let layout = self.layout(bounds.height, state.scroll);
+        if self.plan.picking {
+            return if layout.lane_at(position.y).is_some() {
+                mouse::Interaction::Crosshair
+            } else {
+                mouse::Interaction::default()
+            };
+        }
         if position.x < GUTTER {
             return match layout.zone_at(position.x, position.y).map(|h| h.zone) {
                 Some(Zone::Border) => mouse::Interaction::ResizingVertically,
@@ -1488,6 +1509,31 @@ impl canvas::Program<Message> for SignalView<'_> {
 }
 
 impl SignalView<'_> {
+    /// In pick mode: the lane under the pointer, outlined and lightly filled in the accent colour.
+    fn draw_pick_highlight(
+        &self,
+        frame: &mut Frame,
+        size: Size,
+        theme: &Theme,
+        scroll: f32,
+        y: f32,
+    ) {
+        let layout = self.layout(size.height, scroll);
+        let Some(lane) = layout.lane_at(y).and_then(|index| layout.lane(index)) else {
+            return;
+        };
+        let accent = theme.palette().primary;
+        let rectangle = Path::rectangle(
+            Point::new(1.0, lane.top + 1.0),
+            Size::new((size.width - 2.0).max(0.0), (lane.height - 2.0).max(0.0)),
+        );
+        frame.fill(&rectangle, accent.scale_alpha(0.12));
+        frame.stroke(
+            &rectangle,
+            Stroke::default().with_color(accent).with_width(2.0),
+        );
+    }
+
     /// The rounded square with an arrow that scrolls to the next edge on its side.
     fn draw_edge_button(
         &self,
@@ -2326,6 +2372,49 @@ mod tests {
             canvas::Event::Mouse(mouse::Event::CursorMoved { position: at }),
             at,
         )
+    }
+
+    #[test]
+    fn in_pick_mode_a_press_on_a_lane_picks_it_and_one_outside_the_lanes_cancels() {
+        let (mut plan, _shell) = plan_with_channels();
+        plan.picking = true;
+        let order = plan.order();
+        let layout = Layout::new(
+            &{
+                let cache = Cache::new();
+                let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
+                view_of(&plan, &cache, &localizer).specs()
+            },
+            500.0,
+            0.0,
+        );
+        let second = layout.lane(1).unwrap();
+        let inside = Point::new(400.0, second.top + second.height / 2.0);
+        let mut state = ViewState::default();
+        let published = drive(&plan, &mut state, &[press(inside)]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::PickLane(slot))] if *slot == order[1]
+            ),
+            "{published:?}"
+        );
+        // The axis is not a lane: the mode ends.
+        let published = drive(&plan, &mut state, &[press(Point::new(400.0, 2.0))]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::CancelChannelPick)]
+            ),
+            "{published:?}"
+        );
+        // Over the legend too, a lane is picked (not renamed or moved).
+        let legend = Point::new(GUTTER / 2.0, second.top + second.height / 2.0);
+        let published = drive(&plan, &mut state, &[press(legend)]);
+        assert!(
+            matches!(published.as_slice(), [Message::Run(Command::PickLane(_))]),
+            "{published:?}"
+        );
     }
 
     /// A plan whose first channel has edges on both sides and whose second has none.
