@@ -48,7 +48,8 @@ virtual lane has its own: `EditVirtualLane { channel: ChannelRef, edit: LaneEdit
 
 - `FramePlan::virtual_lanes: Vec<VirtualLanePlan>`: per shown lane, its viewport summary, computed with
   `DerivedSnapshot::viewport`. The cost bound is the same as for a channel. The plan also gives the overlays on it,
-  its name, identifier, colour and height, and its "virtual" mark.
+  its name, identifier, `source` (the title of the publishing instance, which follows a rename of the instance),
+  colour and height, and its "virtual" mark.
 - `LaneSlot::Virtual(usize)` in `FramePlan::order`.
 - While pick mode is on, `FramePlan::picking: bool`, and the lane under the pointer is highlighted.
 

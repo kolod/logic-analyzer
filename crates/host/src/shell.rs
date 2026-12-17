@@ -1329,6 +1329,28 @@ impl Shell {
                 changed(Changes::MARKERS)
             }
             Command::RenameChannel { channel, name } => {
+                if !state
+                    .presentation
+                    .channels
+                    .iter()
+                    .any(|s| s.index == channel)
+                {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                let localizer = self.localizer();
+                let default_label = |index: u8| {
+                    localizer.message(
+                        &la_i18n::Key::from_static("channel-default"),
+                        &la_i18n::Args::new().uint("number", u64::from(index)),
+                    )
+                };
+                let name = crate::channels::check_name(
+                    &state.presentation,
+                    channel,
+                    &name,
+                    &default_label,
+                )
+                .map_err(Reject::Failed)?;
                 edit_presentation(state, |p| p.rename(channel, &name))
             }
             Command::SetChannelColour { channel, colour } => {

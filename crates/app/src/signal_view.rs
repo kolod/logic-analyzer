@@ -2705,6 +2705,7 @@ mod tests {
             },
             name: "CS".into(),
             identifier: "pcf8574_1.P3".into(),
+            source: "PCF8574".into(),
             colour: Colour::Palette(4),
             height: 0,
             slot: 1,

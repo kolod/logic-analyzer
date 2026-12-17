@@ -884,3 +884,130 @@ fn a_new_instance_after_a_deletion_gets_the_next_ordinal() {
     let third = add(&mut shell, "pcf8574");
     assert_eq!(instance(&shell, third).identifier_prefix(), "pcf8574_3");
 }
+
+// --- Renaming (T053): names identify channels, so they are unique and have no dot (FR-007, FR-008).
+
+/// Renames physical channel `channel` and gives the code of the refusal, if any.
+fn rename(shell: &mut Shell, channel: u8, name: &str) -> Option<String> {
+    match shell.apply(Command::RenameChannel {
+        channel,
+        name: name.into(),
+    }) {
+        Outcome::Done(_) => None,
+        Outcome::Failed(_) => match &shell.state().notices.iter().last().unwrap().content {
+            NoticeContent::Error { code } => Some(code.clone()),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+fn physical(shell: &Shell, channel: u8) -> String {
+    shell.channel_identifier(ChannelRef::Physical(channel))
+}
+
+#[test]
+fn a_name_already_used_is_refused_ignoring_case_and_default_labels() {
+    let dir = TempDir::new("rename-taken");
+    let mut shell = shell(&dir);
+    assert_eq!(rename(&mut shell, 0, "CLK"), None);
+    assert_eq!(
+        rename(&mut shell, 1, "clk").as_deref(),
+        Some("channel.name_taken")
+    );
+    assert_eq!(physical(&shell, 1), "Channel 1");
+    // The default label of an unnamed channel is taken too, in any case.
+    assert_eq!(
+        rename(&mut shell, 1, "channel 2").as_deref(),
+        Some("channel.name_taken")
+    );
+    // A channel may keep its own name in another case, or take its own default label.
+    assert_eq!(rename(&mut shell, 0, "Clk"), None);
+    assert_eq!(physical(&shell, 0), "Clk");
+    assert_eq!(rename(&mut shell, 1, "Channel 1"), None);
+    // Once channel 2 is named, its default label is free.
+    assert_eq!(rename(&mut shell, 2, "DATA"), None);
+    assert_eq!(rename(&mut shell, 3, "Channel 2"), None);
+    // Clearing a name gives back the default label: refused when another channel holds it.
+    assert_eq!(
+        rename(&mut shell, 2, "").as_deref(),
+        Some("channel.name_taken")
+    );
+    assert_eq!(physical(&shell, 2), "DATA");
+}
+
+#[test]
+fn a_name_with_a_dot_is_refused_and_0_and_1_are_accepted() {
+    let dir = TempDir::new("rename-dot");
+    let mut shell = shell(&dir);
+    assert_eq!(
+        rename(&mut shell, 0, "bus.clk").as_deref(),
+        Some("channel.name_has_dot")
+    );
+    assert_eq!(physical(&shell, 0), "Channel 0");
+    assert_eq!(rename(&mut shell, 0, "0"), None);
+    assert_eq!(rename(&mut shell, 1, "1"), None);
+    assert_eq!(
+        (physical(&shell, 0), physical(&shell, 1)),
+        ("0".to_owned(), "1".to_owned())
+    );
+    // The constants keep their own identity: a channel named 1 is not the level 1.
+    assert_eq!(shell.channel_identifier(ChannelRef::Constant(true)), "1");
+}
+
+#[test]
+fn assignments_follow_a_renamed_channel_and_its_identifier_changes() {
+    let dir = TempDir::new("rename-follow");
+    let mut shell = shell(&dir);
+    let i2c = add(&mut shell, "i2c");
+    assign(&mut shell, i2c, "scl", ChannelRef::Physical(0));
+    assert_eq!(rename(&mut shell, 0, "SCL"), None);
+    let setup = &instance(&shell, i2c).setup;
+    assert_eq!(setup.channels.get("scl"), Some(&ChannelRef::Physical(0)));
+    let choice = find(&shell.channel_choices(i2c, "sda"), ChannelRef::Physical(0)).clone();
+    assert_eq!(
+        (choice.identifier.as_str(), choice.name.as_str()),
+        ("SCL", "SCL")
+    );
+    // The role that reads it is still marked, under the channel's new name.
+    assert!(choice.used_by.is_some());
+}
+
+#[test]
+fn renaming_an_instance_keeps_the_identifiers_and_names_the_group_and_the_lanes() {
+    let dir = TempDir::new("rename-instance");
+    let (mut shell, _, expander) = decoded_expander(&dir);
+    let spi = add(&mut shell, "spi");
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    done(
+        &mut shell,
+        Command::RenameDecoder {
+            id: expander,
+            name: "Port A".into(),
+        },
+    );
+    assert_eq!(shell.channel_identifier(virt(expander, 0)), "pcf8574_1.P0");
+    let choice = find(&shell.channel_choices(spi, "clk"), virt(expander, 0)).clone();
+    assert_eq!(choice.identifier, "pcf8574_1.P0");
+    assert!(
+        choice.group_label.contains("Port A"),
+        "{}",
+        choice.group_label
+    );
+    assert!(
+        choice.group_label.contains("pcf8574_1"),
+        "{}",
+        choice.group_label
+    );
+    let plan = shell.frame_plan(SIZE);
+    let lane = lane_of(&plan, virt(expander, 0)).unwrap();
+    assert_eq!(lane.identifier, "pcf8574_1.P0");
+    assert_eq!(lane.source, "Port A");
+}

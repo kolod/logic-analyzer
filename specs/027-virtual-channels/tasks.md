@@ -402,7 +402,7 @@ scenario 3.
   by the version rule of R17 (transitively through `Setup::below()`), in `crates/host/src/sessions.rs`
   and `crates/host/src/decoder_sessions.rs` (also on the restore path of the tabs' temporary files), with localized
   warnings, and make T051 pass.
-- [ ] T053 [P] [US6] Write failing tests for renaming in `crates/host/tests/virtual_channels.rs`:
+- [X] T053 [P] [US6] Write failing tests for renaming in `crates/host/tests/virtual_channels.rs`:
   - a name already used, ignoring case and including default labels, is refused with `channel.name_taken`;
   - a dot is refused with `channel.name_has_dot`;
   - `0` and `1` are accepted;
@@ -410,7 +410,7 @@ scenario 3.
   - identifiers shown change with the name;
   - renaming a decoder instance does not change the identifiers of its virtual channels, and the picker group and the
     virtual lanes take the new name (FR-007, edge case "A decoder renamed by the user").
-- [ ] T054 [US6] Implement the name rules in `crates/host/src/channels.rs` and the rename command, and make T053 pass.
+- [X] T054 [US6] Implement the name rules in `crates/host/src/channels.rs` and the rename command, and make T053 pass.
 - [ ] T055 [P] [US6] Write failing tests in `crates/host/tests/tabs.rs`: copying decoders (and "All") to another tab
   rewrites virtual references to the copies, gives new ordinals there, unassigns references to instances not copied,
   and copies their shown virtual lanes (research R16).

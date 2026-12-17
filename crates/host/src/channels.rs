@@ -172,12 +172,10 @@ impl Shell {
             if published.virtual_channels.is_empty() {
                 continue;
             }
-            let name = state
-                .decoders
-                .catalogue
-                .iter()
-                .find(|c| c.id == source.setup.decoder)
-                .map_or_else(|| source.setup.decoder.clone(), |c| c.name.clone());
+            let mut name = self.instance_title(source);
+            if name.is_empty() {
+                name.clone_from(&source.setup.decoder);
+            }
             let label = self.localizer().message(
                 &Key::from_static("decoder-channel-group-instance"),
                 &Args::new()
@@ -280,6 +278,41 @@ fn bus_line(prefix: &str, role: &str) -> Option<u8> {
 #[must_use]
 pub(crate) fn name_key(name: &str) -> String {
     name.to_lowercase()
+}
+
+/// Checks a new name for physical channel `channel` (R13): `name` is sanitized as names are, and
+/// refused with `channel.name_has_dot` if it holds a dot, or with `channel.name_taken` if another
+/// channel has it, ignoring case, as its name or as the default label it shows unnamed. An empty
+/// name gives the channel back its default label, which must be free in the same way. `0` and `1`
+/// are names like any other. Returns the sanitized name.
+pub(crate) fn check_name(
+    presentation: &crate::presentation::Presentation,
+    channel: u8,
+    name: &str,
+    default_label: &dyn Fn(u8) -> String,
+) -> Result<String, la_core::Error> {
+    let name = crate::sanitize::sanitize_text(name, crate::sanitize::MAX_NAME_CHARS);
+    if name.contains('.') {
+        return Err(crate::error::name_has_dot(format!("channel {channel}")));
+    }
+    let shown = if name.is_empty() {
+        default_label(channel)
+    } else {
+        name.clone()
+    };
+    let key = name_key(&shown);
+    let taken = presentation.channels.iter().any(|style| {
+        style.index != channel
+            && name_key(&if style.name.is_empty() {
+                default_label(style.index)
+            } else {
+                style.name.clone()
+            }) == key
+    });
+    if taken {
+        return Err(crate::error::name_taken(format!("channel {channel}")));
+    }
+    Ok(name)
 }
 
 /// Clears the names of physical channels that this version does not allow, as an earlier one

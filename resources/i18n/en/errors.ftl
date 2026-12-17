@@ -201,3 +201,5 @@ error-logic16-stream_stopped = The capture ended early because the computer coul
 error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in memory. Check that there is free space in the data folder; the program will try again later.
 # The list of tabs of the previous run could not be read.
 error-host-tabs_file_damaged = The tabs of the previous run could not be restored, so the program starts with an empty Capture tab. Files you saved yourself are not affected: Open them again from the File menu.
+error-channel-name_taken = That name is already used by another channel (names are compared ignoring case, and with the default labels of unnamed channels). Choose a different name.
+error-channel-name_has_dot = A channel name cannot contain a dot, because the dot separates a decoder from its channel in names such as pcf8574_1.P0. Choose a name without a dot.

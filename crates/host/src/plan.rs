@@ -365,6 +365,9 @@ pub struct VirtualLanePlan {
     pub name: String,
     /// The identifier, shown beside the name (`pcf8574_1.P0`).
     pub identifier: String,
+    /// The title of the instance that publishes the channel: the user's name for it, or the
+    /// decoder's name. It follows a rename of the instance; the identifier does not.
+    pub source: String,
     /// The colour of the waveform.
     pub colour: Colour,
     /// The height of its signal in logical pixels (0: automatic).

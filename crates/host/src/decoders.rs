@@ -1808,6 +1808,11 @@ impl Shell {
                 channel: lane.channel,
                 name,
                 identifier: self.channel_identifier(lane.channel),
+                source: self
+                    .state
+                    .decoders
+                    .instance(instance)
+                    .map_or_else(String::new, |i| self.instance_title(i)),
                 colour: lane.colour,
                 height: lane.height,
                 slot: lane.slot,
@@ -1818,6 +1823,21 @@ impl Shell {
             });
         }
         plans
+    }
+
+    /// The title of an instance: the user's name for it, or else its decoder's name (empty for a
+    /// decoder this build does not have).
+    pub(crate) fn instance_title(&self, instance: &InstanceView) -> String {
+        if instance.setup.name.is_empty() {
+            self.state
+                .decoders
+                .catalogue
+                .iter()
+                .find(|c| c.id == instance.setup.decoder)
+                .map_or_else(String::new, |c| c.name.clone())
+        } else {
+            instance.setup.name.clone()
+        }
     }
 
     /// The lane plans and the overlay plans of the visible instances for a window.
@@ -1852,16 +1872,7 @@ impl Shell {
             let Some(results) = self.decoders.results.get(&instance.id) else {
                 continue;
             };
-            let name = if instance.setup.name.is_empty() {
-                self.state
-                    .decoders
-                    .catalogue
-                    .iter()
-                    .find(|c| c.id == instance.setup.decoder)
-                    .map_or_else(String::new, |c| c.name.clone())
-            } else {
-                instance.setup.name.clone()
-            };
+            let name = self.instance_title(instance);
             lane_plans.push(LanePlan {
                 instance: instance.id,
                 name,

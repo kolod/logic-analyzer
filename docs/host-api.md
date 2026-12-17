@@ -92,7 +92,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `GoToEnd` | the window moves to the end |
 | | `ZoomToRange { start, end }` | shows that range |
 | | `SetFollowLatest(bool)` | live follow while capturing |
-| Channels | `RenameChannel { channel, name }` | the name is sanitized and limited to 64 characters; the channel edits below work with or without a capture, and what they set stays for the next capture |
+| Channels | `RenameChannel { channel, name }` | the name is sanitized and limited to 64 characters. Since 4.0 a name is refused with `channel.name_has_dot` if it holds a dot, and with `channel.name_taken` if another channel has it, ignoring case, as its name or as the default label it shows unnamed; clearing a name is refused in the same way when another channel holds the default label it gives back. `0` and `1` are accepted. The channel edits below work with or without a capture, and what they set stays for the next capture |
 | | `SetChannelColour { channel, colour }` | a palette entry or a chosen colour |
 | | `SetChannelVisible { channel, visible }` | the one flag of a channel: shows it (a lane is drawn when the capture on screen has data for it) and makes the next capture record it, so it also changes `EditConfig(Channels)`; ignored while a capture runs |
 | | `MoveChannel { from, to }` | changes the order |
@@ -280,7 +280,8 @@ fails.
 
 Since 4.0 it carries `virtual_lanes`: one `VirtualLanePlan` per shown virtual lane (from
 `Presentation::virtual_lanes`, each with its name, colour, height, visibility and `slot`) with the name
-to show, the identifier (`pcf8574_1.P0`), colour, height, slot, `edge_before`, `edge_after`, the
+to show, the identifier (`pcf8574_1.P0`), `source` (the title of the instance that publishes it: the
+user's name for it or its decoder's name, which follows a rename while the identifier does not), colour, height, slot, `edge_before`, `edge_after`, the
 segments built with `DerivedSnapshot::viewport` at the same cost as a channel, and the overlays drawn on
 it. What the instance has not published yet, a not-known range and a gap of the capture are `Gap`
 segments. `FramePlan::order()` lists them as `LaneSlot::Virtual(n)`, and `MoveLane` moves them like any
@@ -338,7 +339,7 @@ that is not required, the constants `0` and `1`, the recorded channels (and an a
 not recorded, with `recorded` false), then one group per other instance that publishes virtual
 channels, in creation order. The channels of the instance itself and of every instance that reads
 from it, directly or through others, are left out, because they would close a cycle. A row gives the
-channel, its group and group title, its identifier (`pcf8574_1.P0`) and name (`P0`), the colour of
+channel, its group and group title (the instance's title, which follows a rename, and its identifier prefix), its identifier (`pcf8574_1.P0`) and name (`P0`), the colour of
 its lane, and `used_by`, the label of another role of the instance that already reads it.
 `Shell::channel_identifier(ChannelRef)` and `Shell::channel_name(ChannelRef)` give the same texts for
 any channel.
