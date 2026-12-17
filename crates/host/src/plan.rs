@@ -464,6 +464,9 @@ pub struct FramePlan {
     pub overlays: Vec<OverlayPlan>,
     /// One plan per shown virtual lane (filled in by the shell).
     pub virtual_lanes: Vec<VirtualLanePlan>,
+    /// Whether a role waits for a lane to be clicked (pick mode): the view shows a crosshair and
+    /// highlights the lane under the pointer (filled in by the shell).
+    pub picking: bool,
     /// Cost counters.
     pub stats: PlanStats,
 }
@@ -490,6 +493,7 @@ impl FramePlan {
             lanes: Vec::new(),
             overlays: Vec::new(),
             virtual_lanes: Vec::new(),
+            picking: false,
             stats: PlanStats::default(),
         }
     }
@@ -564,6 +568,7 @@ fn build_inner(
         lanes: Vec::new(),
         overlays: Vec::new(),
         virtual_lanes: Vec::new(),
+        picking: false,
         stats: PlanStats::default(),
     };
     if length == 0 {

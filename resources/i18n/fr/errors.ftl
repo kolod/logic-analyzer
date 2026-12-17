@@ -133,3 +133,4 @@ error-host-tab_unload_failed = Un onglet n'a pas pu être conservé sur le disqu
 error-host-tabs_file_damaged = Les onglets de la session précédente n'ont pas pu être restaurés ; le programme démarre avec un onglet Capture vide. Les fichiers que vous avez enregistrés ne sont pas affectés ; rouvrez-les.
 error-channel-name_taken = Ce nom est déjà utilisé par un autre canal (les noms sont comparés sans tenir compte de la casse, et avec les libellés par défaut des canaux sans nom). Choisissez un autre nom.
 error-channel-name_has_dot = Un nom de canal ne peut pas contenir de point, car le point sépare un décodeur de son canal dans des noms comme pcf8574_1.P0. Choisissez un nom sans point.
+error-decoder-pick_not_a_channel = Cette piste montre les résultats d'un décodeur, pas un canal, donc rien n'a été attribué. Cliquez sur la piste d'un canal, ou appuyez sur Échap pour arrêter de choisir.

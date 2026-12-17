@@ -203,3 +203,4 @@ error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in m
 error-host-tabs_file_damaged = The tabs of the previous run could not be restored, so the program starts with an empty Capture tab. Files you saved yourself are not affected: Open them again from the File menu.
 error-channel-name_taken = That name is already used by another channel (names are compared ignoring case, and with the default labels of unnamed channels). Choose a different name.
 error-channel-name_has_dot = A channel name cannot contain a dot, because the dot separates a decoder from its channel in names such as pcf8574_1.P0. Choose a name without a dot.
+error-decoder-pick_not_a_channel = That lane shows a decoder's results, not a channel, so nothing was assigned. Choose the lane of a channel instead, or press Escape to stop picking.

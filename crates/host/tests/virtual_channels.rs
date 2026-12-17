@@ -1011,3 +1011,122 @@ fn renaming_an_instance_keeps_the_identifiers_and_names_the_group_and_the_lanes(
     assert_eq!(lane.identifier, "pcf8574_1.P0");
     assert_eq!(lane.source, "Port A");
 }
+
+// --- Pick mode (T058): a role takes the channel of a lane clicked in the view.
+
+use la_host::PickState;
+
+/// The place of a lane in the frame plan: the first slot `which` accepts.
+fn slot_where(shell: &Shell, which: impl Fn(&FramePlan, &LaneSlot) -> bool) -> LaneSlot {
+    let plan = shell.frame_plan(SIZE);
+    plan.order()
+        .into_iter()
+        .find(|slot| which(&plan, slot))
+        .expect("no such lane")
+}
+
+fn begin_pick(shell: &mut Shell, id: u32, role: &str) {
+    done(
+        shell,
+        Command::BeginChannelPick {
+            id,
+            role: role.into(),
+        },
+    );
+    assert_eq!(
+        shell.state().pick,
+        PickState::Picking {
+            instance: id,
+            role: role.into()
+        }
+    );
+    assert!(shell.frame_plan(SIZE).picking);
+}
+
+#[test]
+fn picking_a_channel_lane_or_a_virtual_lane_assigns_its_channel() {
+    let dir = TempDir::new("pick-lanes");
+    let (mut shell, _, expander) = decoded_expander(&dir);
+    let spi = add(&mut shell, "spi");
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    begin_pick(&mut shell, spi, "clk");
+    let lane = slot_where(
+        &shell,
+        |plan, slot| matches!(slot, LaneSlot::Virtual(n) if plan.virtual_lanes[*n].channel == virt(expander, 0)),
+    );
+    done(&mut shell, Command::PickLane(lane));
+    assert_eq!(shell.state().pick, PickState::None);
+    assert!(!shell.frame_plan(SIZE).picking);
+    let channels = &instance(&shell, spi).setup.channels;
+    assert_eq!(channels.get("clk"), Some(&virt(expander, 0)));
+
+    begin_pick(&mut shell, spi, "mosi");
+    let lane = slot_where(
+        &shell,
+        |plan, slot| matches!(slot, LaneSlot::Channel(n) if plan.channels[*n].channel == 2),
+    );
+    done(&mut shell, Command::PickLane(lane));
+    let channels = &instance(&shell, spi).setup.channels;
+    assert_eq!(channels.get("mosi"), Some(&ChannelRef::Physical(2)));
+    assert_eq!(shell.state().pick, PickState::None);
+}
+
+#[test]
+fn a_decoder_lane_is_refused_and_pick_mode_waits_for_a_channel() {
+    let dir = TempDir::new("pick-decoder");
+    let (mut shell, i2c, _) = decoded_expander(&dir);
+    let spi = add(&mut shell, "spi");
+    begin_pick(&mut shell, spi, "clk");
+    let lane = slot_where(
+        &shell,
+        |plan, slot| matches!(slot, LaneSlot::Decoder(n) if plan.lanes[*n].instance == i2c),
+    );
+    let _ = shell.apply(Command::PickLane(lane));
+    assert_eq!(
+        shell.state().decoders.refusal.as_ref().map(|r| r.code),
+        Some("decoder.pick_not_a_channel")
+    );
+    assert!(!instance(&shell, spi).setup.channels.contains_key("clk"));
+    // Still waiting for a channel; cancelling leaves the mode.
+    assert!(shell.frame_plan(SIZE).picking);
+    done(&mut shell, Command::CancelChannelPick);
+    assert_eq!(shell.state().pick, PickState::None);
+    assert!(!shell.frame_plan(SIZE).picking);
+    // Without pick mode there is nothing to pick or cancel.
+    assert!(matches!(
+        shell.apply(Command::PickLane(lane)),
+        Outcome::Ignored(_)
+    ));
+    assert!(matches!(
+        shell.apply(Command::CancelChannelPick),
+        Outcome::Ignored(_)
+    ));
+}
+
+#[test]
+fn pick_mode_needs_a_known_role_and_ends_with_a_change_of_tab() {
+    let dir = TempDir::new("pick-tab");
+    let (mut shell, _, _) = decoded_expander(&dir);
+    let spi = add(&mut shell, "spi");
+    for (id, role) in [(spi, "nothing"), (999, "clk")] {
+        let outcome = shell.apply(Command::BeginChannelPick {
+            id,
+            role: role.into(),
+        });
+        assert!(matches!(outcome, Outcome::Ignored(_)), "{outcome:?}");
+    }
+    assert_eq!(shell.state().pick, PickState::None);
+    done(&mut shell, Command::KeepCapture);
+    let kept = shell.state().tabs[1].id;
+    begin_pick(&mut shell, spi, "clk");
+    done(&mut shell, Command::ShowTab(kept));
+    assert_eq!(shell.state().pick, PickState::None);
+    assert!(!shell.frame_plan(SIZE).picking);
+}

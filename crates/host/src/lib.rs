@@ -52,7 +52,8 @@ pub use devices::SignalProfile;
 pub use sessions::RecentFile;
 pub use shell::{Shell, ShellConfig};
 pub use state::{
-    Activity, EdgeDirection, OperationKind, OperationView, SidePanel, State, Unsaved, Versions,
+    Activity, EdgeDirection, OperationKind, OperationView, PickState, SidePanel, State, Unsaved,
+    Versions,
 };
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,

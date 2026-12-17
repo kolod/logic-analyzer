@@ -272,6 +272,7 @@ impl TabStrip {
 
 /// Moves the shown tab's fields out of `state`, leaving empty ones (no sample data are copied).
 pub(crate) fn park(state: &mut State) -> Document {
+    state.pick = crate::state::PickState::None;
     let strip = &mut state.strip;
     let id = strip.shown;
     let kind = strip.shown_kind;

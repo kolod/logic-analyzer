@@ -477,6 +477,21 @@ pub enum Command {
         /// Whether the lane is shown (`false` removes it).
         shown: bool,
     },
+    /// Enters pick mode: the role `role` (a signal role or a bus line, `d3`) of instance `id` takes
+    /// the channel of the next lane picked with [`Command::PickLane`]. Ignored for an unknown
+    /// instance or role.
+    BeginChannelPick {
+        /// The instance.
+        id: u32,
+        /// The role.
+        role: String,
+    },
+    /// In pick mode: assigns the channel of the lane at `LaneSlot` (as `FramePlan::order` gives
+    /// it) to the waiting role, and leaves pick mode. A decoder's lane is refused
+    /// (`decoder.pick_not_a_channel`), as is a channel the role cannot take; pick mode then stays.
+    PickLane(crate::plan::LaneSlot),
+    /// Leaves pick mode.
+    CancelChannelPick,
     /// Renames, recolours, hides, shows or sets the height of the lane of a virtual channel.
     EditVirtualLane {
         /// The channel of the lane.
@@ -644,6 +659,7 @@ impl Command {
                 | Command::ShowDecoderLane { .. }
                 | Command::ShowVirtualChannel { .. }
                 | Command::EditVirtualLane { .. }
+                | Command::PickLane(_)
                 | Command::RemoveDecoder(_)
                 | Command::StackDecoder { .. }
                 | Command::SetDecoderInput { .. }
@@ -719,6 +735,9 @@ impl Command {
             Command::ShowDecoderLane { .. } => "show_decoder_lane",
             Command::ShowVirtualChannel { .. } => "show_virtual_channel",
             Command::EditVirtualLane { .. } => "edit_virtual_lane",
+            Command::BeginChannelPick { .. } => "begin_channel_pick",
+            Command::PickLane(_) => "pick_lane",
+            Command::CancelChannelPick => "cancel_channel_pick",
             Command::RemoveDecoder(_) => "remove_decoder",
             Command::StackDecoder { .. } => "stack_decoder",
             Command::SetDecoderInput { .. } => "set_decoder_input",

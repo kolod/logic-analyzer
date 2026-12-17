@@ -146,6 +146,9 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
 | | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare |
 | | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane; the lanes are saved in the `VLAN` section |
+| | `BeginChannelPick { id, role }` | enters pick mode (4.0): `State::pick` becomes `PickState::Picking { instance, role }` and `FramePlan::picking` is true; ignored for an unknown instance or role (`role` may be a bus line, `d3`) |
+| | `PickLane(LaneSlot)` | in pick mode, assigns the channel of that lane (as `FramePlan::order` gives it: a channel or a virtual lane) to the waiting role as `SetDecoderChannel` would, and leaves pick mode; a decoder's lane is refused with `decoder.pick_not_a_channel`, and a channel the role cannot take with its own refusal, and pick mode then stays; ignored outside pick mode |
+| | `CancelChannelPick` | leaves pick mode; a change of tab or of capture leaves it too; ignored outside pick mode |
 | | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances read its items (stacked on it) the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything that reads its items, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched. Roles that read a virtual channel of a removed instance are unassigned instead (4.0): those setups become incomplete with `fault` `decoder.source_removed`, their results are cleared, and one warning `notice-source-removed` names the removed instances. A pass cut short by a source of its channels ends with `fault` `decoder.source_incomplete` |
 | | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
@@ -278,7 +281,8 @@ store (`la_decoders::lanes`). Every annotation intersecting the window is repres
 error is never hidden in a dense cell without its error count. The plan never reads samples and never
 fails.
 
-Since 4.0 it carries `virtual_lanes`: one `VirtualLanePlan` per shown virtual lane (from
+Since 4.0 it carries `picking` (pick mode is on: draw a crosshair and highlight the lane under the
+pointer) and `virtual_lanes`: one `VirtualLanePlan` per shown virtual lane (from
 `Presentation::virtual_lanes`, each with its name, colour, height, visibility and `slot`) with the name
 to show, the identifier (`pcf8574_1.P0`), `source` (the title of the instance that publishes it: the
 user's name for it or its decoder's name, which follows a rename while the identifier does not), colour, height, slot, `edge_before`, `edge_after`, the

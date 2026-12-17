@@ -433,12 +433,12 @@ scenario 3.
 **Independent Test**: on a capture with 32 physical and 24 virtual channels (three expanders), assign roles by
 typing, by groups and by picking a lane.
 
-- [ ] T058 [P] [US3] Write failing host tests in `crates/host/tests/virtual_channels.rs`:
+- [X] T058 [P] [US3] Write failing host tests in `crates/host/tests/virtual_channels.rs`:
   - `BeginChannelPick` / `PickLane` on a channel lane and on a virtual lane assign the channel;
   - `PickLane` on a decoder lane is refused (`decoder.pick_not_a_channel`);
   - `CancelChannelPick` and a tab change leave pick mode;
   - the frame plan says `picking`.
-- [ ] T059 [US3] Implement `PickState`, `BeginChannelPick`, `PickLane` and `CancelChannelPick` in
+- [X] T059 [US3] Implement `PickState`, `BeginChannelPick`, `PickLane` and `CancelChannelPick` in
   `crates/host/src/shell.rs` and `crates/host/src/command.rs`, and make T058 pass.
 - [ ] T060 [US3] Implement the picker widget in `crates/app/src/channel_picker.rs` on `iced_aw::DropDown`:
   - **closed**: swatch, name and dimmed identifier, or "not assigned";

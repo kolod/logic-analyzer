@@ -244,6 +244,7 @@ impl Shell {
             settings: loaded.settings,
             decoders: decoder_state,
             side_panel: crate::state::SidePanel::default(),
+            pick: crate::state::PickState::None,
             tabs: Vec::new(),
             shown_tab: 0,
             tabs_locked: false,
@@ -441,6 +442,7 @@ impl Shell {
                 self.state.markers.origin,
             );
         }
+        plan.picking = self.state.pick != crate::state::PickState::None;
         if capture.is_some() && window.length > 0 {
             let shown: Vec<u8> = channels.iter().map(|c| c.channel).collect();
             let (lanes, overlays) = self.decoder_plans(&window, pixels, &shown);
@@ -1056,6 +1058,15 @@ impl Shell {
             }
             Command::ShowVirtualChannel { id, channel, shown } => {
                 self.show_virtual_channel(state, id, channel, shown)
+            }
+            Command::BeginChannelPick { id, role } => self.begin_channel_pick(state, id, role),
+            Command::PickLane(slot) => self.pick_lane(state, slot),
+            Command::CancelChannelPick => {
+                if state.pick == crate::state::PickState::None {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                state.pick = crate::state::PickState::None;
+                changed(Changes::DECODERS)
             }
             Command::EditVirtualLane { channel, edit } => {
                 if !state.presentation.edit_virtual_lane(channel, &edit) {
@@ -1850,6 +1861,7 @@ fn edit_presentation(
 /// Removes the capture and everything about it.
 pub(crate) fn clear_capture(state: &mut State) {
     crate::tabs::discard_temp(state.strip.shown_temp.take().as_deref());
+    state.pick = crate::state::PickState::None;
     state.markers = Markers::new();
     state.placement = None;
     state.snap_zoom = None;

@@ -1612,6 +1612,74 @@ impl Shell {
         Ok(Executed::Changed(Changes::PRESENTATION))
     }
 
+    /// `Command::BeginChannelPick`.
+    pub(crate) fn begin_channel_pick(
+        &self,
+        state: &mut State,
+        id: u32,
+        role: String,
+    ) -> Result<Executed, Reject> {
+        let known = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .and_then(|d| crate::channels::role_required(d, &role))
+            .is_some();
+        if !known {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        state.pick = crate::state::PickState::Picking { instance: id, role };
+        state.decoders.refusal = None;
+        Ok(Executed::Changed(Changes::DECODERS))
+    }
+
+    /// `Command::PickLane`: the channel of the lane goes to the waiting role, as
+    /// `SetDecoderChannel` would set it. Pick mode ends when the role took it.
+    pub(crate) fn pick_lane(
+        &mut self,
+        state: &mut State,
+        slot: crate::plan::LaneSlot,
+    ) -> Result<Executed, Reject> {
+        let crate::state::PickState::Picking { instance, role } = state.pick.clone() else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        if state.decoders.instance(instance).is_none() {
+            state.pick = crate::state::PickState::None;
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let (channels, _, virtuals, order) = self.lane_layout(state);
+        if !order.contains(&slot) {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let channel = match slot {
+            crate::plan::LaneSlot::Channel(n) => channels.get(n).map(|c| ChannelRef::Physical(*c)),
+            crate::plan::LaneSlot::Virtual(n) => virtuals
+                .get(n)
+                .and_then(|at| state.presentation.virtual_lanes.get(*at))
+                .map(|lane| lane.channel),
+            crate::plan::LaneSlot::Decoder(_) => {
+                let error = la_decoders::error::pick_not_a_channel(format!(
+                    "channels.{role}: a decoder lane shows no channel"
+                ));
+                return Ok(Self::refuse(state, &error));
+            }
+        };
+        let Some(channel) = channel else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let executed = self.edit_decoder(state, instance, |setup| {
+            setup.channels.insert(role.clone(), channel);
+        })?;
+        let taken = state
+            .decoders
+            .instance(instance)
+            .is_some_and(|i| i.setup.channels.get(&role) == Some(&channel));
+        if taken {
+            state.pick = crate::state::PickState::None;
+        }
+        Ok(executed)
+    }
+
     /// The shown lanes: the shown channels, the shown decoder instances (stack order), the shown
     /// virtual lanes (positions in `Presentation::virtual_lanes`), and their order from top to
     /// bottom, as the frame plan has them.

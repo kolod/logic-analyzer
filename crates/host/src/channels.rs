@@ -254,7 +254,7 @@ impl Shell {
 
 /// Whether `role` of `descriptor` must be assigned; `None` when the decoder has no such role. A bus
 /// line may be left unassigned (the host keeps a bus without gaps).
-fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool> {
+pub(crate) fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool> {
     if let Some(signal) = descriptor.signals.iter().find(|s| s.role == role) {
         return Some(signal.required);
     }

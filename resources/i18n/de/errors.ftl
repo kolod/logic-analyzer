@@ -133,3 +133,4 @@ error-host-tab_unload_failed = Ein Tab konnte nicht auf dem Datenträger behalte
 error-host-tabs_file_damaged = Die Tabs der letzten Sitzung konnten nicht wiederhergestellt werden, daher startet das Programm mit einem leeren Aufnahme-Tab. Selbst gespeicherte Dateien sind nicht betroffen; öffnen Sie sie erneut.
 error-channel-name_taken = Dieser Name wird bereits von einem anderen Kanal verwendet (Namen werden ohne Beachtung der Groß-/Kleinschreibung und mit den Standardbezeichnungen unbenannter Kanäle verglichen). Wählen Sie einen anderen Namen.
 error-channel-name_has_dot = Ein Kanalname darf keinen Punkt enthalten, da der Punkt in Namen wie pcf8574_1.P0 einen Decoder von seinem Kanal trennt. Wählen Sie einen Namen ohne Punkt.
+error-decoder-pick_not_a_channel = Diese Spur zeigt die Ergebnisse eines Decoders, keinen Kanal, deshalb wurde nichts zugewiesen. Klicken Sie auf die Spur eines Kanals oder drücken Sie Escape, um die Auswahl zu beenden.

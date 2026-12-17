@@ -133,3 +133,4 @@ error-host-tab_unload_failed = No se pudo conservar una pestaña en el disco, as
 error-host-tabs_file_damaged = No se pudieron restaurar las pestañas de la sesión anterior, así que el programa empieza con una pestaña Captura vacía. Los archivos que guardó no se ven afectados; ábralos de nuevo.
 error-channel-name_taken = Ese nombre ya lo usa otro canal (los nombres se comparan sin distinguir mayúsculas y con las etiquetas predeterminadas de los canales sin nombre). Elija otro nombre.
 error-channel-name_has_dot = El nombre de un canal no puede contener un punto, porque el punto separa un decodificador de su canal en nombres como pcf8574_1.P0. Elija un nombre sin punto.
+error-decoder-pick_not_a_channel = Esa pista muestra los resultados de un decodificador, no un canal, así que no se asignó nada. Haga clic en la pista de un canal o pulse Escape para dejar de elegir.

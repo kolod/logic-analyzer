@@ -46,9 +46,11 @@ pub const BUS_SIZE: &str = "decoder.bus_size";
 pub const SOURCE_INCOMPLETE: &str = "decoder.source_incomplete";
 /// The instance whose channels a role read was removed: the role is unassigned.
 pub const SOURCE_REMOVED: &str = "decoder.source_removed";
+/// In pick mode, a lane that does not show a channel (a decoder's lane) was clicked.
+pub const PICK_NOT_A_CHANNEL: &str = "decoder.pick_not_a_channel";
 
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 19] = [
+pub const ALL_CODES: [&str; 20] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -68,6 +70,7 @@ pub const ALL_CODES: [&str; 19] = [
     BUS_SIZE,
     SOURCE_INCOMPLETE,
     SOURCE_REMOVED,
+    PICK_NOT_A_CHANNEL,
 ];
 
 macro_rules! constructor {
@@ -217,4 +220,10 @@ constructor!(
     source_removed,
     InvalidInput,
     SOURCE_REMOVED
+);
+constructor!(
+    /// In pick mode, a lane that does not show a channel was clicked.
+    pick_not_a_channel,
+    InvalidInput,
+    PICK_NOT_A_CHANNEL
 );
