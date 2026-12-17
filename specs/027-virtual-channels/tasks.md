@@ -468,15 +468,17 @@ typing, by groups and by picking a lane.
 **Independent Test**: an SPI decoder with its chip select on its active constant decodes as with an always-active
 select.
 
-- [ ] T064 [P] [US4] Write failing tests:
+- [X] T064 [P] [US4] Write failing tests:
   - in `crates/decoders/tests/reader_sources.rs`: a role on `Constant(false)` reads Low over the whole capture with no
     edges and no gaps, except beyond the end;
   - in `crates/decoders/tests/spi_through_expander.rs`: SPI with CS on the constant active level gives the same bytes
     as with CS held active on a physical channel;
   - in `crates/host/tests/virtual_channels.rs`: the "Constants" group is offered to every role, as its own group
     between "none" and the physical channels, and is not confused with a physical channel named `0`.
-- [ ] T065 [US4] Make T064 pass: the constants group and its labels in `crates/host/src/channels.rs`, and any reader
+- [X] T065 [US4] Make T064 pass: the constants group and its labels in `crates/host/src/channels.rs`, and any reader
   detail in `crates/decoders/src/input.rs`.
+  Done: the tests passed on what Phase 2 built (`ChoiceGroup::Constants`, constant levels in `SignalReader`); no
+  code change was needed.
 
 **Checkpoint**: US4 acceptance scenarios 1–3 pass.
 

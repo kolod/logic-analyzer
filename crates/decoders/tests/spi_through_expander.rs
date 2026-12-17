@@ -361,3 +361,51 @@ fn the_result_does_not_depend_on_transactions_or_chunks() {
         );
     }
 }
+
+/// The states that bit-bang `bytes` in SPI mode 0 with CS held active (low) all along.
+fn states_held(bytes: &[u8]) -> Vec<u8> {
+    let mut states = vec![state(false, false, false)];
+    for byte in bytes {
+        for i in (0..8).rev() {
+            let bit = byte >> i & 1 != 0;
+            states.push(state(false, bit, false));
+            states.push(state(true, bit, false));
+        }
+        states.push(state(false, false, false));
+    }
+    states
+}
+
+/// SPI on the physical clock and data, with `enable` as its chip select.
+fn direct_with(capture: &Capture, enable: ChannelRef, limits: ChunkLimits) -> (JobEnd, Vec<Item>) {
+    let output = ItemStream::new();
+    let wiring = Wiring {
+        output: output.clone(),
+        ..Wiring::plain()
+    };
+    let setup = spi_setup(
+        ChannelRef::Physical(SCK),
+        ChannelRef::Physical(MOSI),
+        enable,
+    );
+    let mut job = spawn(capture, setup, wiring, limits);
+    (wait(&mut job), items(&output))
+}
+
+/// US4: CS tied to its active level (`0`) decodes as CS held active on a channel.
+#[test]
+fn spi_with_its_select_on_the_constant_0_equals_a_select_held_active() {
+    let bytes = [0xA5, 0x00, 0xFF, 0x3C];
+    let capture = capture(&states_held(&bytes), 4);
+    let limits = ChunkLimits {
+        max_edges: 64,
+        max_span: 2_048,
+    };
+    let (held, held_items) = direct_with(&capture, ChannelRef::Physical(CS), limits);
+    let (tied, tied_items) = direct_with(&capture, ChannelRef::Constant(false), limits);
+    assert_eq!(held.outcome.unwrap(), Outcome::Complete);
+    assert_eq!(tied.outcome.unwrap(), Outcome::Complete);
+    assert_eq!(words(&held_items), bytes, "{held_items:?}");
+    assert_eq!(tied_items, held_items);
+    assert_eq!(lane(&tied.results), lane(&held.results));
+}

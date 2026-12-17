@@ -1130,3 +1130,70 @@ fn pick_mode_needs_a_known_role_and_ends_with_a_change_of_tab() {
     assert_eq!(shell.state().pick, PickState::None);
     assert!(!shell.frame_plan(SIZE).picking);
 }
+
+// --- Constants (T064): `0` and `1` in a group of their own, offered to every role.
+
+#[test]
+fn the_constants_are_offered_to_every_role_in_their_own_group() {
+    let dir = TempDir::new("constants-group");
+    let mut shell = shell(&dir);
+    let (i2c, expander, spi) = expander_and_spi(&mut shell);
+    // A physical channel named 0 is not the constant 0.
+    done(
+        &mut shell,
+        Command::RenameChannel {
+            channel: 0,
+            name: "0".into(),
+        },
+    );
+    let _ = expander;
+    for (id, role) in [(spi, "clk"), (spi, "mosi"), (spi, "enable"), (i2c, "scl")] {
+        let choices = shell.channel_choices(id, role);
+        let groups: Vec<ChoiceGroup> = choices.iter().map(|c| c.group).collect();
+        let constants: Vec<&ChannelChoice> = choices
+            .iter()
+            .filter(|c| c.group == ChoiceGroup::Constants)
+            .collect();
+        assert_eq!(
+            constants.iter().map(|c| c.channel).collect::<Vec<_>>(),
+            vec![
+                Some(ChannelRef::Constant(false)),
+                Some(ChannelRef::Constant(true))
+            ],
+            "{role}"
+        );
+        // After "none" (when the role may be left unassigned), before the physical channels.
+        let first_constant = groups
+            .iter()
+            .position(|g| *g == ChoiceGroup::Constants)
+            .unwrap();
+        let first_physical = groups
+            .iter()
+            .position(|g| *g == ChoiceGroup::Physical)
+            .unwrap();
+        assert!(first_constant < first_physical, "{role}: {groups:?}");
+        assert!(
+            groups[..first_constant]
+                .iter()
+                .all(|g| *g == ChoiceGroup::None),
+            "{role}: {groups:?}"
+        );
+        assert_ne!(
+            constants[0].group_label,
+            find(&choices, ChannelRef::Physical(1)).group_label
+        );
+        // The channel named 0 is a physical channel with that name, apart from the constant.
+        let named = find(&choices, ChannelRef::Physical(0));
+        assert_eq!(
+            (named.group, named.name.as_str()),
+            (ChoiceGroup::Physical, "0")
+        );
+    }
+    // Assigning the constant keeps it a constant, whatever channel 0 is named.
+    assign(&mut shell, spi, "enable", ChannelRef::Constant(false));
+    let setup = &shell.state().decoders.instance(spi).unwrap().setup;
+    assert_eq!(
+        setup.channels.get("enable"),
+        Some(&ChannelRef::Constant(false))
+    );
+}

@@ -246,3 +246,21 @@ fn a_source_that_is_not_known_reads_as_unassigned() {
     assert_eq!(r.line_level("d", 1, 40), Level::Missing);
     assert!(r.edges(0, LENGTH).all(|e| e.role != "x" && e.line != 1));
 }
+
+/// US4: a role tied to `0` reads Low over the whole capture, gaps included, and never changes;
+/// only beyond the end is it missing.
+#[test]
+fn a_role_on_the_constant_0_reads_low_everywhere_with_no_edges() {
+    let mut s = Setup::new(2, READER.id);
+    s.channels
+        .insert("clk".to_owned(), ChannelRef::Constant(false));
+    let r = SignalReader::from_setup(snapshot(), &READER, &s, &|_| None);
+    assert!(r.role_assigned("clk"));
+    for p in 0..LENGTH {
+        assert_eq!(r.level("clk", p), Level::Low, "at {p}");
+    }
+    assert!(in_gap(GAP.start));
+    assert_eq!(r.level("clk", GAP.start), Level::Low);
+    assert_eq!(r.level("clk", LENGTH), Level::Missing);
+    assert_eq!(r.edges(0, LENGTH).count(), 0);
+}
