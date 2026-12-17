@@ -72,7 +72,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     input: Input::Items(I2C_ITEM),
     outputs: &[],
     // The stacked generator comes with user story 7 (T068).
-    generator: false,
+    generator: true,
     lane_rows: 1,
     needs_one_of: &[],
     block_outline: BlockOutline::Hexagon,

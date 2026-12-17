@@ -488,20 +488,20 @@ select.
 
 **Independent Test**: 1 000 seeds × every chip and address: the decoded `P0`–`P7` equal `expected()` (SC-007).
 
-- [ ] T066 [US7] Extract `I2cFramer` (draw a given transaction into a frame) from
+- [X] T066 [US7] Extract `I2cFramer` (draw a given transaction into a frame) from
   `crates/decoders/src/generators/i2c.rs`. The I2C generator must give the same samples as before: compare with a
   fixture taken from the current code for several seeds, and keep its round-trip tests unchanged.
-- [ ] T067 [P] [US7] Write failing tests in `crates/decoders/tests/pcf8574_roundtrip.rs`:
+- [X] T067 [P] [US7] Write failing tests in `crates/decoders/tests/pcf8574_roundtrip.rs`:
   - **round trip** over 1 000 seeds and every chip and address: positions and levels of every transition of P0–P7, and
     the not-known range before the first state, equal `generators::pcf8574::expected`;
   - **reproducibility**: the same seed and settings give identical samples;
   - **planted errors**: errors on give writes to other addresses and NAKs that the decoder ignores or marks as the
     contract says;
   - **claims**: the stacked claim replaces the I2C claim on SCL and SDA.
-- [ ] T068 [US7] Implement the stacked generator and `expected()` in `crates/decoders/src/generators/pcf8574.rs`
+- [X] T068 [US7] Implement the stacked generator and `expected()` in `crates/decoders/src/generators/pcf8574.rs`
   (contracts/pcf8574-decoder.md), and register it with `register_stacked_generator` in
   `crates/decoders/src/registry.rs`. Make T067 pass.
-- [ ] T069 [US7] Check the generator options in the decoder panel (`errors`, `error_rate`, inherited `startup`) in
+- [X] T069 [US7] Check the generator options in the decoder panel (`errors`, `error_rate`, inherited `startup`) in
   `crates/app/src/app.rs`, and add their strings in six languages if any are new.
 
 **Checkpoint**: quickstart scenario 1 runs on the virtual device with the expander's own signal.

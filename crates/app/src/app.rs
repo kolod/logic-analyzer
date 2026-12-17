@@ -4578,6 +4578,47 @@ mod tests {
     }
 
     #[test]
+    fn the_expander_offers_the_generator_errors_on_the_virtual_device() {
+        let _turn = render_turn();
+        let (mut app, _, expander, spi) = app_with_a_chain("expander-generator");
+        assert!(
+            app.shell
+                .state()
+                .decoders
+                .catalogue
+                .iter()
+                .any(|c| c.id == "pcf8574" && c.has_generator)
+        );
+        // Only the expander's block is open.
+        let _ = app.update(Message::DecoderToggled(spi));
+        let _ = app.update(Message::DecoderToggled(expander));
+        let errors = app.t("decoder-generator-errors");
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            let _ = ui.click(errors.as_str());
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::DecoderGenerator(id, "errors", 1) if *id == expander
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let setup = &app.shell.state().decoders.instance(expander).unwrap().setup;
+        assert_eq!(setup.generator.get("errors"), Some(&1));
+        // With errors on, their rate can be set.
+        let rate = app.t("decoder-generator-rate");
+        assert!(picker_ui(&app).find(rate.as_str()).is_ok());
+        let _ = app.update(Message::DecoderRateText(expander, "3".to_owned()));
+        let setup = &app.shell.state().decoders.instance(expander).unwrap().setup;
+        assert_eq!(setup.generator.get("error_rate"), Some(&3));
+    }
+
+    #[test]
     fn checking_a_pin_in_the_decoder_menu_shows_its_lane_under_the_expander_and_unchecking_removes_it()
      {
         let _turn = render_turn();

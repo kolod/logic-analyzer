@@ -228,6 +228,9 @@ role is optional and at least one must be given for a setup to be complete.
 - **The generator** of such a decoder is registered with `Registry::register_stacked_generator`: it is given the
   setup and all the setups, and its claim takes the place of the claims of the generators of the instances it
   reads where they cover the same channels.
+  The frames are drawn with the renderer of the generator below: UART's `generators::uart::Framer` for Modbus, and
+  since 2.0 I2C's `generators::i2c::I2cFramer`, which draws a `Transaction` (an address, its direction and data
+  bytes, each acknowledged or not) for the port expander.
 - **Items** may now carry a payload of up to 264 bytes, and a message argument may be up to 256 bytes (a list of
   values; the lane shows the longest form of a text that fits its block).
 

@@ -11,7 +11,7 @@
 | `signals`, `buses` | none |
 | `virtual_channels` | `P0`, `P1`, … `P7` |
 | `outputs` | none (it publishes levels, not items) |
-| `generator` | true (stacked); `false` until the generator below lands (T068) |
+| `generator` | true (stacked, see below) |
 | `lane_rows` | 1 |
 | `block_outline` | `Hexagon` |
 

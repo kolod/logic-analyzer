@@ -160,9 +160,11 @@ enum Planted {
     ByteCut,
 }
 
-/// The content of one frame.
+/// One transaction as it is put on the bus: the content of a frame, drawn by [`I2cFramer`]. The
+/// I2C generator draws its own from the seed; the generators of the decoders above it build theirs
+/// with [`Transaction::new`] and [`Transaction::push`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Frame {
+pub struct Transaction {
     bytes: [Byte; 12],
     /// The bytes that are sent whole.
     count: usize,
@@ -172,6 +174,76 @@ struct Frame {
     /// Bits of byte `count` that are sent before the stop cuts it short (0: none).
     cut_bits: u64,
     planted: Planted,
+}
+
+impl Transaction {
+    /// The most bytes a transaction holds, its address bytes included.
+    pub const MAX_BYTES: usize = 12;
+
+    fn empty() -> Self {
+        Self {
+            bytes: [Byte::default(); 12],
+            count: 0,
+            restart: false,
+            restart_before: 0,
+            cut_bits: 0,
+            planted: Planted::None,
+        }
+    }
+
+    /// A transaction to the 7-bit `address` in the direction `read`: its address byte,
+    /// acknowledged, and no data yet.
+    #[must_use]
+    pub fn new(address: u8, read: bool) -> Self {
+        let mut transaction = Self::empty();
+        transaction.bytes[0] = Byte {
+            value: address << 1 | u8::from(read),
+            nak: false,
+            role: Role::Address,
+            read,
+        };
+        transaction.count = 1;
+        transaction.restart_before = 1;
+        transaction
+    }
+
+    /// Adds a data byte; `nak` makes its ninth bit high (not acknowledged: by the target for a
+    /// write, by the controller after the last byte of a read). `false` when the transaction is
+    /// full or its address was not acknowledged, and nothing is added.
+    pub fn push(&mut self, value: u8, nak: bool) -> bool {
+        if self.count == 0 || self.count >= Self::MAX_BYTES || self.bytes[0].nak {
+            return false;
+        }
+        let read = self.bytes[0].read;
+        self.bytes[self.count] = Byte {
+            value,
+            nak,
+            role: Role::Data,
+            read,
+        };
+        self.count += 1;
+        self.restart_before = self.count;
+        true
+    }
+
+    /// The address is not acknowledged: the transaction ends after it.
+    pub fn nak_address(&mut self) {
+        self.bytes[0].nak = true;
+        self.count = 1;
+        self.restart_before = 1;
+    }
+
+    /// The bytes sent, the address included.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    /// Whether it holds no byte.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
 }
 
 impl Params {
@@ -212,21 +284,14 @@ impl Params {
         }
     }
 
-    fn frame(&self, k: u64) -> Frame {
+    fn frame(&self, k: u64) -> Transaction {
         let h = mix(self.seed ^ k.wrapping_mul(0xD6E8_FEB8_6659_FD93));
         let draw = |n: u64| mix(h ^ n.wrapping_mul(0x9E37_79B9_7F4A_7C15));
         let address = 0x08 + (draw(1) % 0x68) as u8;
         let read = draw(2) & 1 != 0;
         let mut split = self.max_bytes >= 2 && draw(3) % 4 == 0;
-        let mut frame = Frame {
-            bytes: [Byte::default(); 12],
-            count: 0,
-            restart: false,
-            restart_before: 0,
-            cut_bits: 0,
-            planted: Planted::None,
-        };
-        let push = |frame: &mut Frame, byte: Byte| {
+        let mut frame = Transaction::empty();
+        let push = |frame: &mut Transaction, byte: Byte| {
             frame.bytes[frame.count] = byte;
             frame.count += 1;
         };
@@ -318,7 +383,7 @@ impl Params {
     }
 
     /// Puts an error into a frame: the transaction ends early.
-    fn plant(&self, frame: &mut Frame, draw: &dyn Fn(u64) -> u64) {
+    fn plant(&self, frame: &mut Transaction, draw: &dyn Fn(u64) -> u64) {
         // A data byte written to the target, in the first part, that can go unacknowledged.
         let writable: Vec<usize> = (1..frame.restart_before.min(frame.count))
             .filter(|i| !frame.bytes[*i].read && !frame.bytes[*i].is_address())
@@ -356,12 +421,43 @@ impl Params {
         }
     }
 
+    /// The sample word at a position.
+    fn sample(&self, position: u64, startup: u64, cache: &mut Option<(u64, Transaction)>) -> u32 {
+        let (sda, scl) = if position < startup {
+            I2cFramer::startup_levels(position, startup)
+        } else {
+            let position = position - startup;
+            let length = self.frame_length();
+            let (k, r) = (position / length, position % length);
+            let frame = match cache {
+                Some((cached, frame)) if *cached == k => *frame,
+                _ => {
+                    let frame = self.frame(k);
+                    *cache = Some((k, frame));
+                    frame
+                }
+            };
+            I2cFramer::levels(&frame, r)
+        };
+        (u32::from(scl) << self.scl) | (u32::from(sda) << self.sda)
+    }
+}
+
+/// Draws I2C transactions with the timing of this generator: the one definition of what a frame
+/// looks like, shared by the I2C generator and the generators of the decoders above it (as UART's
+/// `Framer` is for Modbus). A frame is a lead-in, the transaction, a stop and idle bus; offsets are
+/// counted from the first sample of the frame.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct I2cFramer;
+
+impl I2cFramer {
     /// The `(sda, scl)` levels at offset `r` of a frame.
     ///
     /// SDA changes in the sample where SCL falls (the bit of a slot is set 4 samples before the slot's
     /// clock pulse starts, and held until the pulse has ended); in a start, a repeated start and a stop
     /// the edge of SDA is 8 samples from an edge of SCL.
-    fn levels(frame: &Frame, r: u64) -> (bool, bool) {
+    #[must_use]
+    pub fn levels(frame: &Transaction, r: u64) -> (bool, bool) {
         if r < LEAD_IN {
             return (true, true);
         }
@@ -430,7 +526,8 @@ impl Params {
     }
 
     /// The levels at a position of the start-up (which is `length` samples long).
-    fn startup_levels(position: u64, length: u64) -> (bool, bool) {
+    #[must_use]
+    pub fn startup_levels(position: u64, length: u64) -> (bool, bool) {
         let half = length / 2;
         if position < half {
             return (false, false);
@@ -443,29 +540,9 @@ impl Params {
         }
     }
 
-    /// The sample word at a position.
-    fn sample(&self, position: u64, startup: u64, cache: &mut Option<(u64, Frame)>) -> u32 {
-        let (sda, scl) = if position < startup {
-            Self::startup_levels(position, startup)
-        } else {
-            let position = position - startup;
-            let length = self.frame_length();
-            let (k, r) = (position / length, position % length);
-            let frame = match cache {
-                Some((cached, frame)) if *cached == k => *frame,
-                _ => {
-                    let frame = self.frame(k);
-                    *cache = Some((k, frame));
-                    frame
-                }
-            };
-            Self::levels(&frame, r)
-        };
-        (u32::from(scl) << self.scl) | (u32::from(sda) << self.sda)
-    }
-
     /// The offset in a frame of the first sample of a byte's first bit slot.
-    fn slot_start(frame: &Frame, byte: usize) -> u64 {
+    #[must_use]
+    pub fn slot_start(frame: &Transaction, byte: usize) -> u64 {
         let body = if frame.restart && byte >= frame.restart_before {
             frame.restart_before as u64 * BYTE
                 + RESTART
@@ -477,10 +554,24 @@ impl Params {
     }
 
     /// The offset in a frame at which the body (everything between the start and the stop) ends.
-    fn body_end(frame: &Frame) -> u64 {
+    #[must_use]
+    pub fn body_end(frame: &Transaction) -> u64 {
         let cut = frame.cut_bits * SLOT;
         let restart = if frame.restart { RESTART } else { 0 };
         LEAD_IN + START + frame.count as u64 * BYTE + restart + cut
+    }
+
+    /// The offset of the rising edge of SCL in the acknowledge bit of byte `byte`: where the
+    /// decoder ends the byte's item (`item.end - 1`).
+    #[must_use]
+    pub fn ack_edge(frame: &Transaction, byte: usize) -> u64 {
+        Self::slot_start(frame, byte) + 8 * SLOT + 4
+    }
+
+    /// The samples a frame of `frame` needs: up to the end of its stop and a short idle bus.
+    #[must_use]
+    pub fn length(frame: &Transaction) -> u64 {
+        Self::body_end(frame) + STOP + TAIL
     }
 }
 
@@ -488,7 +579,7 @@ impl Params {
 pub struct I2cSource {
     params: Params,
     startup: u64,
-    cache: Option<(u64, Frame)>,
+    cache: Option<(u64, Transaction)>,
 }
 
 impl SignalSource for I2cSource {
@@ -577,7 +668,7 @@ fn analyse(params: &Params, length: u64) -> Analysis {
         }
         for index in 0..=frame.count {
             if frame.restart && index == frame.restart_before {
-                let setup = base + Params::slot_start(&frame, index) - RESTART + 4;
+                let setup = base + I2cFramer::slot_start(&frame, index) - RESTART + 4;
                 rise(setup, &mut analysis);
                 let at = setup + 8;
                 if at < length {
@@ -586,7 +677,7 @@ fn analyse(params: &Params, length: u64) -> Analysis {
                     );
                 }
             }
-            let first = base + Params::slot_start(&frame, index) + 4;
+            let first = base + I2cFramer::slot_start(&frame, index) + 4;
             if index == frame.count {
                 // The byte that is cut short, if there is one: its pulses and nothing else.
                 for bit in 0..frame.cut_bits {
@@ -605,7 +696,7 @@ fn analyse(params: &Params, length: u64) -> Analysis {
                 // Where its item begins, and the address it names.
                 let (begin, ten) = match byte.role {
                     Role::Low => (
-                        base + Params::slot_start(&frame, index - 1) + 4,
+                        base + I2cFramer::slot_start(&frame, index - 1) + 4,
                         Some(
                             u16::from(frame.bytes[index - 1].value >> 1 & 3) << 8
                                 | u16::from(byte.value),
@@ -648,7 +739,7 @@ fn analyse(params: &Params, length: u64) -> Analysis {
                 }
             }
         }
-        let body_end = base + Params::body_end(&frame);
+        let body_end = base + I2cFramer::body_end(&frame);
         // The rising edge of SCL that sets the stop up, and the stop itself.
         rise(body_end + 4, &mut analysis);
         let stop = body_end + 12;
@@ -657,7 +748,7 @@ fn analyse(params: &Params, length: u64) -> Analysis {
                 .items
                 .push(Event::condition(items::STOP, direction).item(stop, stop + 1));
             if frame.planted == Planted::ByteCut {
-                let start = base + Params::slot_start(&frame, frame.count) + 4;
+                let start = base + I2cFramer::slot_start(&frame, frame.count) + 4;
                 analysis
                     .errors
                     .push(PlantedError::ByteCut { start, end: stop });
