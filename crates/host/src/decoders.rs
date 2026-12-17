@@ -113,6 +113,8 @@ pub struct CatalogueEntry {
     pub has_generator: bool,
     /// The buses it reads, in order (decoder API 2.0); empty for most decoders.
     pub buses: Vec<CatalogueBus>,
+    /// The names of the channels it publishes, in order (decoder API 2.0); empty for most decoders.
+    pub virtual_channels: Vec<String>,
 }
 
 /// A bus a decoder reads: the lines `{prefix}0` to `{prefix}{max - 1}`, assigned from the first.
@@ -462,6 +464,11 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                     min: bus.min,
                     max: bus.max,
                 })
+                .collect(),
+            virtual_channels: d
+                .virtual_channels
+                .iter()
+                .map(|channel| channel.name.to_owned())
                 .collect(),
         })
         .collect()

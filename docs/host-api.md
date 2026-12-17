@@ -330,7 +330,8 @@ does not exist.
 
 `State.decoders` holds the catalogue of registered decoders in the current language (name, description,
 signals, options with their types and defaults, and since 4.0 the buses it reads: `CatalogueEntry::buses`, each a
-`CatalogueBus { prefix, label, min, max }`), the instances (setup, state `Waiting`, `Running`,
+`CatalogueBus { prefix, label, min, max }`, and the names of the channels it publishes:
+`CatalogueEntry::virtual_channels`), the instances (setup, state `Waiting`, `Running`,
 `Finished`, `Cancelled` or `Failed`, whether the setup is complete, progress, the flags `incomplete`,
 `outdated` and `loaded`, the stable code of the last fault, and the counts of annotations and refused
 records), the reason the last command was refused (`refusal`: code and the setting), the selected
@@ -460,9 +461,23 @@ signal data, channel names or marker names.
 ## Compatibility
 
 Version 4.0 (virtual channels, spec 027) breaks 3.x: a setup assigns `ChannelRef`s instead of
-channel numbers (decoder API 2.0), `SetDecoderChannel` takes an `Option<ChannelRef>`, instances have
-an `ordinal` and `InstanceView::identifier_prefix()`, and sessions are saved with `DECO` 3 and `DANN`
-2; the decoder sections of older files are not read. The rest of 4.0 is described as it lands.
+channel numbers (decoder API 2.0), `SetDecoderChannel` takes an `Option<ChannelRef>`, and
+`Pointer::lane`, `Snapped::channel` and `ScrollToEdge::channel` are `ChannelRef`s. Instances have an
+`ordinal` and `InstanceView::identifier_prefix()`; copies to another tab are renumbered and their
+references rewritten. It adds the virtual lanes (`Presentation::virtual_lanes`, `ShowVirtualChannel`,
+`EditVirtualLane`, `LaneSlot::Virtual`, `FramePlan::virtual_lanes`, the `VLAN` section), the channel
+picker (`Shell::channel_choices`, `channel_identifier`, `channel_name`, `virtual_channels`), pick mode
+(`State::pick`, `BeginChannelPick`, `PickLane`, `CancelChannelPick`, `FramePlan::picking`), buses
+(`CatalogueEntry::buses`, `FillBus`), `CatalogueEntry::virtual_channels`, and the name rules of
+`RenameChannel`. Sessions are saved with `DECO` 3 and `DANN` 2. The decoder sections of older files,
+and of the temporary files of the tabs, are not read: those files open with their captures, views,
+markers and layouts, without decoders, and the warning `session.decoders_dropped`; a file that cannot be
+read at all is still refused and the current tab is kept. Saved results are a cache checked against
+the versions of the decoders (`notice-results-outdated`), and channel names no longer allowed are
+cleared on opening (`notice-channel-names-cleared`). The new codes are `decoder.virtual_channel_unknown`,
+`decoder.bus_size`, `decoder.source_incomplete`, `decoder.source_removed`,
+`decoder.pick_not_a_channel`, `channel.name_taken`, `channel.name_has_dot`, `session.decoders_dropped`
+and `host.virtual_lanes_invalid`.
 Version 3.1 adds the opening of files from outside: `OpenFiles`, `ReportUnknownArguments`,
 `State::queued_files` and the notice `notice-unknown-option`. Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
 `KeepCapture`, `ShowTab`, `NextTab`, `PreviousTab`, `CopyToTab`, `CloseTab`, `Changes::TABS`,

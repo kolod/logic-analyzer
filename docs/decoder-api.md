@@ -31,7 +31,8 @@ the application (version 1.0 adds no loading of decoders from files).
 A **descriptor** (`descriptor::Descriptor`, static data) and a way to create the state of one pass.
 
 ```text
-Descriptor { id, version, name, description, signals, options, input, outputs, generator }
+Descriptor { id, version, name, description, signals, options, input, outputs, generator,
+             lane_rows, needs_one_of, block_outline, buses, virtual_channels }
 create(setup: &Setup) -> Box<dyn Run>      // the setup was validated by the framework
 ```
 
@@ -67,7 +68,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | Field | Rules |
 |-------|-------|
 | `id` | ASCII lowercase letters, digits, `.` and `_`, at most 48 characters, unique in the registry |
-| `version` | `u16`, starts at 1, bumped when saved options or behaviour change incompatibly |
+| `version` | `u16`, starts at 1, raised on **any** change of the decoder's interface (signals, buses, options and their meaning, item kinds read or written, virtual channels) or of its results for the same input (2.0); the test `version_guard` fails when they change and the version does not |
 | `name`, `description` | static message keys |
 | `signals` | at most 16 `Signal { role, label, required, may_share }`; roles are identifiers, unique |
 | `options` | at most 16 `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean` |
@@ -77,8 +78,36 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `lane_rows` | the rows of spans and marks of its lane, 1 to 3 (1.2); 3 packs its annotations as before, 2 is for a decoder that draws blocks of the two bands |
 | `block_outline` | how the blocks of its lane are outlined (1.3): `Rectangle` (the default, as the I2C lane) or `Hexagon` (a point at each end, for the values of a bus) |
 | `needs_one_of` | roles of which at least one must be assigned in a complete setup (1.3); empty for a decoder with no such rule; each role exists and is not `required`, none is repeated |
+| `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max }`; see "Buses" |
+| `virtual_channels` | the channels it publishes (2.0), at most 32 `VirtualChannel { name }`; see "Publishing virtual channels" |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
+Since 2.0 it also checks that a virtual channel name is ASCII letters and digits, starts with a letter, is at most
+16 bytes and is unique; that a bus prefix is ASCII letters, starts with a letter, is at most 8 bytes and is unique
+among the buses, and that no signal role is named `{prefix}{digits}` of a bus; that `1 <= max <= 32` and
+`min <= max`; that a decoder that reads items declares no buses; and that the single roles and the bus maxima
+together are at most 96.
+
+### Channel references (2.0)
+
+```text
+enum ChannelRef {
+    Physical(u8),                                   // a channel of the capture, by index
+    Constant(bool),                                 // the constant levels 0 (false) and 1 (true)
+    Virtual { instance: InstanceId, channel: u8 },  // a channel another instance publishes
+}
+```
+
+`Setup::channels` maps each assigned role to a `ChannelRef` (it was a channel number in 1.x). A decoder does not
+need to know which kind of channel a role reads: it reads every kind through the `SignalReader`. It needs the
+`ChannelRef` only to target an overlay at the channel of a role.
+
+### Buses (2.0)
+
+A bus is a group of ordinary roles `{prefix}0` to `{prefix}{max - 1}` (`d0`, `d1`, ...), declared once with
+`Bus { prefix, label, min, max }`. The lines are entries of `Setup::channels` like any role; they are assigned from
+the first with no gap, the length of the bus is the number assigned, and a complete setup has at least `min`. The
+reader gives a bus as one input (see below), and the host offers one picker per line plus one for the next.
 
 ### Chunk
 
@@ -92,17 +121,37 @@ source has finished (the watermark).
 ### SignalReader (read-only access to the assigned channels)
 
 ```text
-edges(start, end) -> iterator of Edge { position, role, rising }   // merged over the assigned roles, by position
+edges(start, end) -> iterator of Edge { position, role, line, rising }   // merged over the assigned roles, by position
 level(role, position) -> Level                                    // High, Low or Missing; O(log N)
 role_assigned(role) -> bool
 length() -> u64
+bus_len(prefix) -> u8                                             // 2.0: the lines assigned, from {prefix}0
+line_level(prefix, line, position) -> Level                       // 2.0: level("{prefix}{line}", position)
 ```
+
+**Every kind of channel** (2.0) is read with the same calls:
+
+| Call | Recorded | Virtual | Constant |
+|---|---|---|---|
+| `level(role, p)` | as in 1.x | `Missing` in a gap, in a not-known range, or at or beyond the source's watermark | the constant level; `Missing` at or beyond the capture length |
+| `edges(start, end)` | as in 1.x | its transitions, merged by position | none |
+
+`Edge::line` is 0 for a single role. For a bus line, `Edge::role` is the bus prefix and `line` its number, so a
+decoder sees a bus as one input; simultaneous edges come in the order of the signals and buses of the descriptor,
+then in line order.
 
 An edge is the change between `position - 1` and `position`; it belongs to exactly one range of any
 partition of the positions (position 0 has none). Simultaneous edges come in the order of the roles of
 the descriptor. The reader reads the capture's snapshot of the moment the chunk was cut: positions at or
 beyond its length, positions inside a gap and unassigned roles return `Missing`. It cannot be used to
 change anything.
+
+### Chunks of a decoder that reads virtual channels (2.0)
+
+A chunk never extends beyond `min(capture length, the watermark of every source instance)`, so a decoder may treat
+every level inside `[chunk.start, chunk.end)` as final, as for recorded channels. The pass ends `Complete` only when
+the capture is closed and every source ended whole. If a source was cut, failed or was stopped by a limit, the pass
+ends `Cut` at its watermark, and the results are incomplete with the reason `decoder.source_incomplete`.
 
 ### Sink (what a decoder writes)
 
@@ -123,7 +172,9 @@ error flag says (the flag makes the outline heavier and is counted), and draws i
 fits.
 
 An **annotation** has a kind (`Range { start, end }` with `start <= end`, `Point { at }` or
-`Edge { at, rising }`), a target (`Lane` or an overlay on `Channel(c)`), a style (an optional colour 0 to 7
+`Edge { at, rising }`), a target (`Lane` or an overlay on `Channel(c)`, where `c` is a `ChannelRef` since 2.0: an
+overlay on a virtual channel is drawn on its lane when it is shown, one on a constant is accepted and never drawn,
+and one on a channel the setup does not read is refused), a style (an optional colour 0 to 7
 and a shape), a text (`Message { key, args }` with at most 4 arguments of at most 256 bytes, or `Literal` of at
 most 256 bytes) and an error flag. A mark on a signal (an overlay) is drawn centred in the lane of its
 channel; the arrow of an edge is always in the colour of that signal, and any other mark is too unless
@@ -136,6 +187,34 @@ sets, the limits above). An invalid record is **dropped and counted** (reported 
 `decoder.invalid_output`), never stored, and is not an error of the decoder. The sink also enforces the
 annotation count and memory budgets: past a budget `annotate` and `emit` return `Err(Limit)` and the
 decoder must return at once (`Limit` converts into a `DecodeError` with `?`).
+
+### Publishing virtual channels (2.0)
+
+A decoder that declares `virtual_channels` writes their levels with
+
+```text
+set_level(channel, position, high) -> Result<(), Limit>
+set_unknown(channel, position)     -> Result<(), Limit>
+```
+
+1. Every channel starts *not known* at position 0.
+2. `position` never goes back, per channel, and lies in `[chunk.start, chunk.end]`. A write that breaks this is
+   refused and counted (`Refusal::OutOfOrder`, `Refusal::OutOfChunk`), never stored, and the decoder carries on.
+3. `set_level` with the current level is not a transition and stores nothing. After `set_unknown` the next
+   `set_level` always stores.
+4. **A transition lies at the position of an edge of a real channel that caused it**: the edge of an input channel,
+   or an edge an item of the source reports (such as the I2C acknowledge edge). This is not checked at run time;
+   every decoder that publishes channels proves it with a test.
+5. The levels before the coverage of the pass (`final_through`) are final and are published to readers after each
+   chunk.
+6. Transitions are charged to the instance's memory budget and count towards the results limit like annotations;
+   past the limit `Limit` is returned, as for `annotate`.
+7. `channel` is an index into `virtual_channels`; an index out of range is refused and counted.
+
+A decoder that reads items may publish channels too (the I2C port expander does,
+[decoders/pcf8574.md](decoders/pcf8574.md)). It learns of the gaps of the capture from `ItemChunk::gaps`: the gaps
+that start in the chunk, sorted, each given once. It makes its channels not known from the start of a gap, because
+the levels after a gap are not known until an item shows them again.
 
 ### Errors a decoder returns
 
@@ -244,7 +323,13 @@ descriptor, the capture and the other instances: unknown decoder, channels that 
 missing or shared, options of the wrong type or range, a source that does not exist, does not produce
 what the decoder reads, closes a cycle or makes a chain deeper than 4, and the limit of 8 instances. The
 error code names the cause (`decoder.invalid_setup` names the setting; `decoder.stack_cycle`,
-`decoder.stack_incompatible`, `decoder.stack_too_deep`, `decoder.too_many_instances`).
+`decoder.stack_incompatible`, `decoder.stack_too_deep`, `decoder.too_many_instances`). Since 2.0, a
+`Physical` channel at or beyond the channel count is refused with `decoder.invalid_setup`, a `Virtual`
+channel of an instance that does not exist or that it does not declare with
+`decoder.virtual_channel_unknown`, a reference that makes an instance read itself, directly or through others,
+with `decoder.stack_cycle`, a bus with fewer than `min` lines, more than `max` or a gap with
+`decoder.bus_size`, and a dependency tree (item sources and virtual channels together) deeper than 4 with
+`decoder.stack_too_deep`.
 
 ## Results, lanes and overlays
 
@@ -259,7 +344,12 @@ depend on how many annotations the store holds.
 
 ## Versioning
 
-`DECODER_API_VERSION` is `1.4` (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor fields `needs_one_of` and `block_outline`; 1.4 added `Input::ItemRoles`, several item inputs of one decoder). Adding an optional capability that existing decoders can ignore is a
+`DECODER_API_VERSION` is `2.0`. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was
+updated with it: a channel assignment is a `ChannelRef` instead of a channel number, and an overlay targets a
+`ChannelRef`. It adds constants, buses (`Descriptor::buses`, `bus_len`, `line_level`, `Edge::line`), virtual
+channels (`Descriptor::virtual_channels`, `Sink::set_level`, `Sink::set_unknown`, `ItemChunk::gaps`) and chunks
+limited by their sources. There is no adapter for 1.x decoders: all of them are built in. Before it (1.1 added the optional `final_through`; 1.2 added the shapes `Part` and `Whole` and the descriptor field `lane_rows`; 1.3 added the descriptor fields `needs_one_of` and `block_outline`; 1.4 added `Input::ItemRoles`, several item inputs of one decoder). Adding an optional capability that existing decoders can ignore is a
 minor version; changing the meaning of a call, a chunk guarantee or a limit is a major version and
 requires every built-in decoder to be updated in the same merge. Each decoder has its own `version`
-(the descriptor field) for its saved options.
+(the descriptor field), raised on any change of its interface or of its results for the same input; saved
+results of another version are not used, the decoder runs again (`docs/host-api.md`, `DANN`).

@@ -535,20 +535,20 @@ and the bus can be filled by following channels or by names.
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T075 [P] Update `docs/decoder-api.md` to 2.0 (contracts/decoder-api-2.0.md), with the new rule of the
+- [X] T075 [P] Update `docs/decoder-api.md` to 2.0 (contracts/decoder-api-2.0.md), with the new rule of the
   decoder version (research R17) in the descriptor table and in "Adding a decoder" of `CONTRIBUTING.md`:
   - new sections for channel references, buses, reading every kind of channel, chunks limited by sources, and
     publishing virtual channels;
   - overlays;
   - the versioning paragraph.
-- [ ] T076 [P] Update `docs/host-api.md` to 4.0 (contracts/host-api-4.0.md):
+- [X] T076 [P] Update `docs/host-api.md` to 4.0 (contracts/host-api-4.0.md):
   - state, queries, commands, frame plan;
   - the `DECO`/`DANN` versions, `VLAN`, dropping old decoder sections, clearing names, refusing unreadable files;
   - saved results as a cache: the version rule of `DANN` blocks and `session.results_outdated` (research R17);
   - the Compatibility paragraph.
-- [ ] T077 [P] Write `docs/decoders/pcf8574.md` (what it reads, options, edges, lane, generator, limits), following
+- [X] T077 [P] Write `docs/decoders/pcf8574.md` (what it reads, options, edges, lane, generator, limits), following
   the other files in `docs/decoders/`.
-- [ ] T078 [P] Update `docs/user-guide.md`:
+- [X] T078 [P] Update `docs/user-guide.md`:
   - virtual channels, and showing them;
   - the picker and pick mode, the constants, buses;
   - the expander;
@@ -560,14 +560,14 @@ and the bus can be filled by following channels or by names.
   markers open as before (research R12).
 - [ ] T080 Update `roadmap.md`: mark 027 as merged once it is merged, and leave a note for 029–031 that
   `MAX_INSTANCES` / `MAX_STACK_DEPTH` must be revisited for the longer chains.
-- [ ] T081 Check every new message key in the six languages with the localization tests of `crates/i18n` (no missing
+- [X] T081 Check every new message key in the six languages with the localization tests of `crates/i18n` (no missing
   key, plurals where counts appear).
 - [ ] T082 Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and
   `cargo test --workspace` locally (`--exclude la-app` plus the la-app binary tests on Windows) and on Cubie through
   the pre-push hook. Run `cargo bench -p la-storage --bench viewport` and compare with the baseline (SC-004).
 - [ ] T083 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
   `specs/027-virtual-channels/quickstart.md`.
-- [ ] T084 Write `crates/decoders/tests/version_guard.rs` (FR-039, research R17): a table of `(decoder id, version,
+- [X] T084 Write `crates/decoders/tests/version_guard.rs` (FR-039, research R17): a table of `(decoder id, version,
   fingerprint)` for every built-in decoder (i2c, spi, uart, modbus, pcf8574), where the fingerprint is a stable hash
   (FNV-1a, not `DefaultHasher`) of the descriptor's interface and of the canonical `DANN` encoding of the decoder's
   results over fixed inputs (its generator for a few seeds), so it is the same on every platform and toolchain. The

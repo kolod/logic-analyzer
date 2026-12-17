@@ -183,6 +183,9 @@ the cycles, takes from them only the signals it needs, and knows nothing of the 
   two physical channels with the same name or a physical channel named `0` or `1`; whether the picker
   can be built from the widgets of iced 0.14 (`combo_box` filters as one types, but groups and colour
   marks may need an overlay of our own).
+- **For 029 to 031**: 027 keeps the limits of 007, at most 8 instances (`MAX_INSTANCES`) and a dependency tree
+  at most 4 deep (`MAX_STACK_DEPTH`, item sources and virtual channels together). A chain such as I2C →
+  expander → Parallel → HD44780, with Logic expressions beside it, comes close to both: revisit them there.
 
 ### Channel buses (028)
 

@@ -1401,4 +1401,11 @@ fn the_catalogue_lists_the_buses_of_a_decoder() {
             .buses
             .is_empty()
     );
+    // The channels a decoder publishes are listed by name.
+    let expander = catalogue.iter().find(|e| e.id == "pcf8574").unwrap();
+    assert_eq!(
+        expander.virtual_channels,
+        ["P0", "P1", "P2", "P3", "P4", "P5", "P6", "P7"]
+    );
+    assert!(entry.virtual_channels.is_empty());
 }
