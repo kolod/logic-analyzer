@@ -513,7 +513,7 @@ and the bus can be filled by following channels or by names.
 
 **Independent Test**: with the test bus decoder, choose lines, remove the last, fill by names, save and reopen.
 
-- [ ] T070 [P] [US5] Write failing host tests in `crates/host/tests/virtual_channels.rs`:
+- [X] T070 [P] [US5] Write failing host tests in `crates/host/tests/virtual_channels.rs`:
   - `SetDecoderChannel` on a bus line (`D3`) appends when it is the next line, replaces an assigned one, clears only
     the last, and refuses beyond `max` or a gap with `decoder.bus_size`;
   - `FillBus { Following }` takes the channels after the first in display order, until `max` or the end;
@@ -521,15 +521,15 @@ and the bus can be filled by following channels or by names.
     first missing number;
   - both refuse when the first line is not set;
   - a bus survives saving and reopening.
-- [ ] T071 [US5] Implement the bus-line rules of `SetDecoderChannel` and `FillBus` in `crates/host/src/channels.rs`
+- [X] T071 [US5] Implement the bus-line rules of `SetDecoderChannel` and `FillBus` in `crates/host/src/channels.rs`
   and `crates/host/src/command.rs`, `CatalogueEntry::buses` in `crates/host/src/decoders.rs`, and make T070 pass.
-- [ ] T072 [US5] Draw bus roles in the decoder block of `crates/app/src/app.rs`:
+- [X] T072 [US5] Draw bus roles in the decoder block of `crates/app/src/app.rs`:
   - one picker per chosen line plus one for the next line, up to `max`;
   - a remove button on the last line;
   - "fill with following" and "fill by names" once the first line is set.
-- [ ] T073 [US5] Add the `iced_test` test of quickstart scenario 4 in `crates/app`, with the test bus decoder of
+- [X] T073 [US5] Add the `iced_test` test of quickstart scenario 4 in `crates/app`, with the test bus decoder of
   `la_decoders::testing`.
-- [ ] T074 [P] [US5] Add the bus strings in all six languages.
+- [X] T074 [P] [US5] Add the bus strings in all six languages.
 
 **Checkpoint**: quickstart scenario 4 passes.
 

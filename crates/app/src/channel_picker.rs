@@ -61,7 +61,7 @@ pub struct Picker<'a> {
     /// The instance.
     pub instance: u32,
     /// The role (a signal role, or a bus line `d3`).
-    pub role: &'a str,
+    pub role: String,
     /// The rows, in the host's order.
     pub rows: Vec<Row>,
     /// The channel assigned now.

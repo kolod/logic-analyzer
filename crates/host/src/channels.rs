@@ -7,8 +7,9 @@ use la_decoders::setup::{InstanceId, Setup};
 use la_decoders::stack::dependants;
 use la_i18n::{Args, Key};
 
+use crate::command::FillBy;
 use crate::presentation::Colour;
-use crate::shell::Shell;
+use crate::shell::{Executed, Reject, Shell};
 
 /// The group of a row of the channel picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +251,86 @@ impl Shell {
         }
         role.to_owned()
     }
+}
+
+impl Shell {
+    /// `Command::FillBus`: the lines after the first become the channels that follow it, by the
+    /// picker's order or by name, up to the most lines of the bus (FR-028). Refused with
+    /// `decoder.bus_size` when the first line is not set.
+    pub(crate) fn fill_bus(
+        &mut self,
+        state: &mut crate::state::State,
+        id: InstanceId,
+        prefix: &str,
+        by: FillBy,
+    ) -> Result<Executed, Reject> {
+        let ignored = || Reject::Ignored(crate::error::INVALID_COMMAND);
+        let view = state.decoders.instance(id).ok_or_else(ignored)?;
+        let bus = self
+            .decoders
+            .registry
+            .get(&view.setup.decoder)
+            .and_then(|d| d.bus(prefix))
+            .ok_or_else(ignored)?;
+        let first_role = bus.line_role(0);
+        let Some(first) = view.setup.channels.get(&first_role).copied() else {
+            let error = la_decoders::error::bus_size(format!(
+                "channels.{first_role}: the first line of the bus is not set"
+            ));
+            return Ok(Self::refuse(state, &error));
+        };
+        // The channels a line can take, in the picker's order: no "none" and no constant.
+        let choices: Vec<(ChannelRef, String)> = self
+            .channel_choices(id, &first_role)
+            .into_iter()
+            .filter(|c| matches!(c.group, ChoiceGroup::Physical | ChoiceGroup::Instance(_)))
+            .filter_map(|c| c.channel.map(|channel| (channel, c.identifier)))
+            .collect();
+        let most = usize::from(bus.max);
+        let mut lines = vec![first];
+        match by {
+            FillBy::Following => lines.extend(
+                choices
+                    .iter()
+                    .skip_while(|(channel, _)| *channel != first)
+                    .skip(1)
+                    .map(|(channel, _)| *channel)
+                    .take(most.saturating_sub(1)),
+            ),
+            FillBy::Names => {
+                let mut name = self.channel_identifier(first);
+                while lines.len() < most {
+                    let Some(next) = next_name(&name) else {
+                        break;
+                    };
+                    let key = name_key(&next);
+                    let Some((channel, identifier)) =
+                        choices.iter().find(|(_, i)| name_key(i) == key)
+                    else {
+                        break;
+                    };
+                    lines.push(*channel);
+                    name.clone_from(identifier);
+                }
+            }
+        }
+        self.edit_decoder(state, id, |setup| {
+            for line in 1..bus.max {
+                setup.channels.remove(&bus.line_role(line));
+            }
+            for (line, channel) in (0..bus.max).zip(lines).skip(1) {
+                setup.channels.insert(bus.line_role(line), channel);
+            }
+        })
+    }
+}
+
+/// The name that follows `name` in a bus: its number plus one (`D0` → `D1`, `DB4` → `DB5`); none
+/// for a name that does not end with a number.
+fn next_name(name: &str) -> Option<String> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let number: u64 = name.get(stem.len()..)?.parse().ok()?;
+    Some(format!("{stem}{}", number.checked_add(1)?))
 }
 
 /// Whether `role` of `descriptor` must be assigned; `None` when the decoder has no such role. A bus

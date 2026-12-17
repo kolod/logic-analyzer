@@ -1197,3 +1197,208 @@ fn the_constants_are_offered_to_every_role_in_their_own_group() {
         Some(&ChannelRef::Constant(false))
     );
 }
+
+// --- Buses (T070): the lines of a bus are assigned from the first with no gap, and the bus can be
+// filled from its first line (FR-027, FR-028).
+
+use la_host::FillBy;
+
+/// A finished capture of 16 channels with an instance of the test bus decoder (lines `d0` to
+/// `d7`): the shell and the instance.
+fn bus_shell(dir: &TempDir) -> (Shell, u32) {
+    let mut shell = finished_shell(dir, 0xFFFF, 10_000, 3);
+    for (descriptor, create) in testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    let id = add(&mut shell, "test.bus_value");
+    (shell, id)
+}
+
+/// Sets or clears a line and gives the code of the refusal, if any.
+fn set_line(
+    shell: &mut Shell,
+    id: u32,
+    role: &str,
+    channel: Option<ChannelRef>,
+) -> Option<&'static str> {
+    let _ = shell.apply(Command::SetDecoderChannel {
+        id,
+        role: role.into(),
+        channel,
+    });
+    shell.state().decoders.refusal.as_ref().map(|r| r.code)
+}
+
+/// Fills the bus `d` and gives the code of the refusal, if any.
+fn fill(shell: &mut Shell, id: u32, by: FillBy) -> Option<&'static str> {
+    let _ = shell.apply(Command::FillBus {
+        id,
+        prefix: "d".into(),
+        by,
+    });
+    shell.state().decoders.refusal.as_ref().map(|r| r.code)
+}
+
+/// The lines of the bus `d`, in order.
+fn bus(shell: &Shell, id: u32) -> Vec<ChannelRef> {
+    let setup = &instance(shell, id).setup;
+    (0..)
+        .map_while(|line| setup.channels.get(&format!("d{line}")).copied())
+        .collect()
+}
+
+fn physicals(channels: &[u8]) -> Vec<ChannelRef> {
+    channels.iter().map(|c| ChannelRef::Physical(*c)).collect()
+}
+
+#[test]
+fn a_bus_line_is_appended_replaced_and_cleared_only_from_the_end() {
+    let dir = TempDir::new("bus-lines");
+    let (mut shell, id) = bus_shell(&dir);
+    let p = |c| Some(ChannelRef::Physical(c));
+    assert_eq!(set_line(&mut shell, id, "d0", p(0)), None);
+    // A gap is refused.
+    assert_eq!(
+        set_line(&mut shell, id, "d2", p(2)),
+        Some("decoder.bus_size")
+    );
+    assert_eq!(set_line(&mut shell, id, "d1", p(1)), None);
+    // An assigned line is replaced.
+    assert_eq!(set_line(&mut shell, id, "d1", p(3)), None);
+    assert_eq!(bus(&shell, id), physicals(&[0, 3]));
+    // Only the last line can be cleared.
+    assert_eq!(
+        set_line(&mut shell, id, "d0", None),
+        Some("decoder.bus_size")
+    );
+    assert_eq!(bus(&shell, id), physicals(&[0, 3]));
+    assert_eq!(set_line(&mut shell, id, "d1", None), None);
+    assert_eq!(bus(&shell, id), physicals(&[0]));
+    // Up to the maximum of 8 lines, and no further.
+    for line in 1..8u8 {
+        assert_eq!(set_line(&mut shell, id, &format!("d{line}"), p(line)), None);
+    }
+    assert_eq!(
+        set_line(&mut shell, id, "d8", p(8)),
+        Some("decoder.bus_size")
+    );
+    assert_eq!(bus(&shell, id), physicals(&[0, 1, 2, 3, 4, 5, 6, 7]));
+}
+
+#[test]
+fn filling_with_following_channels_stops_at_the_maximum_or_the_end() {
+    let dir = TempDir::new("bus-following");
+    let (mut shell, id) = bus_shell(&dir);
+    assign(&mut shell, id, "d0", ChannelRef::Physical(2));
+    assert_eq!(fill(&mut shell, id, FillBy::Following), None);
+    assert_eq!(bus(&shell, id), physicals(&[2, 3, 4, 5, 6, 7, 8, 9]));
+    // From near the end, the bus ends with the last channel; the lines beyond are cleared.
+    assign(&mut shell, id, "d0", ChannelRef::Physical(12));
+    assert_eq!(fill(&mut shell, id, FillBy::Following), None);
+    assert_eq!(bus(&shell, id), physicals(&[12, 13, 14, 15]));
+}
+
+#[test]
+fn filling_by_names_follows_the_numbers_ignoring_case_and_stops_at_a_missing_one() {
+    let dir = TempDir::new("bus-names");
+    let (mut shell, id) = bus_shell(&dir);
+    for (channel, name) in [
+        (0, "D0"),
+        (5, "d1"),
+        (2, "D2"),
+        (9, "D3"),
+        (4, "D5"),
+        (10, "DB4"),
+        (11, "db5"),
+        (12, "DB6"),
+    ] {
+        assert_eq!(rename(&mut shell, channel, name), None);
+    }
+    assign(&mut shell, id, "d0", ChannelRef::Physical(0));
+    assert_eq!(fill(&mut shell, id, FillBy::Names), None);
+    // D4 is missing: D5 is not taken.
+    assert_eq!(bus(&shell, id), physicals(&[0, 5, 2, 9]));
+    assign(&mut shell, id, "d0", ChannelRef::Physical(10));
+    assert_eq!(fill(&mut shell, id, FillBy::Names), None);
+    assert_eq!(bus(&shell, id), physicals(&[10, 11, 12]));
+}
+
+#[test]
+fn filling_by_names_stops_at_the_maximum() {
+    let dir = TempDir::new("bus-names-max");
+    let (mut shell, id) = bus_shell(&dir);
+    for channel in 0..16u8 {
+        assert_eq!(rename(&mut shell, channel, &format!("D{channel}")), None);
+    }
+    assign(&mut shell, id, "d0", ChannelRef::Physical(0));
+    assert_eq!(fill(&mut shell, id, FillBy::Names), None);
+    assert_eq!(bus(&shell, id), physicals(&[0, 1, 2, 3, 4, 5, 6, 7]));
+}
+
+#[test]
+fn filling_is_refused_until_the_first_line_is_set() {
+    let dir = TempDir::new("bus-fill-empty");
+    let (mut shell, id) = bus_shell(&dir);
+    for by in [FillBy::Following, FillBy::Names] {
+        assert_eq!(fill(&mut shell, id, by), Some("decoder.bus_size"));
+        assert!(bus(&shell, id).is_empty());
+    }
+}
+
+#[test]
+fn a_bus_survives_saving_and_reopening() {
+    let dir = TempDir::new("bus-session");
+    let (mut shell, id) = bus_shell(&dir);
+    for (line, channel) in [7u8, 3, 11].into_iter().enumerate() {
+        assign(
+            &mut shell,
+            id,
+            &format!("d{line}"),
+            ChannelRef::Physical(channel),
+        );
+    }
+    let path = dir.path().join("bus.las");
+    done(&mut shell, Command::SaveSessionAs(path.clone()));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while shell.state().operation.is_some() {
+        shell.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the save did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let mut reopened = Shell::new(la_host::ShellConfig::for_tests(dir.path()));
+    for (descriptor, create) in testing::fixtures() {
+        reopened.register_decoder(descriptor, create).unwrap();
+    }
+    done(&mut reopened, Command::OpenSession(path));
+    while reopened.state().operation.is_some() || reopened.state().capture.is_none() {
+        reopened.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the load did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let instances = &reopened.state().decoders.instances;
+    assert_eq!(instances.len(), 1);
+    assert_eq!(bus(&reopened, instances[0].id), physicals(&[7, 3, 11]));
+}
+
+#[test]
+fn the_catalogue_lists_the_buses_of_a_decoder() {
+    let dir = TempDir::new("bus-catalogue");
+    let (shell, _) = bus_shell(&dir);
+    let catalogue = &shell.state().decoders.catalogue;
+    let entry = catalogue.iter().find(|e| e.id == "test.bus_value").unwrap();
+    let buses: Vec<(&str, u8, u8)> = entry
+        .buses
+        .iter()
+        .map(|b| (b.prefix.as_str(), b.min, b.max))
+        .collect();
+    assert_eq!(buses, [("d", 1, 8)]);
+    assert!(!entry.buses[0].label.is_empty());
+    assert!(
+        catalogue
+            .iter()
+            .find(|e| e.id == "i2c")
+            .unwrap()
+            .buses
+            .is_empty()
+    );
+}

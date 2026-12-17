@@ -3266,7 +3266,7 @@ impl App {
                     signal.label.clone(),
                     crate::channel_picker::view(crate::channel_picker::Picker {
                         instance: id,
-                        role: &signal.role,
+                        role: signal.role.clone(),
                         rows,
                         current,
                         open,
@@ -3274,6 +3274,89 @@ impl App {
                         texts: self.picker_texts(),
                     }),
                 ));
+            }
+            for bus in &entry.buses {
+                // One picker per line chosen and one for the next, up to the most lines (FR-027).
+                let assigned = (0..bus.max)
+                    .take_while(|line| {
+                        instance
+                            .setup
+                            .channels
+                            .contains_key(&format!("{}{line}", bus.prefix))
+                    })
+                    .count();
+                let mut lines = column![text(bus.label.clone()).size(12)].spacing(3);
+                for line in 0..bus.max {
+                    let index = usize::from(line);
+                    if index > assigned {
+                        break;
+                    }
+                    let role = format!("{}{line}", bus.prefix);
+                    let rows = self.picker_rows(id, &role);
+                    let current = instance.setup.channels.get(&role).copied();
+                    unrecorded_assigned |= self.unrecorded_assigned(id, &role);
+                    let open = self
+                        .picker
+                        .as_ref()
+                        .is_some_and(|(i, r)| *i == id && *r == role);
+                    let picker = crate::channel_picker::view(crate::channel_picker::Picker {
+                        instance: id,
+                        role: role.clone(),
+                        rows,
+                        current,
+                        open,
+                        filter: if open { &self.picker_filter } else { "" },
+                        texts: self.picker_texts(),
+                    });
+                    // The last chosen line can be removed; the bus never has a gap.
+                    let field: Element<'_, Message> = if index.saturating_add(1) == assigned {
+                        row![
+                            picker,
+                            tooltip(
+                                button(icons::icon(Icon::Trash, false))
+                                    .style(button::text)
+                                    .padding(2)
+                                    .on_press(Message::Run(Command::SetDecoderChannel {
+                                        id,
+                                        role: role.clone(),
+                                        channel: None,
+                                    })),
+                                container(text(self.t("decoder-bus-remove-line")).size(12))
+                                    .padding(4)
+                                    .style(container::bordered_box),
+                                tooltip::Position::Top,
+                            )
+                        ]
+                        .spacing(4)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                    } else {
+                        picker
+                    };
+                    lines = lines.push(labelled(role.to_uppercase(), field));
+                }
+                // Once the first line is chosen, the rest can be filled in one step (FR-028).
+                if assigned >= 1 && assigned < usize::from(bus.max) {
+                    let fill = |key: &'static str, by: la_host::FillBy| {
+                        button(text(self.t(key)).size(12))
+                            .style(button::secondary)
+                            .padding([2, 6])
+                            .on_press(Message::Run(Command::FillBus {
+                                id,
+                                prefix: bus.prefix.clone(),
+                                by,
+                            }))
+                    };
+                    lines = lines.push(
+                        row![
+                            fill("decoder-bus-fill-following", la_host::FillBy::Following),
+                            fill("decoder-bus-fill-names", la_host::FillBy::Names),
+                        ]
+                        .spacing(4)
+                        .wrap(),
+                    );
+                }
+                block = block.push(lines);
             }
             if unrecorded_assigned {
                 block = block.push(
@@ -4435,6 +4518,132 @@ mod tests {
         let _ = app.update(Message::DecoderToggled(i2c));
         let _ = app.update(Message::DecoderToggled(expander));
         (app, i2c, expander, spi)
+    }
+
+    /// Quickstart scenario 4 (spec 027, US5): the test bus decoder on 16 channels named `D0` to
+    /// `D15`. Its lines are chosen one by one, filled by names up to its maximum of 8, the last is
+    /// removed, and the bus is the same after saving and reopening.
+    #[test]
+    fn quickstart_4_a_bus_is_chosen_line_by_line_filled_by_names_and_kept_in_the_session() {
+        let _turn = render_turn();
+        let dir = std::env::temp_dir().join(format!("la-app-bus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        for edit in [
+            ConfigEdit::Realtime(false),
+            ConfigEdit::Channels(la_devices::ChannelSet::from_u32(0xFFFF)),
+            ConfigEdit::SampleRate(1_000_000),
+            ConfigEdit::Length(50_000),
+            ConfigEdit::Seed(Some(3)),
+        ] {
+            let _ = app.update(Message::Run(Command::EditConfig(edit)));
+        }
+        let _ = app.update(Message::Run(Command::StartCapture));
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app.shell.state().activity != Activity::Idle {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the capture did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = app.update(Message::AreaResized(1000.0));
+        for channel in 0..16_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: "test.bus_value".to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let lines = |app: &App| -> Vec<ChannelRef> {
+            let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+            (0..)
+                .map_while(|line| setup.channels.get(&format!("d{line}")).copied())
+                .collect()
+        };
+        let physical =
+            |count: u8| -> Vec<ChannelRef> { (0..count).map(ChannelRef::Physical).collect() };
+        let fill_names = app.t("decoder-bus-fill-names");
+        // One picker, for D0, and nothing to fill yet.
+        {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D0").is_ok());
+            assert!(ui.find("D1").is_err());
+            assert!(ui.find(fill_names.as_str()).is_err());
+        }
+        // Choosing D0 brings a picker for D1 and the fill buttons.
+        let _ = app.update(Message::PickerChoose(
+            id,
+            "d0".to_owned(),
+            Some(ChannelRef::Physical(0)),
+        ));
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D1").is_ok());
+            assert!(
+                ui.find(app.t("decoder-bus-fill-following").as_str())
+                    .is_ok()
+            );
+            let _ = ui.click(fill_names.as_str());
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::FillBus { .. }))),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        // Filled by names, up to the maximum of 8: no picker for a ninth line, nothing to fill.
+        assert_eq!(lines(&app), physical(8));
+        {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D8").is_err());
+            assert!(ui.find(fill_names.as_str()).is_err());
+        }
+        // Removing the last line (the button by the last picker).
+        let _ = app.update(Message::Run(Command::SetDecoderChannel {
+            id,
+            role: "d7".to_owned(),
+            channel: None,
+        }));
+        assert_eq!(lines(&app), physical(7));
+        // Saved and reopened: the same seven lines, in order.
+        let path = dir.join("bus.lasession");
+        let _ = app.update(Message::Run(Command::SaveSessionAs(path.clone())));
+        while app.shell.operation_running() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the save did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let reopened_dir = dir.join("reopened");
+        std::fs::create_dir_all(&reopened_dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&reopened_dir)));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        let _ = app.update(Message::Run(Command::OpenSession(path)));
+        while app.shell.operation_running() || app.shell.state().capture.is_none() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the session did not open");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let instances = &app.shell.state().decoders.instances;
+        assert_eq!(instances.len(), 1);
+        let setup = &instances[0].setup;
+        let reopened: Vec<ChannelRef> = (0..)
+            .map_while(|line| setup.channels.get(&format!("d{line}")).copied())
+            .collect();
+        assert_eq!(reopened, physical(7));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     fn picker_ui(app: &App) -> iced_test::Simulator<'_, Message> {

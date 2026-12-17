@@ -1045,6 +1045,7 @@ impl Shell {
                     }
                 })
             }
+            Command::FillBus { id, prefix, by } => self.fill_bus(state, id, &prefix, by),
             Command::SetDecoderOption { id, option, value } => {
                 self.edit_decoder(state, id, |setup| {
                     setup.options.insert(option, value);

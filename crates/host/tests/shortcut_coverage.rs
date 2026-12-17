@@ -83,7 +83,7 @@ const SETTINGS_DIALOG: [&str; 5] = [
 ];
 
 /// Controls of the side panels and the toolbar: reachable with Tab and the keyboard in them.
-const FOCUSABLE_CONTROLS: [&str; 43] = [
+const FOCUSABLE_CONTROLS: [&str; 44] = [
     "RefreshDevices",
     "ShowTab",
     "CopyToTab",
@@ -122,6 +122,8 @@ const FOCUSABLE_CONTROLS: [&str; 43] = [
     "BeginChannelPick",
     "PickLane",
     "CancelChannelPick",
+    // The fill buttons of a bus (spec 027, US5).
+    "FillBus",
     "RemoveDecoder",
     "RunDecoder",
     "StackDecoder",

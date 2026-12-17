@@ -198,6 +198,16 @@ pub enum AnnotationTarget {
     Previous,
 }
 
+/// How `Command::FillBus` chooses the lines after the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillBy {
+    /// The channels that follow the first line in the channel picker's list, in order.
+    Following,
+    /// The channels whose identifiers share the first line's prefix and carry the next numbers
+    /// (`D0`, `D1`, ...; case is ignored).
+    Names,
+}
+
 /// Everything a user interface can ask of the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -444,6 +454,16 @@ pub enum Command {
         /// The channel, or none.
         channel: Option<la_decoders::ChannelRef>,
     },
+    /// Fills a bus of an instance from its first line (FR-028). The lines after the first are
+    /// replaced; filling stops at the most lines of the bus or at the first channel missing.
+    FillBus {
+        /// The instance.
+        id: u32,
+        /// The prefix of the bus (`d`).
+        prefix: String,
+        /// Which channels follow the first line.
+        by: FillBy,
+    },
     /// Sets one option of an instance.
     SetDecoderOption {
         /// The instance.
@@ -654,6 +674,7 @@ impl Command {
                 | Command::AddDecoder { .. }
                 | Command::ConfigureDecoder { .. }
                 | Command::SetDecoderChannel { .. }
+                | Command::FillBus { .. }
                 | Command::SetDecoderOption { .. }
                 | Command::RenameDecoder { .. }
                 | Command::ShowDecoderLane { .. }
@@ -730,6 +751,7 @@ impl Command {
             Command::AddDecoder { .. } => "add_decoder",
             Command::ConfigureDecoder { .. } => "configure_decoder",
             Command::SetDecoderChannel { .. } => "set_decoder_channel",
+            Command::FillBus { .. } => "fill_bus",
             Command::SetDecoderOption { .. } => "set_decoder_option",
             Command::RenameDecoder { .. } => "rename_decoder",
             Command::ShowDecoderLane { .. } => "show_decoder_lane",

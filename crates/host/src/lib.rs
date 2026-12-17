@@ -45,7 +45,7 @@ pub mod vlan_section;
 pub mod window;
 
 pub use command::{
-    AnnotationTarget, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision, Guarded,
+    AnnotationTarget, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision, FillBy, Guarded,
     NEEDS_PATH, Outcome, PanStep, Tick, ZoomAnchor, ZoomDirection, ZoomFactor,
 };
 pub use devices::SignalProfile;

@@ -111,6 +111,21 @@ pub struct CatalogueEntry {
     pub inputs: Vec<CatalogueInput>,
     /// Whether a generator exists for it.
     pub has_generator: bool,
+    /// The buses it reads, in order (decoder API 2.0); empty for most decoders.
+    pub buses: Vec<CatalogueBus>,
+}
+
+/// A bus a decoder reads: the lines `{prefix}0` to `{prefix}{max - 1}`, assigned from the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueBus {
+    /// The prefix of its lines (`d`).
+    pub prefix: String,
+    /// The label in the current language.
+    pub label: String,
+    /// The lines a complete setup needs (0: the bus is optional).
+    pub min: u8,
+    /// The most lines.
+    pub max: u8,
 }
 
 /// Where an instance is in its life.
@@ -438,6 +453,16 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                 _ => Vec::new(),
             },
             has_generator: d.generator,
+            buses: d
+                .buses
+                .iter()
+                .map(|bus| CatalogueBus {
+                    prefix: bus.prefix.to_owned(),
+                    label: text(bus.label),
+                    min: bus.min,
+                    max: bus.max,
+                })
+                .collect(),
         })
         .collect()
 }

@@ -140,7 +140,8 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `DismissAllNotices` | |
 | Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options and no channels yet; refused with `decoder.too_many_instances` at eight instances |
 | | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass |
-| | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect |
+| | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect. For a bus line `{prefix}{n}`, `n` is at most the number of lines assigned (equal appends) and only the last line can be cleared, so a bus has no gap; anything else is refused with `decoder.bus_size` |
+| | `FillBus { id, prefix, by }` | fills the bus `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
 | | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
@@ -328,7 +329,8 @@ does not exist.
 ## Decoders
 
 `State.decoders` holds the catalogue of registered decoders in the current language (name, description,
-signals, options with their types and defaults), the instances (setup, state `Waiting`, `Running`,
+signals, options with their types and defaults, and since 4.0 the buses it reads: `CatalogueEntry::buses`, each a
+`CatalogueBus { prefix, label, min, max }`), the instances (setup, state `Waiting`, `Running`,
 `Finished`, `Cancelled` or `Failed`, whether the setup is complete, progress, the flags `incomplete`,
 `outdated` and `loaded`, the stable code of the last fault, and the counts of annotations and refused
 records), the reason the last command was refused (`refusal`: code and the setting), the selected
