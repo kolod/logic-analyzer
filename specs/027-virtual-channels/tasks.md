@@ -554,7 +554,7 @@ and the bus can be filled by following channels or by names.
   - the expander;
   - the name rules;
   - that files saved before this version open without their decoders, which must be added again.
-- [ ] T079 Release notes are generated from the merged changes (024), and the maintainer edits them on the release
+- [X] T079 Release notes are generated from the merged changes (024), and the maintainer edits them on the release
   page. Put a "Breaking" paragraph in the PR description of this feature, ready to paste: the decoders of sessions and
   temporary tab files saved by earlier versions are not carried over and must be added again; the captures, views and
   markers open as before (research R12).

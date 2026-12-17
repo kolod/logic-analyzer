@@ -138,9 +138,7 @@ fn expected_pin(states: &[(u64, u8, Kind)], pin: u8, end: u64) -> (Vec<(u64, boo
     let mut level: Option<bool> = None;
     for (position, state, _) in states.iter().filter(|s| s.0 < end) {
         let high = state >> pin & 1 != 0;
-        if let Some(was) = level
-            && was != high
-        {
+        if level.is_some_and(|was| was != high) {
             out.push((*position, high));
         }
         level = Some(high);
