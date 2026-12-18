@@ -558,7 +558,7 @@ and the bus can be filled by following channels or by names.
   page. Put a "Breaking" paragraph in the PR description of this feature, ready to paste: the decoders of sessions and
   temporary tab files saved by earlier versions are not carried over and must be added again; the captures, views and
   markers open as before (research R12).
-- [ ] T080 Update `roadmap.md`: mark 027 as merged once it is merged, and leave a note for 029–031 that
+- [X] T080 Update `roadmap.md`: mark 027 as merged once it is merged, and leave a note for 029–031 that
   `MAX_INSTANCES` / `MAX_STACK_DEPTH` must be revisited for the longer chains.
 - [X] T081 Check every new message key in the six languages with the localization tests of `crates/i18n` (no missing
   key, plurals where counts appear).
