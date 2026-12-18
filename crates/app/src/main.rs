@@ -9,6 +9,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod channel_picker;
 mod cli;
 mod decoder_view;
 mod dialogs;

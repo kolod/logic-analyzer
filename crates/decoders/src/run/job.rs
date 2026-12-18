@@ -4,14 +4,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use la_core::Error;
-use la_storage::Snapshot;
+use la_storage::{DerivedSnapshot, Snapshot};
 
-use super::{End, Run, Sink};
+use super::{DerivedSource, End, Run, Sink};
 use crate::descriptor::Descriptor;
 use crate::error;
 use crate::input::{Chunk, ItemChunk, SignalReader, SnapshotSource};
 use crate::model::Bounds;
-use crate::setup::Setup;
+use crate::setup::{InstanceId, Setup};
 use crate::stack::ItemInput;
 use crate::store::Full;
 
@@ -70,6 +70,10 @@ pub struct Pass {
     chunks: u64,
     /// The coverage reported so far; it never goes back.
     reported: u64,
+    /// The instances whose channels the setup reads, with what they publish (decoder API 2.0).
+    sources: Vec<(InstanceId, DerivedSource)>,
+    /// Where the channels this instance publishes go.
+    output: Option<DerivedSource>,
 }
 
 impl Pass {
@@ -79,8 +83,12 @@ impl Pass {
         descriptor: &'static Descriptor,
         setup: Setup,
         run: Box<dyn Run>,
-        sink: Sink,
+        mut sink: Sink,
     ) -> Self {
+        sink.set_virtual_channels(
+            u8::try_from(descriptor.virtual_channels.len()).unwrap_or(u8::MAX),
+        );
+        sink.set_targets(setup.channels.values().copied());
         Self {
             run,
             descriptor,
@@ -89,7 +97,61 @@ impl Pass {
             position: 0,
             chunks: 0,
             reported: 0,
+            sources: Vec::new(),
+            output: None,
         }
+    }
+
+    /// Reads the channels of other instances from these sources: a chunk never goes beyond the
+    /// watermark of any of them, and the pass ends whole only when they all ended whole.
+    #[must_use]
+    pub fn with_sources(mut self, sources: Vec<(InstanceId, DerivedSource)>) -> Self {
+        self.sources = sources;
+        self
+    }
+
+    /// Publishes the channels of this instance to `output` after every chunk.
+    #[must_use]
+    pub fn with_output(mut self, output: DerivedSource) -> Self {
+        self.output = Some(output);
+        self
+    }
+
+    /// Publishes the channels of this instance to its output, if it has one.
+    pub fn publish_channels(&mut self) {
+        if let Some(snapshot) = self.sink.publish_channels() {
+            if let Some(output) = &self.output {
+                output.publish(snapshot);
+            }
+        }
+    }
+
+    /// Ends the channels of this instance (whole or not) and publishes them.
+    pub fn end_channels(&mut self, whole: bool) {
+        self.sink.end_channels(whole);
+        self.publish_channels();
+    }
+
+    /// What each source has published so far (`None` before its first publication).
+    fn source_states(&self) -> Vec<(InstanceId, Option<DerivedSnapshot>)> {
+        self.sources
+            .iter()
+            .map(|(id, source)| (*id, source.latest()))
+            .collect()
+    }
+
+    /// The reader of the setup over `snapshot` and the published `states` of the sources.
+    fn reader(
+        &self,
+        snapshot: &Snapshot,
+        states: &[(InstanceId, Option<DerivedSnapshot>)],
+    ) -> SignalReader {
+        SignalReader::from_setup(snapshot.clone(), self.descriptor, &self.setup, &|id| {
+            states
+                .iter()
+                .find(|(i, _)| *i == id)
+                .and_then(|(_, s)| s.clone())
+        })
     }
 
     /// Everything before this position has been processed.
@@ -118,12 +180,12 @@ impl Pass {
 
     /// The end of the chunk that starts at the current position: at most `max_span` positions and
     /// at most `max_edges` edges, and not beyond the snapshot.
-    fn chunk_end(&self, reader: &SignalReader, limits: &ChunkLimits) -> u64 {
+    fn chunk_end(&self, reader: &SignalReader, limits: &ChunkLimits, available: u64) -> u64 {
         let max_edges = limits.max_edges.max(1);
         let ceiling = self
             .position
             .saturating_add(limits.max_span.max(1))
-            .min(reader.length());
+            .min(available);
         // The edge after the allowed number starts the next chunk.
         match reader.edges(self.position, ceiling).nth(max_edges) {
             Some(edge) if edge.position > self.position => edge.position,
@@ -146,7 +208,9 @@ impl Pass {
         cancel: &AtomicBool,
         on_chunk: &mut dyn FnMut(u64, &mut Sink),
     ) -> Result<Advance, Error> {
-        let reader = SignalReader::from_setup(snapshot.clone(), self.descriptor, &self.setup);
+        let states = self.source_states();
+        let reader = self.reader(snapshot, &states);
+        let available = available(snapshot, &states);
         self.sink.set_bounds(Bounds {
             length: snapshot.length(),
             channels: snapshot.channels(),
@@ -155,16 +219,17 @@ impl Pass {
             if cancel.load(Ordering::Acquire) {
                 return Ok(Advance::Cancelled);
             }
-            if self.position >= snapshot.length() {
+            if self.position >= available {
                 return Ok(Advance::CaughtUp);
             }
-            let end = self.chunk_end(&reader, limits);
+            let end = self.chunk_end(&reader, limits, available);
             let chunk = Chunk {
                 start: self.position,
                 end,
                 capture_length: snapshot.length(),
                 gaps: reader.gaps_in(self.position, end),
             };
+            self.sink.set_window(self.position.max(self.reported), end);
             let result = self.run.process(&chunk, &reader, &mut self.sink);
             if let Some(full) = self.sink.full() {
                 self.sink.set_coverage(self.reported, true);
@@ -189,8 +254,28 @@ impl Pass {
                 .max(self.reported);
             self.reported = covered;
             self.sink.set_coverage(covered, false);
+            self.publish_channels();
             on_chunk(self.position, &mut self.sink);
         }
+    }
+
+    /// Whether more is final now than the pass has processed (a source grew meanwhile).
+    fn behind(&self, snapshot: &Snapshot) -> bool {
+        self.position < available(snapshot, &self.source_states())
+    }
+
+    /// How the sources stand: `Some(true)` when every one ended whole, `Some(false)` when one
+    /// ended cut or failed, `None` while one is still running (or there are none: `Some(true)`).
+    fn sources_ended(&self) -> Option<bool> {
+        let mut all = Some(true);
+        for (_, state) in self.source_states() {
+            match state.and_then(|s| s.ended()) {
+                Some(false) => return Some(false),
+                Some(true) => {}
+                None => all = None,
+            }
+        }
+        all
     }
 
     /// Tells the decoder the pass is over so that it can flush what is pending.
@@ -199,11 +284,14 @@ impl Pass {
     ///
     /// `decoder.failed` if the decoder returned an error.
     pub fn finish(&mut self, snapshot: &Snapshot, end: End) -> Result<(), Error> {
-        let reader = SignalReader::from_setup(snapshot.clone(), self.descriptor, &self.setup);
+        let states = self.source_states();
+        let reader = self.reader(snapshot, &states);
         self.sink.set_bounds(Bounds {
             length: snapshot.length(),
             channels: snapshot.channels(),
         });
+        self.sink
+            .set_window(self.position.max(self.reported), snapshot.length());
         let result = self.run.finish(end, &reader, &mut self.sink);
         // A pass that ended whole has drained everything it held back; a cut one covers what it
         // had reported.
@@ -212,6 +300,7 @@ impl Pass {
             self.reported = self.reported.max(self.position);
         }
         self.sink.set_coverage(self.reported, cut);
+        self.end_channels(!cut);
         if self.sink.full().is_some() {
             // The limit was already reached: a flush that cannot be stored is not a failure.
             return Ok(());
@@ -223,6 +312,13 @@ impl Pass {
             ))
         })
     }
+}
+
+/// What is final: nothing beyond the capture or the watermark of a source.
+fn available(snapshot: &Snapshot, states: &[(InstanceId, Option<DerivedSnapshot>)]) -> u64 {
+    states.iter().fold(snapshot.length(), |a, (_, s)| {
+        a.min(s.as_ref().map_or(0, DerivedSnapshot::watermark))
+    })
 }
 
 /// The most items handed to an upper decoder in one chunk.
@@ -258,12 +354,20 @@ pub fn run_item_pass(
                 length: snapshot.length(),
                 channels: snapshot.channels(),
             });
+            let gaps = snapshot
+                .gaps()
+                .iter()
+                .filter(|g| g.start >= pass.position && g.start < read.covered)
+                .copied()
+                .collect();
             let chunk = ItemChunk {
                 items: read.items,
                 from: read.from,
                 covered: read.covered,
                 sample_rate_hz: snapshot.sample_rate_hz(),
+                gaps,
             };
+            pass.sink.set_window(pass.reported, chunk.covered);
             let result = pass.run.process_items(&chunk, &mut pass.sink);
             if let Some(full) = pass.sink.full() {
                 pass.sink.set_coverage(pass.position, true);
@@ -287,6 +391,7 @@ pub fn run_item_pass(
                 .max(pass.reported);
             pass.reported = covered;
             pass.sink.set_coverage(covered, false);
+            pass.publish_channels();
             on_chunk(pass.position, &mut pass.sink);
             continue;
         }
@@ -339,9 +444,24 @@ pub fn run_pass(
                 return Ok(Outcome::Limit(full));
             }
             Advance::CaughtUp => {
-                if snapshot.status().closed {
-                    pass.finish(&snapshot, End::Complete)?;
-                    return Ok(Outcome::Complete);
+                // How the sources ended is read before what they made available: a source that
+                // ended meanwhile may have published more, which is read first.
+                let ended = pass.sources_ended();
+                if pass.behind(&snapshot) {
+                    continue;
+                }
+                match ended {
+                    // A source stopped early: the results end at its watermark, incomplete.
+                    Some(false) => {
+                        pass.sink.set_incomplete_reason(error::SOURCE_INCOMPLETE);
+                        pass.finish(&snapshot, End::Cut)?;
+                        return Ok(Outcome::Complete);
+                    }
+                    Some(true) if snapshot.status().closed => {
+                        pass.finish(&snapshot, End::Complete)?;
+                        return Ok(Outcome::Complete);
+                    }
+                    _ => {}
                 }
                 if !wait() {
                     pass.finish(&snapshot, End::Cut)?;

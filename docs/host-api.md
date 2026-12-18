@@ -1,6 +1,6 @@
 # Host API
 
-Version: 3.1
+Version: 4.0
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -92,7 +92,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `GoToEnd` | the window moves to the end |
 | | `ZoomToRange { start, end }` | shows that range |
 | | `SetFollowLatest(bool)` | live follow while capturing |
-| Channels | `RenameChannel { channel, name }` | the name is sanitized and limited to 64 characters; the channel edits below work with or without a capture, and what they set stays for the next capture |
+| Channels | `RenameChannel { channel, name }` | the name is sanitized and limited to 64 characters. Since 4.0 a name is refused with `channel.name_has_dot` if it holds a dot, and with `channel.name_taken` if another channel has it, ignoring case, as its name or as the default label it shows unnamed; clearing a name is refused in the same way when another channel holds the default label it gives back. `0` and `1` are accepted. The channel edits below work with or without a capture, and what they set stays for the next capture |
 | | `SetChannelColour { channel, colour }` | a palette entry or a chosen colour |
 | | `SetChannelVisible { channel, visible }` | the one flag of a channel: shows it (a lane is drawn when the capture on screen has data for it) and makes the next capture record it, so it also changes `EditConfig(Channels)`; ignored while a capture runs |
 | | `MoveChannel { from, to }` | changes the order |
@@ -140,11 +140,17 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `DismissAllNotices` | |
 | Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options and no channels yet; refused with `decoder.too_many_instances` at eight instances |
 | | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass |
-| | `SetDecoderChannel { id, role, channel }` | one channel assignment (or none); same validation and effect |
+| | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect. For a bus line `{prefix}{n}`, `n` is at most the number of lines assigned (equal appends) and only the last line can be cleared, so a bus has no gap; anything else is refused with `decoder.bus_size` |
+| | `FillBus { id, prefix, by }` | fills the bus `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
 | | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
-| | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances are stacked on it the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything above it, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched |
+| | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare |
+| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane; the lanes are saved in the `VLAN` section |
+| | `BeginChannelPick { id, role }` | enters pick mode (4.0): `State::pick` becomes `PickState::Picking { instance, role }` and `FramePlan::picking` is true; ignored for an unknown instance or role (`role` may be a bus line, `d3`) |
+| | `PickLane(LaneSlot)` | in pick mode, assigns the channel of that lane (as `FramePlan::order` gives it: a channel or a virtual lane) to the waiting role as `SetDecoderChannel` would, and leaves pick mode; a decoder's lane is refused with `decoder.pick_not_a_channel`, and a channel the role cannot take with its own refusal, and pick mode then stays; ignored outside pick mode |
+| | `CancelChannelPick` | leaves pick mode; a change of tab or of capture leaves it too; ignored outside pick mode |
+| | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances read its items (stacked on it) the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything that reads its items, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched. Roles that read a virtual channel of a removed instance are unassigned instead (4.0): those setups become incomplete with `fault` `decoder.source_removed`, their results are cleared, and one warning `notice-source-removed` names the removed instances. A pass cut short by a source of its channels ends with `fault` `decoder.source_incomplete` |
 | | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
 | | `RunDecoder(id)` | starts a new pass of an instance that is not running (finished, cancelled, failed) |
@@ -157,7 +163,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Tabs | `KeepCapture` | the `>>` button: the capture of the Capture tab (with its names, markers, view, decoders, file and unsaved mark) moves into a new tab right after the Capture tab; the Capture tab becomes empty, keeps the channel names and the decoder setups for the next capture, and stays shown; only when the Capture tab is shown, holds a capture and nothing runs |
 | | `ShowTab(id)` | shows that tab: its capture, view, markers and decoders replace those on screen (the decoders of the hidden tab stop; those of the shown one run again); ignored while `tabs_locked` or a question is open |
 | | `NextTab`, `PreviousTab` | shows the next or previous tab, wrapping at the ends; as `ShowTab` |
-| | `CopyToTab { from, to, what }` | `what` is `CopyWhat::ChannelSettings` (names, colours, heights and order, matched by analyzer input; the visibility only of channels both captures recorded), `Decoders` (the source's setups replace the target's decoders and run on its capture) or `All`; the target is shown (read first when its capture is not in memory: the copy is applied when it is read) and becomes unsaved; markers, view and samples do not change; ignored when `from == to`, for an unknown tab, while `tabs_locked`, or when the source was restored at start and never shown |
+| | `CopyToTab { from, to, what }` | `what` is `CopyWhat::ChannelSettings` (names, colours, heights and order, matched by analyzer input; the visibility only of channels both captures recorded), `Decoders` (the source's setups replace the target's decoders and run on its capture; since 4.0 the copies take the target's next ids and ordinals, so `pcf8574_1` may become `pcf8574_2` there, references to virtual channels and sources are rewritten to the copies, references to instances not copied become unassigned, and the shown virtual lanes of the copied instances are copied) or `All`; the target is shown (read first when its capture is not in memory: the copy is applied when it is read) and becomes unsaved; markers, view and samples do not change; ignored when `from == to`, for an unknown tab, while `tabs_locked`, or when the source was restored at start and never shown |
 | | `CloseTab(id)` | closes the tab (never the Capture tab); an unsaved tab is shown first and the command returns `NeedsDecision(Guarded::CloseTab(id))`; when the shown tab closes, its left neighbour is shown; its temporary file is deleted |
 | App | `RequestClose` | the window close button; never asks: see "Closing" below |
 | | `Quit` | as `RequestClose`; the shell closes only when `Done` or `poll` carries `QUIT` |
@@ -276,6 +282,18 @@ store (`la_decoders::lanes`). Every annotation intersecting the window is repres
 error is never hidden in a dense cell without its error count. The plan never reads samples and never
 fails.
 
+Since 4.0 it carries `picking` (pick mode is on: draw a crosshair and highlight the lane under the
+pointer) and `virtual_lanes`: one `VirtualLanePlan` per shown virtual lane (from
+`Presentation::virtual_lanes`, each with its name, colour, height, visibility and `slot`) with the name
+to show, the identifier (`pcf8574_1.P0`), `source` (the title of the instance that publishes it: the
+user's name for it or its decoder's name, which follows a rename while the identifier does not), colour, height, slot, `edge_before`, `edge_after`, the
+segments built with `DerivedSnapshot::viewport` at the same cost as a channel, and the overlays drawn on
+it. What the instance has not published yet, a not-known range and a gap of the capture are `Gap`
+segments. `FramePlan::order()` lists them as `LaneSlot::Virtual(n)`, and `MoveLane` moves them like any
+lane. `Shell::virtual_channels(instance)` lists an instance's virtual channels (`decoders::VirtualChannel`:
+index, name, whether it is shown, and the colour of its lane, or the colour its lane gets when it is
+shown) for the decoder's menu; the picker's rows of virtual channels carry the same colour. Removing an instance removes its virtual lanes.
+
 ### `ScrollToEdge`, exactly
 
 Let the window be `[start, start + length)` over a capture of `capture_length` samples; an edge at
@@ -289,6 +307,9 @@ position `p` is the change between `p - 1` and `p`.
   capture); the length never changes; following the newest data is turned off.
 - No capture, an unknown or hidden channel, or no edge on that side: `Ignored(host.invalid_command)`
   and nothing changes.
+- Since 4.0 `channel` is a `ChannelRef`: a virtual channel with a shown lane works the same way over
+  what its instance has published; an edge next to a not-known range or beyond the watermark is not
+  real.
 
 ## Seconds and samples
 
@@ -309,7 +330,9 @@ does not exist.
 ## Decoders
 
 `State.decoders` holds the catalogue of registered decoders in the current language (name, description,
-signals, options with their types and defaults), the instances (setup, state `Waiting`, `Running`,
+signals, options with their types and defaults, and since 4.0 the buses it reads: `CatalogueEntry::buses`, each a
+`CatalogueBus { prefix, label, min, max }`, and the names of the channels it publishes:
+`CatalogueEntry::virtual_channels`), the instances (setup, state `Waiting`, `Running`,
 `Finished`, `Cancelled` or `Failed`, whether the setup is complete, progress, the flags `incomplete`,
 `outdated` and `loaded`, the stable code of the last fault, and the counts of annotations and refused
 records), the reason the last command was refused (`refusal`: code and the setting), the selected
@@ -317,6 +340,17 @@ annotation with its details, and the limits in force. `Versions.decoders` and th
 `DECODERS` tell a shell what to redraw; results growing during a pass bump them. A pass runs on a
 supervised worker and never blocks `apply` or `poll`; closing the capture, opening a file or starting a
 capture removes every instance. The lanes come in stack order (an instance after the one it reads from). The instances stacked on one that runs again start again after it and show their old results, flagged `outdated`, until the new ones arrive; a fault below makes the results above incomplete without failing them. `Host::decoder_sources(id)` lists what an instance could read from.
+
+`Shell::channel_choices(instance, role)` lists the channels a role (a signal or a bus line such as `d3`)
+can be assigned to, as `ChannelChoice` rows (module `channels`), grouped and in order: "none" for a role
+that is not required, the constants `0` and `1`, the recorded channels (and an assigned one that is
+not recorded, with `recorded` false), then one group per other instance that publishes virtual
+channels, in creation order. The channels of the instance itself and of every instance that reads
+from it, directly or through others, are left out, because they would close a cycle. A row gives the
+channel, its group and group title (the instance's title, which follows a rename, and its identifier prefix), its identifier (`pcf8574_1.P0`) and name (`P0`), the colour of
+its lane, and `used_by`, the label of another role of the instance that already reads it.
+`Shell::channel_identifier(ChannelRef)` and `Shell::channel_name(ChannelRef)` give the same texts for
+any channel.
 
 At most half of the cores (at least one) decode at once; the other instances are `Waiting` and take their
 turn. A pass yields after every chunk and follows a capture that is still growing, finishing only when
@@ -338,6 +372,18 @@ version does not know, or an option it does not know, is kept as it was read and
 byte (`decoder.unknown_decoder`, `decoder.options_skipped`); a section of a newer version is kept
 untouched with an information notice. `Unsaved` becomes `Dirty` when a setup changes, not when a pass
 finishes.
+
+Since 4.0 (`specs/027-virtual-channels`, R12, R17): only `DECO` 3 and `DANN` 2 are read. A `DECO` of
+version 1 or 2 (with its `DANN`) is dropped, never the file: the capture, `VIEW`, markers and `LAYT` open
+without decoders with the warning `session.decoders_dropped`, and the old sections are not written back.
+This holds for the temporary files of the tabs too, so no capture is lost. Records may come in any order:
+an instance is created when everything it reads from can be. Saved results are a cache: a block is used
+only when its `decoder_ver` is the current version of its decoder and the blocks of everything below it
+were used; the others decode again and one information notice `notice-results-outdated` names them
+(their identifier prefixes). An instance whose virtual channels are read always decodes again (the file
+does not hold the channels). Physical channel names a file holds that are no longer allowed (a dot, a
+name repeated ignoring case, or the default label of another unnamed channel) are cleared on opening;
+the first occurrence keeps its name, and one warning `notice-channel-names-cleared` names them.
 
 ## Text and localization
 
@@ -363,7 +409,8 @@ A marker is a single marker (`T1`, a point) or a pair (`P1`, an interval); numbe
 never reused; at most 64. A marker is put in place with the mouse: `BeginPlacement` starts a
 placement in `State.placement` and adds nothing, `FixPlacement` (a click) fixes it (a pair takes two
 clicks; the left half is the start). `Shell::resolve_pointer(Pointer { x, lane })` says what a pointer
-means (the sample under it; with snapping on and a `lane`, the nearest measured edge of that channel
+means (the sample under it; with snapping on and a `lane` (a `ChannelRef` since 4.0: a channel of the
+capture or a shown virtual channel), the nearest measured edge of that channel
 within twelve pixels, highlighted as `Resolved.snapped`; `Resolved.crowded` when a second edge is
 in reach); it asks the storage's indexed queries a fixed number of times. When the pointer rests over
 a crowded zone the shell offers `Shell::crowded_zoom_target`; the interface animates with
@@ -386,6 +433,18 @@ least one height differs from automatic, so a file of an earlier version stays b
 writes it back unchanged; an invalid payload opens the capture with automatic heights and a
 `host.layout_invalid` warning, a newer one is kept untouched with a notice.
 
+## The `VLAN` section of a session file
+
+The lanes of virtual channels (4.0) are stored in the optional `VLAN` section
+(`specs/027-virtual-channels/contracts/vlan-section.md`): a version, a count and, per lane in the
+order of `Presentation::virtual_lanes`, the instance, the channel, the flags (visible, custom colour),
+the colour, the name, the height and the slot. It is written only when at least one virtual channel
+is shown, and it is read after `DECO`. An invalid payload opens the file without the lanes and with a
+`host.virtual_lanes_invalid` warning and is not written back; entries whose instance `DECO` did not
+restore, or whose channel the decoder does not declare, are dropped with one
+`notice-virtual-lanes-dropped` warning that gives their number; a newer version is kept untouched
+with a `notice-virtual-lanes-newer` notice.
+
 ## Recent files
 
 The list holds at most 15 paths, newest first, in the settings. `recent_files()` reports each with
@@ -402,6 +461,24 @@ signal data, channel names or marker names.
 
 ## Compatibility
 
+Version 4.0 (virtual channels, spec 027) breaks 3.x: a setup assigns `ChannelRef`s instead of
+channel numbers (decoder API 2.0), `SetDecoderChannel` takes an `Option<ChannelRef>`, and
+`Pointer::lane`, `Snapped::channel` and `ScrollToEdge::channel` are `ChannelRef`s. Instances have an
+`ordinal` and `InstanceView::identifier_prefix()`; copies to another tab are renumbered and their
+references rewritten. It adds the virtual lanes (`Presentation::virtual_lanes`, `ShowVirtualChannel`,
+`EditVirtualLane`, `LaneSlot::Virtual`, `FramePlan::virtual_lanes`, the `VLAN` section), the channel
+picker (`Shell::channel_choices`, `channel_identifier`, `channel_name`, `virtual_channels`), pick mode
+(`State::pick`, `BeginChannelPick`, `PickLane`, `CancelChannelPick`, `FramePlan::picking`), buses
+(`CatalogueEntry::buses`, `FillBus`), `CatalogueEntry::virtual_channels`, and the name rules of
+`RenameChannel`. Sessions are saved with `DECO` 3 and `DANN` 2. The decoder sections of older files,
+and of the temporary files of the tabs, are not read: those files open with their captures, views,
+markers and layouts, without decoders, and the warning `session.decoders_dropped`; a file that cannot be
+read at all is still refused and the current tab is kept. Saved results are a cache checked against
+the versions of the decoders (`notice-results-outdated`), and channel names no longer allowed are
+cleared on opening (`notice-channel-names-cleared`). The new codes are `decoder.virtual_channel_unknown`,
+`decoder.bus_size`, `decoder.source_incomplete`, `decoder.source_removed`,
+`decoder.pick_not_a_channel`, `channel.name_taken`, `channel.name_has_dot`, `session.decoders_dropped`
+and `host.virtual_lanes_invalid`.
 Version 3.1 adds the opening of files from outside: `OpenFiles`, `ReportUnknownArguments`,
 `State::queued_files` and the notice `notice-unknown-option`. Version 3.0 adds the tabs (`State::tabs`, `shown_tab`, `tabs_locked`, `closing_done`, the commands
 `KeepCapture`, `ShowTab`, `NextTab`, `PreviousTab`, `CopyToTab`, `CloseTab`, `Changes::TABS`,

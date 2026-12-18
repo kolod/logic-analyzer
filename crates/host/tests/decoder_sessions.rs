@@ -9,12 +9,14 @@
 
 mod common;
 
+use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, wait_operation};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::ID;
 use la_decoders::persist::deco;
 use la_decoders::run::ChunkLimits;
@@ -73,7 +75,7 @@ fn shell_with_decoders(dir: &TempDir) -> Shell {
         Command::SetDecoderChannel {
             id: lower,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     done(
@@ -98,7 +100,7 @@ fn shell_with_decoders(dir: &TempDir) -> Shell {
             Command::SetDecoderChannel {
                 id: sample,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -331,7 +333,7 @@ fn a_damaged_deco_opens_with_a_warning_and_the_capture() {
     let path = dir.path().join("a.lasession");
     save(&mut shell, &path);
     let damaged = dir.path().join("damaged.lasession");
-    rewrite(&path, &damaged, vec![("DECO", vec![1, 200, 7, 7])]);
+    rewrite(&path, &damaged, vec![("DECO", vec![3, 200, 7, 7])]);
     let reopened = open(&dir, &damaged);
     assert!(reopened.state().capture.is_some());
     assert!(reopened.state().decoders.instances.is_empty());
@@ -359,7 +361,7 @@ fn a_damaged_dann_keeps_the_setup_and_the_decoders_run_again() {
     rewrite(
         &path,
         &damaged,
-        vec![("DECO", deco_payload), ("DANN", vec![1, 0, 3, 9, 9, 9])],
+        vec![("DECO", deco_payload), ("DANN", vec![2, 0, 3, 9, 9, 9])],
     );
     let mut reopened = open(&dir, &damaged);
     assert_eq!(setups(&reopened).len(), 3);
@@ -383,7 +385,9 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
     save(&mut shell, &path);
     // A record of a decoder that does not exist, between the two others.
     let mut future = Setup::new(40, "vendor.future");
-    future.channels.insert("clock".into(), 1);
+    future
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(1));
     future
         .options
         .insert("mode".into(), Value::Choice("fast".into()));
@@ -398,10 +402,8 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         .payload
         .clone();
     // Rebuild the payload with the unknown record in the middle.
-    let records: Vec<Vec<u8>> = {
-        let mut r = Reader::new(&original);
-        r.records()
-    };
+    let (mut next, records) = Reader::new(&original).payload();
+    next.insert("vendor.future".into(), 2);
     let mixed: Vec<Vec<u8>> = vec![
         records[0].clone(),
         unknown.clone(),
@@ -409,7 +411,11 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         records[2].clone(),
     ];
     let with_unknown = dir.path().join("future.lasession");
-    rewrite(&path, &with_unknown, vec![("DECO", deco::assemble(&mixed))]);
+    rewrite(
+        &path,
+        &with_unknown,
+        vec![("DECO", deco::assemble(&next, &mixed))],
+    );
     let mut reopened = open(&dir, &with_unknown);
     assert_eq!(
         setups(&reopened).len(),
@@ -426,12 +432,12 @@ fn an_unknown_decoders_record_survives_a_save_byte_for_byte() {
         .1;
     assert_eq!(
         payload,
-        deco::assemble(&mixed),
+        deco::assemble(&next, &mixed),
         "byte for byte, in its place"
     );
 }
 
-/// A reader of the framing of a `DECO` payload, written for this test.
+/// A reader of the framing of a `DECO` 3 payload, written for this test.
 struct Reader<'a> {
     bytes: &'a [u8],
 }
@@ -455,17 +461,31 @@ impl<'a> Reader<'a> {
         }
     }
 
-    fn records(&mut self) -> Vec<Vec<u8>> {
+    fn bytes(&mut self, length: usize) -> Vec<u8> {
+        let out = self.bytes[..length].to_vec();
+        self.bytes = &self.bytes[length..];
+        out
+    }
+
+    /// The next ordinals and the records.
+    fn payload(&mut self) -> (BTreeMap<String, u32>, Vec<Vec<u8>>) {
         self.bytes = &self.bytes[1..];
-        let count = self.varint();
-        (0..count)
+        let entries = self.varint();
+        let next = (0..entries)
             .map(|_| {
                 let length = self.varint();
-                let record = self.bytes[..length].to_vec();
-                self.bytes = &self.bytes[length..];
-                record
+                let decoder = String::from_utf8(self.bytes(length)).unwrap();
+                (decoder, u32::try_from(self.varint()).unwrap())
             })
-            .collect()
+            .collect();
+        let count = self.varint();
+        let records = (0..count)
+            .map(|_| {
+                let length = self.varint();
+                self.bytes(length)
+            })
+            .collect();
+        (next, records)
     }
 }
 
@@ -476,7 +496,7 @@ fn a_newer_version_gives_an_information_notice_and_is_kept() {
     let path = dir.path().join("a.lasession");
     save(&mut shell, &path);
     let newer = dir.path().join("newer.lasession");
-    let payload = vec![3, 1, 2, 3, 4];
+    let payload = vec![4, 1, 2, 3, 4];
     rewrite(&path, &newer, vec![("DECO", payload.clone())]);
     let mut reopened = open(&dir, &newer);
     assert!(reopened.state().decoders.instances.is_empty());
@@ -532,7 +552,7 @@ fn a_save_with_decoders_that_fails_at_any_step_keeps_the_previous_file() {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -624,7 +644,7 @@ fn opening_a_file_with_many_saved_results_does_not_hold_the_interface() {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -655,4 +675,61 @@ fn opening_a_file_with_many_saved_results_does_not_hold_the_interface() {
     // development machine.
     assert!(worst < Duration::from_millis(500), "a poll took {worst:?}");
     assert_eq!(reopened.state().decoders.instances[0].annotations, saved);
+}
+
+#[test]
+fn ordinals_are_never_reused_and_survive_a_save() {
+    let dir = TempDir::new("sess-ordinals");
+    let mut shell = shell_with_decoders(&dir);
+    let ordinals = |shell: &Shell| -> Vec<(String, u32)> {
+        shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .map(|i| (i.setup.decoder.clone(), i.setup.ordinal))
+            .collect()
+    };
+    let add = |shell: &mut Shell| {
+        done(shell, Command::AddDecoder { decoder: ID.into() });
+        shell.state().decoders.instances.last().unwrap().id
+    };
+    add(&mut shell);
+    let third = add(&mut shell);
+    done(&mut shell, Command::RemoveDecoder(third));
+    let fourth = add(&mut shell);
+    assert_eq!(
+        ordinals(&shell),
+        vec![
+            (LOWER_BYTES.id.to_owned(), 1),
+            (UPPER_WORDS.id.to_owned(), 1),
+            (ID.to_owned(), 1),
+            (ID.to_owned(), 2),
+            (ID.to_owned(), 4),
+        ],
+        "an ordinal is not given twice, not even after a removal"
+    );
+    let view = shell.state().decoders.instance(fourth).unwrap();
+    assert_eq!(view.identifier_prefix(), format!("{ID}_4"));
+    // A change of the setup keeps the ordinal.
+    let mut setup = view.setup.clone();
+    setup.ordinal = 99;
+    setup.name = "renamed".into();
+    done(&mut shell, Command::ConfigureDecoder { id: fourth, setup });
+    assert_eq!(
+        shell
+            .state()
+            .decoders
+            .instance(fourth)
+            .unwrap()
+            .setup
+            .ordinal,
+        4
+    );
+    let path = dir.path().join("ordinals.lasession");
+    save(&mut shell, &path);
+    let mut reopened = open(&dir, &path);
+    assert_eq!(ordinals(&reopened), ordinals(&shell));
+    add(&mut reopened);
+    assert_eq!(ordinals(&reopened).last().unwrap(), &(ID.to_owned(), 5));
 }

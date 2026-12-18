@@ -87,6 +87,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     lane_rows: 1,
     needs_one_of: &[],
     block_outline: BlockOutline::Hexagon,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// The options of a validated setup.

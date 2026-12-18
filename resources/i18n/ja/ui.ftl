@@ -56,6 +56,8 @@ view-no-capture = キャプチャはまだありません。デバイスを選�
 view-empty = キャプチャにサンプルがありません。
 view-cannot-draw = 信号を描画できません。
 channel-default = チャンネル { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = 仮想
 dialog-unsaved-title = 未保存のキャプチャ
 dialog-unsaved-body = キャプチャは保存されていません。どうしますか?
 dialog-save = 保存
@@ -488,6 +490,17 @@ decoder-needs-inputs = デコードを開始するには、読み取り元のデ
 decoder-input-none = — なし —
 decoder-channel-none = （なし）
 decoder-channel-unavailable = { $name }（記録されていません）
+decoder-channel-group-constants = 定数
+decoder-channel-group-physical = チャンネル
+decoder-channel-group-instance = { $name } · { $prefix }
+channel-picker-unassigned = 未割り当て
+channel-picker-filter = 入力して絞り込み
+channel-picker-pick = 信号ビューでレーンを選ぶ（Escape で取り消し）
+decoder-bus-remove-line = 最後のラインを外す
+decoder-bus-fill-following = 続くチャンネルで埋める
+decoder-bus-fill-names = 名前で埋める
+channel-picker-no-match = 一致するチャンネルはありません
+channel-picker-used-by = { $name } が使用中
 decoder-channels-unrecorded = このデコーダーのチャンネルが記録されていないため、デコーダーは実行されません。
 decoder-annotations = 注釈数: { $number }
 decoder-incomplete = 結果は不完全です
@@ -498,6 +511,8 @@ decoder-generator-rate = おおよそこの数に 1 バイトが途中で切れ�
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = キャンセル
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = チャンネル
 settings-decoder-memory = デコーダーの結果のメモリ上限
 settings-decoder-memory-note = すべてのデコーダーで共有します。次の実行から有効です。
 
@@ -511,6 +526,11 @@ dialog-remove-decoder-confirm = すべて削除
 ### Decoders: saving and opening
 notice-decoders-newer = このファイルには、より新しいバージョンのアプリケーションのデコーダーが含まれています。そのまま保持され表示されませんが、キャプチャは通常どおり開きます。
 notice-layout-newer = このファイルには、新しいバージョンのアプリケーションが保存した信号の高さが含まれています。そのまま保持され表示されません。取り込みは自動の高さで開きます。
+notice-virtual-lanes-newer = このファイルで表示していた仮想チャンネルは新しいバージョンで保存されたため、表示しません。ファイルにはそのまま残ります。
+notice-virtual-lanes-dropped = このファイルにないデコーダーまたはチャンネルの仮想チャンネル: { $text } 個。表示しません。
+notice-source-removed = { $text } が削除されました。そのチャンネルを読み取っていたデコーダーの役割は空になりました。別のチャンネルを選んでください。
+notice-channel-names-cleared = このファイルの一部のチャンネル名は使えなくなったため（重複した名前、またはドットを含む名前）、次のチャンネルは既定のラベルで表示されます：{ $text }。必要に応じて名前を付け直してください。
+notice-results-outdated = 次のデコーダーの保存済み結果は以前のバージョンで作成されたため、再度デコードしています：{ $text }。
 settings-save-decoder-results = デコード結果をセッションと一緒に保存する
 settings-save-decoder-results-note = ファイルが大きくなります。保存しない場合は、ファイルを開くときにデコーダーが再実行されます。
 
@@ -540,3 +560,16 @@ notice-unknown-option = 次のコマンドラインオプションは不明の�
 status-files-waiting = 待機中のファイル: { FORMAT_NUMBER($count) } 件
 instance-unreachable-title = Logic Analyzer は既に実行中です
 instance-unreachable-body = Logic Analyzer は既に実行中ですが応答がないため、ファイルを開けませんでした。そのウィンドウに切り替えるか、終了して (またはタスク マネージャーで終了して) からもう一度お試しください。
+decoder-pcf8574-name = I2C ポートエキスパンダ
+decoder-pcf8574-description = I2C デコーダの結果を読み、PCF8574 または PCF8574A の 8 本のピン P0〜P7 を追います。チップに書き込まれた各バイトがピンを設定し、読み出された各バイトがピンを示します。ピンは他のデコーダが読める仮想チャネルです。
+decoder-pcf8574-chip = チップ
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = アドレスピン A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = 読み出し 0x{ $value } · { $second }
+ann-pcf8574-read = R { $value }
+ann-pcf8574-nak-long = 応答なし
+ann-pcf8574-nak = NAK

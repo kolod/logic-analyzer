@@ -12,6 +12,16 @@ pub const MAX_SIGNALS: usize = 16;
 pub const MAX_OPTIONS: usize = 16;
 /// The longest identifier (decoder id, role, option, choice value), in characters.
 pub const MAX_ID_LEN: usize = 48;
+/// The most virtual channels a decoder can publish (decoder API 2.0).
+pub const MAX_VIRTUAL_CHANNELS: usize = 32;
+/// The longest name of a virtual channel, in bytes.
+pub const MAX_VIRTUAL_NAME_LEN: usize = 16;
+/// The most lines of one bus (decoder API 2.0).
+pub const MAX_BUS_LINES: u8 = 32;
+/// The longest prefix of a bus, in bytes.
+pub const MAX_BUS_PREFIX_LEN: usize = 8;
+/// The most channels one instance reads: its signal roles plus the maximum lines of its buses.
+pub const MAX_CHANNELS_READ: usize = 96;
 
 /// How the blocks of the two bands of a lane are outlined (decoder API 1.3).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -65,6 +75,37 @@ pub struct Signal {
     pub required: bool,
     /// Whether this role may use a channel another role also uses.
     pub may_share: bool,
+}
+
+/// A channel a decoder publishes (decoder API 2.0): the next decoders read it like a physical one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VirtualChannel {
+    /// The name: ASCII letters and digits, starting with a letter, at most
+    /// [`MAX_VIRTUAL_NAME_LEN`] bytes, unique in the decoder (`P0`).
+    pub name: &'static str,
+}
+
+/// A bus (decoder API 2.0): a group of signal roles `{prefix}0` to `{prefix}{max - 1}`, assigned in
+/// order from line 0 with no gap. Its lines are ordinary roles of the setup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Bus {
+    /// Lowercase ASCII letters, at most [`MAX_BUS_PREFIX_LEN`] bytes, unique among the buses; also
+    /// the name of the bus in the reader (`d` for the lines `d0`, `d1`, ...).
+    pub prefix: &'static str,
+    /// The message key of the label.
+    pub label: &'static str,
+    /// The lines a complete setup needs (0: the bus is optional).
+    pub min: u8,
+    /// The most lines, 1 to [`MAX_BUS_LINES`], at least `min`.
+    pub max: u8,
+}
+
+impl Bus {
+    /// The role of line `line`: `{prefix}{line}`.
+    #[must_use]
+    pub fn line_role(&self, line: u8) -> String {
+        format!("{}{line}", self.prefix)
+    }
 }
 
 /// The type of an option and the rules of its values.
@@ -133,6 +174,30 @@ pub struct Descriptor {
     pub needs_one_of: &'static [&'static str],
     /// How the blocks of its lane are outlined (decoder API 1.3).
     pub block_outline: BlockOutline,
+    /// The buses it reads, in the order they are shown (decoder API 2.0); empty for most decoders.
+    pub buses: &'static [Bus],
+    /// The channels it publishes (decoder API 2.0); empty for a decoder that publishes none.
+    pub virtual_channels: &'static [VirtualChannel],
+}
+
+/// Splits a role into a prefix of lowercase letters and a number without leading zeros.
+pub(crate) fn split_line(role: &str) -> Option<(&str, u8)> {
+    let digits = role.find(|c: char| c.is_ascii_digit())?;
+    let (prefix, number) = role.split_at(digits);
+    if prefix.is_empty()
+        || !prefix.chars().all(|c| c.is_ascii_lowercase())
+        || !number.chars().all(|c| c.is_ascii_digit())
+        || (number.len() > 1 && number.starts_with('0'))
+    {
+        return None;
+    }
+    Some((prefix, number.parse().ok()?))
+}
+
+fn is_virtual_name(name: &str) -> bool {
+    name.len() <= MAX_VIRTUAL_NAME_LEN
+        && name.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+        && name.chars().all(|c| c.is_ascii_alphanumeric())
 }
 
 /// Whether `text` is a well-formed identifier: ASCII lowercase letters, digits, `.` and `_`, at
@@ -262,7 +327,91 @@ impl Descriptor {
         {
             return Err("an output item kind is malformed or repeated".to_owned());
         }
+        self.validate_virtual_channels()?;
+        self.validate_buses()
+    }
+
+    fn validate_virtual_channels(&self) -> Result<(), String> {
+        if self.virtual_channels.len() > MAX_VIRTUAL_CHANNELS {
+            return Err(format!("more than {MAX_VIRTUAL_CHANNELS} virtual channels"));
+        }
+        if self
+            .virtual_channels
+            .iter()
+            .any(|c| !is_virtual_name(c.name))
+        {
+            return Err("a virtual channel name is malformed".to_owned());
+        }
+        if !unique(self.virtual_channels.iter().map(|c| c.name)) {
+            return Err("a virtual channel name is repeated".to_owned());
+        }
         Ok(())
+    }
+
+    fn validate_buses(&self) -> Result<(), String> {
+        if self.buses.is_empty() {
+            return Ok(());
+        }
+        if !matches!(self.input, Input::Signals) {
+            return Err("a decoder that reads items has no buses".to_owned());
+        }
+        for bus in self.buses {
+            if bus.prefix.is_empty()
+                || bus.prefix.len() > MAX_BUS_PREFIX_LEN
+                || !bus.prefix.chars().all(|c| c.is_ascii_lowercase())
+            {
+                return Err(format!("bus prefix `{}` is malformed", bus.prefix));
+            }
+            if bus.max == 0 || bus.max > MAX_BUS_LINES || bus.min > bus.max {
+                return Err(format!("bus `{}` has a wrong min or max", bus.prefix));
+            }
+        }
+        if !unique(self.buses.iter().map(|b| b.prefix)) {
+            return Err("a bus prefix is repeated".to_owned());
+        }
+        if let Some(signal) = self.signals.iter().find(|s| {
+            split_line(s.role)
+                .is_some_and(|(prefix, _)| self.buses.iter().any(|b| b.prefix == prefix))
+        }) {
+            return Err(format!(
+                "signal `{}` reads like a line of a bus",
+                signal.role
+            ));
+        }
+        let read = self.buses.iter().fold(self.signals.len(), |sum, b| {
+            sum.saturating_add(usize::from(b.max))
+        });
+        if read > MAX_CHANNELS_READ {
+            return Err(format!("more than {MAX_CHANNELS_READ} channels read"));
+        }
+        Ok(())
+    }
+
+    /// The bus and line number of a role `{prefix}{n}` with `n` below the bus's `max`.
+    #[must_use]
+    pub fn bus_line(&self, role: &str) -> Option<(&'static Bus, u8)> {
+        let (prefix, line) = split_line(role)?;
+        let bus = self.buses.iter().find(|b| b.prefix == prefix)?;
+        (line < bus.max).then_some((bus, line))
+    }
+
+    /// The bus with this prefix.
+    #[must_use]
+    pub fn bus(&self, prefix: &str) -> Option<&'static Bus> {
+        self.buses.iter().find(|b| b.prefix == prefix)
+    }
+
+    /// Whether `role` is a signal role or a line of a bus of this decoder.
+    #[must_use]
+    pub fn reads_role(&self, role: &str) -> bool {
+        self.signal(role).is_some() || self.bus_line(role).is_some()
+    }
+
+    /// The index of the virtual channel named `name`.
+    #[must_use]
+    pub fn virtual_channel(&self, name: &str) -> Option<u8> {
+        let index = self.virtual_channels.iter().position(|c| c.name == name)?;
+        u8::try_from(index).ok()
     }
 
     /// The signal spec of a role.

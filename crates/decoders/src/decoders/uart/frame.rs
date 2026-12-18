@@ -11,6 +11,7 @@
 use super::items::{self, Event};
 use super::text;
 use super::timing::Timing;
+use crate::ChannelRef;
 use crate::input::{Level, SignalReader};
 use crate::model::{Annotation, Kind, Style, Target, Text};
 use crate::run::{DecodeError, Sink};
@@ -112,7 +113,7 @@ enum Tried {
 #[derive(Debug, Clone)]
 pub struct Machine {
     settings: Settings,
-    channel: u8,
+    channel: ChannelRef,
     /// `None` until the sample rate is known, or when the baud rate is too high for it.
     timing: Option<Timing>,
     checked: bool,
@@ -149,7 +150,7 @@ fn put(
 impl Machine {
     /// A machine for this line that has seen nothing.
     #[must_use]
-    pub fn new(settings: Settings, channel: u8) -> Self {
+    pub fn new(settings: Settings, channel: ChannelRef) -> Self {
         Self {
             settings,
             channel,

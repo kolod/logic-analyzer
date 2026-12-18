@@ -71,7 +71,6 @@ pub(crate) struct CopySource {
     /// The channels the source capture recorded, if it is in memory.
     recorded: Option<la_devices::ChannelSet>,
     instances: Vec<InstanceView>,
-    next_id: u32,
 }
 
 /// The per-tab part of the state of one tab that is not shown.
@@ -95,6 +94,7 @@ pub(crate) struct Document {
     pub(crate) refusal: Option<Refusal>,
     pub(crate) selection: Option<Selection>,
     pub(crate) next_id: u32,
+    pub(crate) next_ordinals: BTreeMap<String, u32>,
     pub(crate) kept: Vec<crate::decoder_sessions::Kept>,
     /// Its temporary file, once written (`research.md` R3, R4).
     pub(crate) temp_path: Option<PathBuf>,
@@ -131,6 +131,7 @@ impl Document {
             refusal: None,
             selection: None,
             next_id: 0,
+            next_ordinals: BTreeMap::new(),
             kept: Vec::new(),
             temp_path: None,
             resident: true,
@@ -271,6 +272,7 @@ impl TabStrip {
 
 /// Moves the shown tab's fields out of `state`, leaving empty ones (no sample data are copied).
 pub(crate) fn park(state: &mut State) -> Document {
+    state.pick = crate::state::PickState::None;
     let strip = &mut state.strip;
     let id = strip.shown;
     let kind = strip.shown_kind;
@@ -296,6 +298,7 @@ pub(crate) fn park(state: &mut State) -> Document {
         refusal: state.decoders.refusal.take(),
         selection: state.decoders.selection.take(),
         next_id: std::mem::take(&mut state.decoders.next_id),
+        next_ordinals: std::mem::take(&mut state.decoders.next_ordinals),
         kept: std::mem::take(&mut state.decoders.kept),
         temp_path,
         resident: std::mem::replace(&mut strip.shown_resident, true),
@@ -335,6 +338,7 @@ pub(crate) fn unpark(state: &mut State, document: Document) {
     state.decoders.refusal = document.refusal;
     state.decoders.selection = document.selection;
     state.decoders.next_id = document.next_id;
+    state.decoders.next_ordinals = document.next_ordinals;
     state.decoders.kept = document.kept;
     let id = state.strip.shown;
     state.strip.touch(id);
@@ -570,6 +574,66 @@ pub(crate) fn show_changes() -> Changes {
         | Changes::TABS
 }
 
+/// Copies of `instances` for the tab whose next id and next ordinals are given (research R16):
+/// each copy gets the tab's next id and the next ordinal of its decoder, so that no number the tab
+/// gave before is given again. References to a copied instance (a source, an input, a virtual
+/// channel) are rewritten to its copy; references to an instance that is not copied are removed,
+/// which leaves the role unassigned (a source becomes the capture). Returns the copies, without
+/// results, and the id of each copy by the id of its original.
+pub(crate) fn renumber(
+    instances: &[InstanceView],
+    next_id: &mut u32,
+    next_ordinals: &mut BTreeMap<String, u32>,
+) -> (Vec<InstanceView>, BTreeMap<u32, u32>) {
+    let mut ids = BTreeMap::new();
+    for instance in instances {
+        ids.insert(instance.id, *next_id);
+        *next_id = next_id.saturating_add(1);
+    }
+    let copies = instances
+        .iter()
+        .map(|instance| {
+            let mut copy = fresh_instance(instance);
+            copy.id = ids.get(&instance.id).copied().unwrap_or(copy.id);
+            let setup = &mut copy.setup;
+            setup.instance = copy.id;
+            let next = next_ordinals.entry(setup.decoder.clone()).or_insert(1);
+            setup.ordinal = *next;
+            *next = next.saturating_add(1);
+            if let la_decoders::setup::Source::Instance(below) = setup.source {
+                setup.source = ids
+                    .get(&below)
+                    .map_or(la_decoders::setup::Source::Capture, |copy| {
+                        la_decoders::setup::Source::Instance(*copy)
+                    });
+            }
+            setup.inputs = std::mem::take(&mut setup.inputs)
+                .into_iter()
+                .filter_map(|(role, below)| ids.get(&below).map(|copy| (role, *copy)))
+                .collect();
+            setup.channels = std::mem::take(&mut setup.channels)
+                .into_iter()
+                .filter_map(|(role, channel)| match channel {
+                    la_decoders::ChannelRef::Virtual { instance, channel } => {
+                        ids.get(&instance).map(|copy| {
+                            (
+                                role,
+                                la_decoders::ChannelRef::Virtual {
+                                    instance: *copy,
+                                    channel,
+                                },
+                            )
+                        })
+                    }
+                    other => Some((role, other)),
+                })
+                .collect();
+            copy
+        })
+        .collect();
+    (copies, ids)
+}
+
 /// A decoder instance set up as `instance`, without results.
 fn fresh_instance(instance: &InstanceView) -> InstanceView {
     InstanceView {
@@ -610,7 +674,6 @@ impl Shell {
                 presentation: state.presentation.clone(),
                 recorded: state.capture.as_ref().map(|c| c.description.enabled_mask()),
                 instances: state.decoders.instances.clone(),
-                next_id: state.decoders.next_id,
             }
         } else {
             let document = state
@@ -631,7 +694,6 @@ impl Shell {
                     .as_ref()
                     .map(|c| c.description.enabled_mask()),
                 instances: document.instances.clone(),
-                next_id: document.next_id,
             }
         };
         let mut changes = Changes::NONE;
@@ -677,15 +739,35 @@ impl Shell {
             for instance in &state.decoders.instances {
                 state.presentation.forget_decoder(instance.id);
             }
-            state.decoders.instances = source.instances.iter().map(fresh_instance).collect();
+            // The copies take the target's next ids and ordinals (research R16).
+            let (copies, ids) = renumber(
+                &source.instances,
+                &mut state.decoders.next_id,
+                &mut state.decoders.next_ordinals,
+            );
+            state.decoders.instances = copies;
             state.decoders.kept.clear();
             state.decoders.selection = None;
             state.decoders.refusal = None;
-            state.decoders.next_id = state.decoders.next_id.max(source.next_id);
             for (id, height) in &source.presentation.decoder_heights {
-                if state.decoders.instance(*id).is_some() {
-                    state.presentation.set_decoder_height(*id, *height);
+                if let Some(copy) = ids.get(id) {
+                    state.presentation.set_decoder_height(*copy, *height);
                 }
+            }
+            // The shown virtual lanes of the copied instances, placed as if shown one by one.
+            for lane in &source.presentation.virtual_lanes {
+                let la_decoders::ChannelRef::Virtual { instance, channel } = lane.channel else {
+                    continue;
+                };
+                let Some(copy) = ids.get(&instance) else {
+                    continue;
+                };
+                let mut lane = lane.clone();
+                lane.channel = la_decoders::ChannelRef::Virtual {
+                    instance: *copy,
+                    channel,
+                };
+                self.add_virtual_lane(state, lane);
             }
             if state.capture.is_some() {
                 self.restart_decoders(state);
@@ -914,6 +996,7 @@ impl Shell {
         state.presentation = kept.presentation.clone();
         state.decoders.instances = kept.instances.iter().map(fresh_instance).collect();
         state.decoders.next_id = kept.next_id;
+        state.decoders.next_ordinals = kept.next_ordinals.clone();
         sync_presentation(state);
         let id = kept.id;
         state.strip.order.insert(1, id);
@@ -969,6 +1052,80 @@ mod tests {
         assert_eq!(state.strip.shown_temp, before.strip.shown_temp);
         assert_eq!(state.placement, before.placement);
         assert_eq!(state.drag, before.drag);
+    }
+
+    fn instance(id: u32, decoder: &str, ordinal: u32) -> InstanceView {
+        let mut setup = la_decoders::setup::Setup::new(id, decoder);
+        setup.ordinal = ordinal;
+        InstanceView {
+            id,
+            setup,
+            state: crate::decoders::InstanceState::Finished,
+            ready: true,
+            covered: 9,
+            length: 9,
+            incomplete: false,
+            outdated: false,
+            loaded: true,
+            fault: None,
+            annotations: 3,
+            refused: 0,
+        }
+    }
+
+    #[test]
+    fn copies_get_new_numbers_and_references_to_what_is_not_copied_are_removed() {
+        use la_decoders::ChannelRef;
+        use la_decoders::setup::Source;
+        let mut reader = instance(7, "spi", 4);
+        // An instance that is not among the copies: its references go.
+        reader.setup.source = Source::Instance(99);
+        reader.setup.inputs.insert("data".into(), 99);
+        reader.setup.channels.insert(
+            "clk".into(),
+            ChannelRef::Virtual {
+                instance: 99,
+                channel: 0,
+            },
+        );
+        reader.setup.channels.insert(
+            "mosi".into(),
+            ChannelRef::Virtual {
+                instance: 5,
+                channel: 1,
+            },
+        );
+        reader
+            .setup
+            .channels
+            .insert("cs".into(), ChannelRef::Physical(3));
+        let source = instance(5, "pcf8574", 1);
+        let mut next_id = 20;
+        let mut ordinals = BTreeMap::from([("pcf8574".to_owned(), 3)]);
+        let (copies, ids) = renumber(&[source, reader], &mut next_id, &mut ordinals);
+        assert_eq!(ids, BTreeMap::from([(5, 20), (7, 21)]));
+        assert_eq!(next_id, 22);
+        assert_eq!(
+            ordinals,
+            BTreeMap::from([("pcf8574".to_owned(), 4), ("spi".to_owned(), 2)])
+        );
+        let (expander, spi) = (&copies[0], &copies[1]);
+        assert_eq!((expander.id, expander.setup.instance), (20, 20));
+        assert_eq!(expander.setup.ordinal, 3);
+        assert_eq!((spi.id, spi.setup.ordinal), (21, 1));
+        assert_eq!(spi.setup.source, Source::Capture);
+        assert!(spi.setup.inputs.is_empty());
+        assert_eq!(spi.setup.channels.get("clk"), None);
+        assert_eq!(
+            spi.setup.channels.get("mosi"),
+            Some(&ChannelRef::Virtual {
+                instance: 20,
+                channel: 1
+            })
+        );
+        assert_eq!(spi.setup.channels.get("cs"), Some(&ChannelRef::Physical(3)));
+        // Without results.
+        assert_eq!((spi.annotations, spi.covered, spi.loaded), (0, 0, false));
     }
 
     #[test]

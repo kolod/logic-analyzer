@@ -6,6 +6,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use la_core::Error;
+use la_decoders::ChannelRef;
 use la_decoders::setup::Setup;
 use la_devices::{
     AcquisitionOptions, ChannelSet, DeviceDescriptor, DeviceId, DeviceRegistry, RegistryConfig,
@@ -243,6 +244,7 @@ impl Shell {
             settings: loaded.settings,
             decoders: decoder_state,
             side_panel: crate::state::SidePanel::default(),
+            pick: crate::state::PickState::None,
             tabs: Vec::new(),
             shown_tab: 0,
             tabs_locked: false,
@@ -440,11 +442,18 @@ impl Shell {
                 self.state.markers.origin,
             );
         }
+        plan.picking = self.state.pick != crate::state::PickState::None;
         if capture.is_some() && window.length > 0 {
             let shown: Vec<u8> = channels.iter().map(|c| c.channel).collect();
             let (lanes, overlays) = self.decoder_plans(&window, pixels, &shown);
             plan.lanes = lanes;
             plan.overlays = overlays;
+            if let Some(capture) = capture {
+                let mut probes = 0;
+                plan.virtual_lanes =
+                    self.virtual_lane_plans(&capture.snapshot, &window, pixels, &mut probes);
+                plan.stats.probes = plan.stats.probes.saturating_add(probes);
+            }
         }
         if capture.is_some() && window.length > 0 {
             let scale = f64::from(pixels) / window.length as f64;
@@ -491,7 +500,7 @@ impl Shell {
     /// such crowd or the view is already that close. Cheap and total; it changes nothing.
     #[must_use]
     pub fn crowded_zoom_target(&self, pointer: Pointer) -> Option<ZoomTarget> {
-        marker_ops::crowded_zoom_target(&self.state, pointer)
+        marker_ops::crowded_zoom_target(&self.state, &self.decoders.channels, pointer)
     }
 
     /// What a pointer over the signal area means to a marker being placed or moved: the sample
@@ -499,7 +508,7 @@ impl Shell {
     /// nothing.
     #[must_use]
     pub fn resolve_pointer(&self, pointer: Pointer) -> Resolved {
-        marker_ops::resolve(&self.state, pointer)
+        marker_ops::resolve(&self.state, &self.decoders.channels, pointer)
     }
 
     /// The texts of every marker in the current language: its times relative to the origin of
@@ -1036,6 +1045,7 @@ impl Shell {
                     }
                 })
             }
+            Command::FillBus { id, prefix, by } => self.fill_bus(state, id, &prefix, by),
             Command::SetDecoderOption { id, option, value } => {
                 self.edit_decoder(state, id, |setup| {
                     setup.options.insert(option, value);
@@ -1047,6 +1057,25 @@ impl Shell {
             Command::ShowDecoderLane { id, visible } => {
                 self.edit_decoder(state, id, |setup| setup.lane_visible = visible)
             }
+            Command::ShowVirtualChannel { id, channel, shown } => {
+                self.show_virtual_channel(state, id, channel, shown)
+            }
+            Command::BeginChannelPick { id, role } => self.begin_channel_pick(state, id, role),
+            Command::PickLane(slot) => self.pick_lane(state, slot),
+            Command::CancelChannelPick => {
+                if state.pick == crate::state::PickState::None {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                state.pick = crate::state::PickState::None;
+                changed(Changes::DECODERS)
+            }
+            Command::EditVirtualLane { channel, edit } => {
+                if !state.presentation.edit_virtual_lane(channel, &edit) {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                mark_dirty(state);
+                changed(Changes::PRESENTATION)
+            }
             Command::RemoveDecoder(id) => {
                 let setups: Vec<Setup> = state
                     .decoders
@@ -1055,12 +1084,13 @@ impl Shell {
                     .map(|i| i.setup.clone())
                     .collect();
                 if state.decoders.instance(id).is_some()
-                    && !la_decoders::stack::dependants(&setups, id).is_empty()
+                    && !crate::decoders::item_dependants(&setups, id).is_empty()
                 {
-                    // Others read from it: ask first. The capture is not touched.
+                    // Others read its items and go with it: ask first. The capture is not
+                    // touched. Readers of its channels only are unassigned, without a question.
                     return Ok(Executed::Needs(Guarded::RemoveDecoder(id)));
                 }
-                self.remove_decoder(state, id)
+                self.remove_with_dependants(state, id)
             }
             Command::StackDecoder { id, source } => {
                 self.edit_decoder(state, id, |setup| setup.source = source)
@@ -1255,10 +1285,12 @@ impl Shell {
             }
             Command::CancelPlacement => marker_ops::cancel_placement(state).map(Executed::Changed),
             Command::FixPlacement { pointer } => {
-                marker_ops::fix_placement(state, pointer).map(Executed::Changed)
+                marker_ops::fix_placement(state, &self.decoders.channels, pointer)
+                    .map(Executed::Changed)
             }
             Command::MoveMarkerEnd { id, end, pointer } => {
-                marker_ops::move_marker_end(state, id, end, pointer).map(Executed::Changed)
+                marker_ops::move_marker_end(state, &self.decoders.channels, id, end, pointer)
+                    .map(Executed::Changed)
             }
             Command::EndMarkerDrag => marker_ops::end_marker_drag(state).map(Executed::Changed),
             Command::ScrollToMarker(id) => {
@@ -1309,6 +1341,28 @@ impl Shell {
                 changed(Changes::MARKERS)
             }
             Command::RenameChannel { channel, name } => {
+                if !state
+                    .presentation
+                    .channels
+                    .iter()
+                    .any(|s| s.index == channel)
+                {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                let localizer = self.localizer();
+                let default_label = |index: u8| {
+                    localizer.message(
+                        &la_i18n::Key::from_static("channel-default"),
+                        &la_i18n::Args::new().uint("number", u64::from(index)),
+                    )
+                };
+                let name = crate::channels::check_name(
+                    &state.presentation,
+                    channel,
+                    &name,
+                    &default_label,
+                )
+                .map_err(Reject::Failed)?;
                 edit_presentation(state, |p| p.rename(channel, &name))
             }
             Command::SetChannelColour { channel, colour } => {
@@ -1376,29 +1430,41 @@ impl Shell {
                     .capture
                     .as_ref()
                     .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
-                let shown = capture.description.enabled_mask().contains(channel)
-                    && state
+                let shown = match channel {
+                    ChannelRef::Physical(index) => {
+                        capture.description.enabled_mask().contains(index)
+                            && state
+                                .presentation
+                                .channels
+                                .iter()
+                                .any(|style| style.index == index && style.visible)
+                    }
+                    ChannelRef::Virtual { .. } => state
                         .presentation
-                        .channels
-                        .iter()
-                        .any(|style| style.index == channel && style.visible);
+                        .virtual_lane(channel)
+                        .is_some_and(|lane| lane.visible),
+                    ChannelRef::Constant(_) => false,
+                };
                 if !shown {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
                 }
                 let current = current_window(state, &limits);
+                let edge = crate::snap::with_lane(
+                    &capture.snapshot,
+                    &self.decoders.channels,
+                    channel,
+                    |source| match direction {
+                        EdgeDirection::Next => {
+                            real_edge_after(source, current.end().saturating_sub(1))
+                        }
+                        EdgeDirection::Previous => real_edge_before(source, current.start),
+                    },
+                )
+                .flatten()
+                .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                 let window = match direction {
-                    EdgeDirection::Next => {
-                        let edge = real_edge_after(
-                            &capture.snapshot,
-                            channel,
-                            current.end().saturating_sub(1),
-                        )
-                        .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
-                        current.with_edge_at(&limits, edge, current.length / 4)
-                    }
+                    EdgeDirection::Next => current.with_edge_at(&limits, edge, current.length / 4),
                     EdgeDirection::Previous => {
-                        let edge = real_edge_before(&capture.snapshot, channel, current.start)
-                            .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                         current.with_edge_at(&limits, edge, current.length.saturating_mul(3) / 4)
                     }
                 };
@@ -1413,10 +1479,19 @@ impl Shell {
                 .ok_or(Reject::Ignored(error::INVALID_COMMAND)),
             Command::ClearRecentFiles => Ok(Executed::Changed(self.clear_recent(state))),
             Command::ResetPresentation => {
+                // The shown virtual lanes stay, with their default look.
+                let mut lanes = std::mem::take(&mut state.presentation.virtual_lanes);
+                for lane in &mut lanes {
+                    lane.name.clear();
+                    lane.colour = crate::presentation::virtual_lane_colour(lane.channel);
+                    lane.visible = true;
+                    lane.height = 0;
+                }
                 state.presentation = Presentation::defaults(
                     presentation_channels(state),
                     state.config.enabled_channels,
                 );
+                state.presentation.virtual_lanes = lanes;
                 sync_visibility(state);
                 mark_dirty(state);
                 changed(Changes::PRESENTATION)
@@ -1787,6 +1862,7 @@ fn edit_presentation(
 /// Removes the capture and everything about it.
 pub(crate) fn clear_capture(state: &mut State) {
     crate::tabs::discard_temp(state.strip.shown_temp.take().as_deref());
+    state.pick = crate::state::PickState::None;
     state.markers = Markers::new();
     state.placement = None;
     state.snap_zoom = None;

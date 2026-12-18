@@ -1,4 +1,5 @@
-//! The `DECO` section against hand-written bytes of `contracts/deco-section.md` (spec US5, SC-008).
+//! The `DECO` section against hand-written bytes of `contracts/deco-section.md` (spec US5, SC-008), in
+//! payload version 3 (`specs/027-virtual-channels/contracts/deco-section-3.md`).
 //!
 //! The vectors are written here byte by byte with a tiny encoder of their own, independent of the
 //! writer under test.
@@ -10,9 +11,14 @@
     clippy::panic
 )]
 
+use std::collections::BTreeMap;
+
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, OptionKind, OptionSpec, Signal};
 use la_decoders::persist::Rejection;
-use la_decoders::persist::deco::{Context, Parsed, Record, assemble, decode, encode_instance};
+use la_decoders::persist::deco::{
+    Context, Decoded, Parsed, Record, assemble, decode, encode_instance, record_identity,
+};
 use la_decoders::registry::Registry;
 use la_decoders::setup::{Setup, Source, Value};
 
@@ -52,6 +58,7 @@ struct Spec<'a> {
     id: u64,
     decoder: &'a str,
     version: u64,
+    ordinal: u64,
     name: &'a str,
     source: u64,
     flags: u8,
@@ -66,6 +73,7 @@ impl<'a> Spec<'a> {
             id,
             decoder: "sample.clocked_bits",
             version: 1,
+            ordinal: id,
             name: "",
             source: 0,
             flags: 1,
@@ -79,12 +87,14 @@ impl<'a> Spec<'a> {
         let mut out = varint(self.id);
         out.extend(string(self.decoder));
         out.extend(varint(self.version));
+        out.extend(varint(self.ordinal));
         out.extend(string(self.name));
         out.extend(varint(self.source));
         out.push(self.flags);
         out.extend(varint(self.channels.len() as u64));
         for (role, channel) in &self.channels {
             out.extend(string(role));
+            out.push(0);
             out.extend(varint(*channel));
         }
         out.extend(varint(self.options.len() as u64));
@@ -103,8 +113,21 @@ impl<'a> Spec<'a> {
     }
 }
 
+/// A payload whose next ordinals are one above the highest ordinal of each decoder.
 fn payload(version: u8, records: &[Vec<u8>]) -> Vec<u8> {
+    let mut next: BTreeMap<String, u64> = BTreeMap::new();
+    for r in records {
+        if let Some((decoder, ordinal)) = record_identity(r) {
+            let slot = next.entry(decoder).or_insert(1);
+            *slot = (*slot).max(u64::from(ordinal) + 1);
+        }
+    }
     let mut out = vec![version];
+    out.extend(varint(next.len() as u64));
+    for (decoder, n) in &next {
+        out.extend(string(decoder));
+        out.extend(varint(*n));
+    }
     out.extend(varint(records.len() as u64));
     for r in records {
         out.extend(record(r));
@@ -165,6 +188,8 @@ static ALL_KINDS: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 static READER: Descriptor = Descriptor {
     id: "test.reader",
@@ -179,6 +204,8 @@ static READER: Descriptor = Descriptor {
     lane_rows: 3,
     needs_one_of: &[],
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 fn registry() -> Registry {
@@ -200,6 +227,7 @@ fn all_kinds(id: u64, source: u64) -> Spec<'static> {
         id,
         decoder: "test.all_kinds",
         version: 2,
+        ordinal: id,
         name: "Bus A",
         source,
         flags: 0,
@@ -218,6 +246,7 @@ fn rejected(bytes: &[u8]) -> String {
     match decode(bytes, &context(&registry)) {
         Err(Rejection::Invalid(why)) => why.0.to_owned(),
         Err(Rejection::Newer) => "newer".to_owned(),
+        Err(Rejection::TooOld) => "too old".to_owned(),
         Ok(_) => panic!("accepted"),
     }
 }
@@ -227,16 +256,23 @@ fn rejected(bytes: &[u8]) -> String {
 #[test]
 fn an_empty_section_is_accepted() {
     let registry = registry();
-    assert!(decode(&[1, 0], &context(&registry)).unwrap().is_empty());
-    assert_eq!(assemble(&[]), vec![1, 0]);
+    let decoded = decode(&[3, 0, 0], &context(&registry)).unwrap();
+    assert!(decoded.records.is_empty() && decoded.next_ordinals.is_empty());
+    assert_eq!(assemble(&BTreeMap::new(), &[]), vec![3, 0, 0]);
 }
 
 #[test]
 fn a_hand_written_instance_is_read_as_the_contract_says() {
     let registry = registry();
     let spec = Spec::sample(7);
-    let bytes = payload(1, &[spec.bytes()]);
-    let records = decode(&bytes, &context(&registry)).unwrap();
+    let bytes = payload(3, &[spec.bytes()]);
+    let Decoded {
+        next_ordinals,
+        records,
+        unassigned,
+    } = decode(&bytes, &context(&registry)).unwrap();
+    assert!(unassigned.is_empty());
+    assert_eq!(next_ordinals.get("sample.clocked_bits"), Some(&8));
     assert_eq!(records.len(), 1);
     let Record { id, raw, parsed } = &records[0];
     assert_eq!(*id, 7);
@@ -247,16 +283,19 @@ fn a_hand_written_instance_is_read_as_the_contract_says() {
         skipped_options,
     } = parsed.clone().unwrap();
     assert_eq!((decoder_version, skipped_options), (1, 0));
-    assert_eq!(setup.instance, 7);
+    assert_eq!((setup.instance, setup.ordinal), (7, 7));
     assert_eq!(setup.decoder, "sample.clocked_bits");
     assert_eq!(setup.source, Source::Capture);
     assert!(setup.lane_visible);
-    assert_eq!(setup.channels.get("clock"), Some(&0));
-    assert_eq!(setup.channels.get("data"), Some(&1));
+    assert_eq!(setup.channels.get("clock"), Some(&ChannelRef::Physical(0)));
+    assert_eq!(setup.channels.get("data"), Some(&ChannelRef::Physical(1)));
     assert_eq!(setup.options.get("bits"), Some(&Value::Integer(12)));
     // The writer produces exactly these bytes.
     assert_eq!(encode_instance(&setup, 1), spec.bytes());
-    assert_eq!(assemble(&[encode_instance(&setup, 1)]), bytes);
+    assert_eq!(
+        assemble(&next_ordinals, &[encode_instance(&setup, 1)]),
+        bytes
+    );
 }
 
 #[test]
@@ -272,8 +311,9 @@ fn a_stack_with_options_of_all_three_kinds_round_trips() {
     upper.source = 2; // instance 1
     upper.channels = vec![];
     upper.options = vec![];
-    let bytes = payload(1, &[lower.bytes(), upper.bytes()]);
-    let records = decode(&bytes, &context(&registry)).unwrap();
+    let bytes = payload(3, &[lower.bytes(), upper.bytes()]);
+    let decoded = decode(&bytes, &context(&registry)).unwrap();
+    let records = &decoded.records;
     let low = records[0].parsed.clone().unwrap().setup;
     assert_eq!(low.options.get("invert"), Some(&Value::Boolean(true)));
     assert_eq!(low.options.get("order"), Some(&Value::Choice("lsb".into())));
@@ -283,7 +323,10 @@ fn a_stack_with_options_of_all_three_kinds_round_trips() {
     let up = records[1].parsed.clone().unwrap().setup;
     assert_eq!(up.source, Source::Instance(1));
     // Writing the parsed setups gives the bytes that were read.
-    let rewritten = assemble(&[encode_instance(&low, 2), encode_instance(&up, 1)]);
+    let rewritten = assemble(
+        &decoded.next_ordinals,
+        &[encode_instance(&low, 2), encode_instance(&up, 1)],
+    );
     assert_eq!(rewritten, bytes);
 }
 
@@ -297,30 +340,35 @@ fn a_maximal_section_of_eight_instances_is_accepted() {
             spec.bytes()
         })
         .collect();
-    let bytes = payload(1, &records);
-    assert_eq!(decode(&bytes, &context(&registry)).unwrap().len(), 8);
+    let bytes = payload(3, &records);
+    assert_eq!(
+        decode(&bytes, &context(&registry)).unwrap().records.len(),
+        8
+    );
     let nine: Vec<Vec<u8>> = (1..=9).map(|id| all_kinds(id, 0).bytes()).collect();
     assert_eq!(
-        rejected(&payload(1, &nine)),
+        rejected(&payload(3, &nine)),
         "a count or number is beyond its limit"
     );
 }
 
 #[test]
 fn every_rule_of_the_contract_has_a_failing_fixture() {
-    let ok = |spec: &Spec<'_>| payload(1, &[spec.bytes()]);
+    let ok = |spec: &Spec<'_>| payload(3, &[spec.bytes()]);
     // The version and the framing.
-    assert_eq!(rejected(&[0, 0]), "the version is not 1");
-    assert_eq!(rejected(&[3, 0]), "newer");
+    assert_eq!(rejected(&[0, 0]), "the version is not 3");
+    assert_eq!(rejected(&[1, 0]), "too old");
+    assert_eq!(rejected(&[2, 0]), "too old");
+    assert_eq!(rejected(&[4, 0]), "newer");
     assert_eq!(rejected(&[]), "payload ends");
-    assert_eq!(rejected(&[1, 0x80, 0x00]), "varint is not canonical");
+    assert_eq!(rejected(&[3, 0x80, 0x00]), "varint is not canonical");
     let mut trailing = ok(&Spec::sample(1));
     trailing.push(0);
     assert_eq!(rejected(&trailing), "bytes remain after the last record");
     // An id twice.
     assert_eq!(
         rejected(&payload(
-            1,
+            3,
             &[Spec::sample(1).bytes(), Spec::sample(1).bytes()]
         )),
         "an id repeats"
@@ -349,29 +397,28 @@ fn every_rule_of_the_contract_has_a_failing_fixture() {
         })
         .collect();
     assert_eq!(
-        rejected(&payload(1, &chain)),
+        rejected(&payload(3, &chain)),
         "a chain is deeper than allowed"
     );
     // Reserved bits.
     let mut spec = Spec::sample(1);
-    spec.flags = 2;
+    spec.flags = 4;
     assert_eq!(rejected(&ok(&spec)), "a reserved bit is set");
     // Channels: order, range, beyond the capture, a role the decoder does not have.
     let mut spec = Spec::sample(1);
     spec.channels = vec![("data", 1), ("clock", 0)];
     assert_eq!(rejected(&ok(&spec)), "roles are not in ascending order");
-    spec.channels = vec![("clock", 32)];
+    spec.channels = vec![("clock", 256)];
     assert_eq!(
         rejected(&ok(&spec)),
         "a count or number is beyond its limit"
     );
+    spec.channels = vec![("clock", 32)];
+    assert_eq!(rejected(&ok(&spec)), "a channel is beyond the capture");
     spec.channels = vec![("clock", 9)];
     assert_eq!(rejected(&ok(&spec)), "a channel is beyond the capture");
     spec.channels = vec![("mystery", 1)];
-    assert_eq!(
-        rejected(&ok(&spec)),
-        "a signal role is unknown to its decoder"
-    );
+    assert_eq!(rejected(&ok(&spec)), "a role is unknown to its decoder");
     // Options: order, a value outside its range, of the wrong type.
     let mut spec = all_kinds(1, 0);
     spec.options.swap(0, 1);
@@ -423,8 +470,9 @@ fn unknown_decoders_and_options_are_kept_byte_for_byte() {
         ("bits", [vec![0], zigzag(10)].concat()),
         ("future_option", vec![1, 1]),
     ];
-    let bytes = payload(1, &[unknown.bytes(), newer.bytes(), extra.bytes()]);
-    let records = decode(&bytes, &context(&registry)).unwrap();
+    let bytes = payload(3, &[unknown.bytes(), newer.bytes(), extra.bytes()]);
+    let decoded = decode(&bytes, &context(&registry)).unwrap();
+    let records = &decoded.records;
     assert!(records[0].parsed.is_none() && records[1].parsed.is_none());
     assert_eq!(records[0].raw, unknown.bytes());
     assert_eq!(records[1].raw, newer.bytes());
@@ -433,15 +481,19 @@ fn unknown_decoders_and_options_are_kept_byte_for_byte() {
     assert_eq!(parsed.setup.options.get("bits"), Some(&Value::Integer(10)));
     assert_eq!(records[2].raw, extra.bytes());
     // Written back from the raw bytes the section is the same.
-    let again = assemble(&records.iter().map(|r| r.raw.clone()).collect::<Vec<_>>());
-    assert_eq!(again, bytes);
+    let raws: Vec<Vec<u8>> = records.iter().map(|r| r.raw.clone()).collect();
+    assert_eq!(assemble(&decoded.next_ordinals, &raws), bytes);
 }
 
 #[test]
 fn the_writer_is_deterministic() {
     let mut setup = Setup::new(1, "test.all_kinds");
-    setup.channels.insert("data".into(), 3);
-    setup.channels.insert("clock".into(), 2);
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(3));
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(2));
     setup
         .options
         .insert("order".into(), Value::Choice("msb".into()));
@@ -457,11 +509,13 @@ fn the_writer_is_deterministic() {
 fn fuzz(bytes: &[u8]) {
     let registry = registry();
     let check = |mutated: &[u8]| {
-        if let Ok(records) = decode(mutated, &context(&registry)) {
+        if let Ok(decoded) = decode(mutated, &context(&registry)) {
             let mut rebuilt = Vec::new();
-            for r in &records {
+            for r in &decoded.records {
+                // A record with a reference left unassigned is not what was read.
+                let left = decoded.unassigned.iter().any(|(id, _)| *id == r.id);
                 let content = match &r.parsed {
-                    Some(p) if p.skipped_options == 0 => {
+                    Some(p) if p.skipped_options == 0 && !left => {
                         encode_instance(&p.setup, p.decoder_version)
                     }
                     _ => r.raw.clone(),
@@ -470,7 +524,7 @@ fn fuzz(bytes: &[u8]) {
                 rebuilt.push(content);
             }
             assert_eq!(
-                assemble(&rebuilt),
+                assemble(&decoded.next_ordinals, &rebuilt),
                 mutated,
                 "an accepted payload does not write back"
             );
@@ -505,8 +559,8 @@ fn fuzz(bytes: &[u8]) {
 
 #[test]
 fn a_mutation_fuzzer_finds_nothing_in_the_small_payloads() {
-    fuzz(&[1, 0]);
-    fuzz(&payload(1, &[Spec::sample(1).bytes()]));
+    fuzz(&[3, 0, 0]);
+    fuzz(&payload(3, &[Spec::sample(1).bytes()]));
     let lower = all_kinds(1, 0);
     let mut upper = Spec {
         decoder: "test.reader",
@@ -516,7 +570,7 @@ fn a_mutation_fuzzer_finds_nothing_in_the_small_payloads() {
     upper.source = 2;
     upper.channels = vec![];
     upper.options = vec![];
-    fuzz(&payload(1, &[lower.bytes(), upper.bytes()]));
+    fuzz(&payload(3, &[lower.bytes(), upper.bytes()]));
 }
 
 #[test]
@@ -527,7 +581,7 @@ fn a_randomized_fuzzer_finds_nothing() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(100_000);
     let registry = registry();
-    let base = payload(1, &[all_kinds(1, 0).bytes(), Spec::sample(2).bytes()]);
+    let base = payload(3, &[all_kinds(1, 0).bytes(), Spec::sample(2).bytes()]);
     let mut state = 99_u64;
     let mut next = move || {
         state = state
@@ -544,9 +598,9 @@ fn a_randomized_fuzzer_finds_nothing() {
         if next() % 5 == 0 {
             bytes.truncate((next() % bytes.len() as u64) as usize);
         }
-        if let Ok(records) = decode(&bytes, &context(&registry)) {
-            let rebuilt: Vec<Vec<u8>> = records.iter().map(|r| r.raw.clone()).collect();
-            assert_eq!(assemble(&rebuilt), bytes);
+        if let Ok(decoded) = decode(&bytes, &context(&registry)) {
+            let rebuilt: Vec<Vec<u8>> = decoded.records.iter().map(|r| r.raw.clone()).collect();
+            assert_eq!(assemble(&decoded.next_ordinals, &rebuilt), bytes);
         }
     }
 }

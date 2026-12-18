@@ -7,6 +7,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::uart::frame::{Mode, Parity};
 use la_decoders::decoders::uart::{DESCRIPTOR, FRAME_KEYS, ID, ITEM, settings};
 use la_decoders::descriptor::{BlockOutline, Input, OptionKind};
@@ -16,7 +17,9 @@ use la_decoders::setup::{Setup, Value};
 
 fn full() -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("line".into(), 0);
+    setup
+        .channels
+        .insert("line".into(), ChannelRef::Physical(0));
     setup
 }
 
@@ -84,7 +87,9 @@ fn a_setup_needs_the_line_on_a_channel_that_exists() {
     assert_eq!(code, error::INVALID_SETUP);
     assert!(detail.contains("channels.line"), "{detail}");
     let mut absent = full();
-    absent.channels.insert("line".into(), 4);
+    absent
+        .channels
+        .insert("line".into(), ChannelRef::Physical(4));
     assert_eq!(refusal(&absent).0, error::INVALID_SETUP);
 }
 

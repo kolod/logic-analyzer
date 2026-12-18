@@ -11,6 +11,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, place_pair, place_single};
@@ -408,7 +409,7 @@ fn the_decoders_decode_the_shorter_capture_after_a_cut() {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }

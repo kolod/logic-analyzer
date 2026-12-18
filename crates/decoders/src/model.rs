@@ -7,6 +7,7 @@
 //! capture before it is stored ([`Annotation::validate`], [`Item::validate`]); a refused record is
 //! counted and never stored.
 
+use crate::ChannelRef;
 use crate::text::sanitize;
 
 /// The number of colours in the fixed palette an annotation can choose from.
@@ -95,8 +96,9 @@ pub enum Kind {
 pub enum Target {
     /// The lane of the decoder.
     Lane,
-    /// An overlay on this channel of the capture.
-    Channel(u8),
+    /// An overlay on a channel the decoder reads (decoder API 2.0: physical, constant or published
+    /// by another instance).
+    Channel(ChannelRef),
 }
 
 /// The text of an annotation.
@@ -160,7 +162,7 @@ pub enum Refusal {
     Position,
     /// A range ends before it starts.
     Order,
-    /// An overlay targets a channel the capture does not have.
+    /// An overlay targets a channel the capture does not have or the decoder does not read.
     Target,
     /// The colour is outside the palette.
     Style,
@@ -174,6 +176,12 @@ pub enum Refusal {
     Payload,
     /// An item ends before the item that came before it.
     ItemOrder,
+    /// A level of a published channel goes back (decoder API 2.0).
+    OutOfOrder,
+    /// A level of a published channel lies outside the chunk (decoder API 2.0).
+    OutOfChunk,
+    /// A level is written to a channel the decoder does not publish (decoder API 2.0).
+    VirtualChannel,
 }
 
 impl Refusal {
@@ -190,6 +198,9 @@ impl Refusal {
             Refusal::ArgumentLength => "argument_length",
             Refusal::Payload => "payload",
             Refusal::ItemOrder => "item_order",
+            Refusal::OutOfOrder => "out_of_order",
+            Refusal::OutOfChunk => "out_of_chunk",
+            Refusal::VirtualChannel => "virtual_channel",
         }
     }
 }
@@ -233,7 +244,7 @@ impl Annotation {
                 }
             }
         }
-        if let Target::Channel(channel) = self.target {
+        if let Target::Channel(ChannelRef::Physical(channel)) = self.target {
             if channel >= bounds.channels {
                 return Err(Refusal::Target);
             }

@@ -18,6 +18,7 @@ mod common;
 use std::sync::atomic::AtomicBool;
 use std::time::Instant;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::spi::{DESCRIPTOR, ID};
 use la_decoders::generators::spi::source;
 use la_decoders::registry::Registry;
@@ -31,10 +32,16 @@ const SAMPLES: u64 = 30_000_000;
 
 fn main() {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("mosi".into(), 0);
-    setup.channels.insert("miso".into(), 1);
-    setup.channels.insert("clk".into(), 2);
-    setup.channels.insert("enable".into(), 3);
+    setup
+        .channels
+        .insert("mosi".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("miso".into(), ChannelRef::Physical(1));
+    setup.channels.insert("clk".into(), ChannelRef::Physical(2));
+    setup
+        .channels
+        .insert("enable".into(), ChannelRef::Physical(3));
     // A fixed seed: the benchmark is deterministic.
     let mut generator = source(&setup, 3).unwrap();
     let mut capture = Capture::new(CaptureConfig {

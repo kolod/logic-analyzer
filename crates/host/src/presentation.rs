@@ -3,6 +3,7 @@
 //! The presentation is the user's choice, kept apart from the signal data: the capture is never
 //! changed by it. Names are user text: they are sanitized for display and never translated.
 
+use la_decoders::ChannelRef;
 use la_devices::ChannelSet;
 use std::collections::BTreeMap;
 
@@ -42,6 +43,61 @@ pub struct ChannelStyle {
     pub height: u16,
 }
 
+/// A virtual channel shown as a lane (`specs/027-virtual-channels`, data-model.md): it is shown,
+/// moved, renamed, recoloured, hidden and given a height like a channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualLane {
+    /// The channel shown: always a [`ChannelRef::Virtual`].
+    pub channel: ChannelRef,
+    /// The user's name for it in the view (sanitized; empty: the channel's own name).
+    pub name: String,
+    /// The colour of its waveform.
+    pub colour: Colour,
+    /// Whether it is shown; a hidden lane stays in the list.
+    pub visible: bool,
+    /// The height of its signal in logical pixels: 0 is automatic, otherwise
+    /// [`MIN_HEIGHT`]`..=`[`MAX_HEIGHT`].
+    pub height: u16,
+    /// Its place among the shown lanes.
+    pub slot: u16,
+}
+
+/// The colour a virtual lane gets when it is shown: a palette colour picked by the channel, so that
+/// the pins of one instance differ from each other.
+#[must_use]
+pub fn virtual_lane_colour(channel: ChannelRef) -> Colour {
+    match channel {
+        ChannelRef::Virtual { instance, channel } => {
+            let index = u32::from(channel)
+                .wrapping_add(instance.wrapping_mul(3))
+                .checked_rem(u32::from(PALETTE_SIZE))
+                .unwrap_or(0);
+            Colour::Palette(u8::try_from(index).unwrap_or(0))
+        }
+        _ => Colour::Palette(0),
+    }
+}
+
+/// The colour of virtual channel `channel`: the colour of its lane `lane` when it has one, shown
+/// or hidden, otherwise the colour its lane gets when it is shown.
+#[must_use]
+pub fn virtual_colour(lane: Option<&VirtualLane>, channel: ChannelRef) -> Colour {
+    lane.map_or_else(|| virtual_lane_colour(channel), |l| l.colour)
+}
+
+/// A change of how a virtual lane is shown (`Command::EditVirtualLane`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LaneEdit {
+    /// A new name (sanitized; empty gives the channel's own name back).
+    Rename(String),
+    /// A new colour.
+    Colour(Colour),
+    /// Shown or hidden.
+    Visible(bool),
+    /// A new height (0: automatic).
+    Height(u16),
+}
+
 /// The presentation of every channel of a capture, in display order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Presentation {
@@ -53,6 +109,8 @@ pub struct Presentation {
     /// Where the user put the lane of a decoder instance among the shown lanes, by instance (absent:
     /// after the channels, in stack order). Like the order of the channels, not saved.
     pub decoder_slots: BTreeMap<u32, u16>,
+    /// The virtual channels shown as lanes, each at its own place among the shown lanes.
+    pub virtual_lanes: Vec<VirtualLane>,
 }
 
 impl Presentation {
@@ -156,6 +214,9 @@ impl Presentation {
         for style in &mut self.channels {
             style.height = 0;
         }
+        for lane in &mut self.virtual_lanes {
+            lane.height = 0;
+        }
         self.decoder_heights.clear();
     }
 
@@ -170,10 +231,38 @@ impl Presentation {
         }
     }
 
-    /// Forgets what the user chose for the lane of a decoder instance that is gone.
+    /// Forgets what the user chose for the lane of a decoder instance that is gone, and removes the
+    /// lanes of its virtual channels.
     pub fn forget_decoder(&mut self, instance: u32) {
         self.decoder_heights.remove(&instance);
         self.decoder_slots.remove(&instance);
+        self.virtual_lanes.retain(|lane| {
+            !matches!(lane.channel, ChannelRef::Virtual { instance: i, .. } if i == instance)
+        });
+    }
+
+    /// The lane of virtual channel `channel`, if it is in the list.
+    #[must_use]
+    pub fn virtual_lane(&self, channel: ChannelRef) -> Option<&VirtualLane> {
+        self.virtual_lanes.iter().find(|l| l.channel == channel)
+    }
+
+    /// Applies `edit` to the lane of `channel`. `false` if there is no such lane.
+    pub fn edit_virtual_lane(&mut self, channel: ChannelRef, edit: &LaneEdit) -> bool {
+        let Some(lane) = self.virtual_lanes.iter_mut().find(|l| l.channel == channel) else {
+            return false;
+        };
+        match edit {
+            LaneEdit::Rename(name) => lane.name = sanitize_text(name, MAX_NAME_CHARS),
+            LaneEdit::Colour(Colour::Palette(index)) => {
+                lane.colour = Colour::Palette(index % PALETTE_SIZE);
+            }
+            LaneEdit::Colour(rgb) => lane.colour = *rgb,
+            LaneEdit::Visible(visible) => lane.visible = *visible,
+            LaneEdit::Height(0) => lane.height = 0,
+            LaneEdit::Height(height) => lane.height = (*height).clamp(MIN_HEIGHT, MAX_HEIGHT),
+        }
+        true
     }
 
     /// Makes every lane of a decoder follow the channels again.

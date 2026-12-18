@@ -201,7 +201,7 @@ impl Params {
     /// the options are valid and the sample rate leaves at least three samples to a bit.
     #[must_use]
     pub fn from_setup(setup: &Setup, seed: u64, sample_rate_hz: u64) -> Option<Self> {
-        let channel = *setup.channels.get("line")?;
+        let channel = setup.physical("line")?;
         let settings = settings(setup).ok()?;
         if sample_rate_hz < settings.baud.saturating_mul(3) {
             return None;
@@ -363,7 +363,7 @@ pub fn claims(setups: &[Setup]) -> Vec<Claim> {
     let mut seen: Vec<u8> = Vec::new();
     let mut claims = Vec::new();
     for setup in setups.iter().filter(|s| s.decoder == ID) {
-        let Some(&channel) = setup.channels.get("line") else {
+        let Some(channel) = setup.physical("line") else {
             continue;
         };
         if seen.contains(&channel) || settings(setup).is_err() {

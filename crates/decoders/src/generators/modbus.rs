@@ -268,7 +268,7 @@ impl Params {
                 continue;
             }
             let lower = all.iter().find(|s| s.instance == *below)?;
-            let channel = *lower.channels.get("line")?;
+            let channel = lower.physical("line")?;
             let settings = uart_settings(lower).ok()?;
             if settings.data_bits != 8 || sample_rate_hz < settings.baud.saturating_mul(3) {
                 return None;
@@ -551,7 +551,7 @@ pub fn claim(setup: &Setup, all: &[Setup]) -> Option<Claim> {
             continue;
         };
         let lower = all.iter().find(|s| s.instance == *below)?;
-        mask |= 1_u32.checked_shl(u32::from(*lower.channels.get("line")?))?;
+        mask |= 1_u32.checked_shl(u32::from(lower.physical("line")?))?;
         any = true;
     }
     if !any {

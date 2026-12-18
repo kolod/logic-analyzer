@@ -25,16 +25,6 @@ pub(crate) struct Published {
     pub(crate) used_bytes: u64,
 }
 
-impl Published {
-    /// The gap that contains `position`, if any.
-    pub(crate) fn gap_containing(&self, position: u64) -> Option<&Gap> {
-        let index = self
-            .gaps
-            .partition_point(|g| g.end().unwrap_or(u64::MAX) <= position);
-        self.gaps.get(index).filter(|g| g.start <= position)
-    }
-}
-
 pub(crate) type Shared = Arc<RwLock<Arc<Published>>>;
 
 /// Handle for readers: cloneable, `Send` and `Sync`. Give a clone to every thread that

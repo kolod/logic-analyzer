@@ -8,16 +8,18 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::{Descriptor, Input, OptionKind};
 use la_decoders::input::SnapshotSource;
 use la_decoders::lanes::{self, LANE_ROWS, OVERLAY_ROWS};
 use la_decoders::model::{Annotation, Kind, Target, Text};
 use la_decoders::registry::Registry;
 use la_decoders::run::{
-    ChunkLimits, DEFAULT_CHUNK_EDGES, DEFAULT_CHUNK_SPAN, Ended, Job, JobSpec, Outcome, Results,
+    ChunkLimits, DEFAULT_CHUNK_EDGES, DEFAULT_CHUNK_SPAN, DerivedSource, Ended, Job, JobSpec,
+    Outcome, Results,
 };
 use la_decoders::setup::{MAX_INSTANCES, MAX_STACK_DEPTH, Setup, Source};
-use la_decoders::stack::{ItemStream, dependants, stack_order};
+use la_decoders::stack::{ItemStream, stack_order};
 use la_decoders::store::{
     Budget, DEFAULT_MAX_ANNOTATIONS, DEFAULT_MEMORY_LIMIT, Full, Limits as StoreLimits,
 };
@@ -25,6 +27,7 @@ use la_i18n::{Args, Key, Localizer};
 
 use crate::command::{AnnotationTarget, Changes};
 use crate::graveyard::ResultsMap;
+use crate::notices::NoticeContent;
 use crate::notices::Severity;
 use crate::plan::{LanePlan, OverlayPlan};
 use crate::sanitize::{MAX_NAME_CHARS, sanitize_text};
@@ -108,6 +111,36 @@ pub struct CatalogueEntry {
     pub inputs: Vec<CatalogueInput>,
     /// Whether a generator exists for it.
     pub has_generator: bool,
+    /// The buses it reads, in order (decoder API 2.0); empty for most decoders.
+    pub buses: Vec<CatalogueBus>,
+    /// The names of the channels it publishes, in order (decoder API 2.0); empty for most decoders.
+    pub virtual_channels: Vec<String>,
+}
+
+/// A bus a decoder reads: the lines `{prefix}0` to `{prefix}{max - 1}`, assigned from the first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CatalogueBus {
+    /// The prefix of its lines (`d`).
+    pub prefix: String,
+    /// The label in the current language.
+    pub label: String,
+    /// The lines a complete setup needs (0: the bus is optional).
+    pub min: u8,
+    /// The most lines.
+    pub max: u8,
+}
+
+/// A virtual channel of an instance, for the decoder's menu (`Shell::virtual_channels`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualChannel {
+    /// Its index among the channels the decoder declares.
+    pub channel: u8,
+    /// The name the decoder declares (`P0`).
+    pub name: String,
+    /// Whether its lane is shown.
+    pub shown: bool,
+    /// The colour of its lane, or the colour its lane gets when it is shown.
+    pub colour: crate::presentation::Colour,
 }
 
 /// Where an instance is in its life.
@@ -152,6 +185,15 @@ pub struct InstanceView {
     pub annotations: u64,
     /// How many records the framework refused.
     pub refused: u64,
+}
+
+impl InstanceView {
+    /// The start of the identifiers of the virtual channels of this instance: `{decoder}_{ordinal}`,
+    /// e.g. `pcf8574_1` (a channel is then `pcf8574_1.P0`).
+    #[must_use]
+    pub fn identifier_prefix(&self) -> String {
+        format!("{}_{}", self.setup.decoder, self.setup.ordinal)
+    }
 }
 
 /// The reason a decoder command was refused.
@@ -232,6 +274,9 @@ pub struct DecoderState {
     pub limits: DecoderLimits,
     /// The id the next instance gets (ids are never reused).
     pub(crate) next_id: u32,
+    /// For each decoder id, the ordinal the next instance of that decoder gets (ordinals are never
+    /// reused within a capture).
+    pub(crate) next_ordinals: BTreeMap<String, u32>,
     /// Records of the opened file that are written back as they were read.
     pub(crate) kept: Vec<crate::decoder_sessions::Kept>,
 }
@@ -251,6 +296,7 @@ impl DecoderState {
                 memory_bytes: DEFAULT_MEMORY_LIMIT,
             },
             next_id: 1,
+            next_ordinals: BTreeMap::new(),
             kept: Vec::new(),
         }
     }
@@ -283,6 +329,9 @@ pub(crate) struct DecoderRuntime {
     pub(crate) results: ResultsMap,
     /// The items of the latest pass of each instance, read by the instances stacked on it.
     pub(crate) streams: BTreeMap<u32, ItemStream>,
+    /// The virtual channels of the latest pass of each instance that publishes some, read by the
+    /// instances that take their signals from them.
+    pub(crate) channels: BTreeMap<u32, DerivedSource>,
     /// Saved results that are being checked and rebuilt on a worker.
     pub(crate) loading: Option<std::sync::mpsc::Receiver<LoadOutcome>>,
     /// A new memory limit that waits for the running passes to end.
@@ -334,6 +383,7 @@ impl DecoderRuntime {
             pending_limit: None,
             loading: None,
             streams: BTreeMap::new(),
+            channels: BTreeMap::new(),
             deadlines: la_decoders::run::Deadlines::default(),
             chunk_limits: ChunkLimits {
                 max_edges: DEFAULT_CHUNK_EDGES,
@@ -361,6 +411,7 @@ impl DecoderRuntime {
         });
         self.results.retain(keep);
         self.streams.retain(|id, _| keep(*id));
+        self.channels.retain(|id, _| keep(*id));
         self.queue.retain(|id| keep(*id));
     }
 }
@@ -417,6 +468,21 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                 _ => Vec::new(),
             },
             has_generator: d.generator,
+            buses: d
+                .buses
+                .iter()
+                .map(|bus| CatalogueBus {
+                    prefix: bus.prefix.to_owned(),
+                    label: text(bus.label),
+                    min: bus.min,
+                    max: bus.max,
+                })
+                .collect(),
+            virtual_channels: d
+                .virtual_channels
+                .iter()
+                .map(|channel| channel.name.to_owned())
+                .collect(),
         })
         .collect()
 }
@@ -519,6 +585,55 @@ pub(crate) fn shown_channels(state: &State) -> Vec<u8> {
         .collect()
 }
 
+/// The positions in `Presentation::virtual_lanes` of the virtual lanes that are shown: visible, and
+/// of an instance that exists. `FramePlan::virtual_lanes` holds them in this order.
+pub(crate) fn shown_virtual_lanes(state: &State) -> Vec<usize> {
+    if state.capture.is_none() {
+        return Vec::new();
+    }
+    state
+        .presentation
+        .virtual_lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, lane)| {
+            lane.visible
+                && matches!(lane.channel, ChannelRef::Virtual { instance, .. }
+                    if state.decoders.instance(instance).is_some())
+        })
+        .map(|(at, _)| at)
+        .collect()
+}
+
+/// Pins every shown decoder lane and virtual lane where `order` puts it, so that the order of the
+/// shown lanes is exactly `order`.
+fn pin_lanes(
+    state: &mut State,
+    order: &[crate::plan::LaneSlot],
+    decoders: &[u32],
+    virtuals: &[usize],
+) {
+    for (at, slot) in order.iter().enumerate() {
+        let place = u16::try_from(at).unwrap_or(u16::MAX);
+        match slot {
+            crate::plan::LaneSlot::Decoder(n) => {
+                if let Some(id) = decoders.get(*n) {
+                    state.presentation.decoder_slots.insert(*id, place);
+                }
+            }
+            crate::plan::LaneSlot::Virtual(n) => {
+                if let Some(lane) = virtuals
+                    .get(*n)
+                    .and_then(|i| state.presentation.virtual_lanes.get_mut(*i))
+                {
+                    lane.slot = place;
+                }
+            }
+            crate::plan::LaneSlot::Channel(_) => {}
+        }
+    }
+}
+
 impl Shell {
     /// The channels of the capture on screen (0 without one).
     fn decoder_channels(state: &State) -> u8 {
@@ -558,8 +673,13 @@ impl Shell {
     /// switched off has nothing to read.
     #[must_use]
     pub fn channels_are_recorded(state: &State, setup: &Setup) -> bool {
-        Self::recorded_channels(state)
-            .is_none_or(|recorded| setup.channels.values().all(|c| recorded.contains(c)))
+        Self::recorded_channels(state).is_none_or(|recorded| {
+            setup
+                .channels
+                .values()
+                .filter_map(|c| c.physical())
+                .all(|c| recorded.contains(&c))
+        })
     }
 
     pub(crate) fn setup_is_ready(&self, state: &State, setup: &Setup) -> bool {
@@ -598,6 +718,9 @@ impl Shell {
             job.cancel();
         }
         self.decoders.queue.retain(|queued| *queued != id);
+        // The channels of the abandoned pass are not read by new passes: the instances that read
+        // them wait until this one starts again.
+        self.decoders.channels.remove(&id);
         self.apply_pending_decoder_limit();
         let kept = keep_old && self.decoders.results.contains_key(&id);
         if !kept {
@@ -669,8 +792,32 @@ impl Shell {
                 (!missing && !streams.is_empty()).then_some(streams)
             }
         };
-        let started = match (ready, source, input) {
-            (true, Some(source), Some(input)) => Some((source, descriptor, input)),
+        // The virtual channels read: one source for each distinct instance; while one of them has
+        // not started, this instance waits and is started when it starts.
+        let channel_sources: Option<Vec<(u32, DerivedSource)>> = {
+            let mut sources: Vec<(u32, DerivedSource)> = Vec::new();
+            let mut missing = false;
+            for reference in instance.setup.channels.values() {
+                let ChannelRef::Virtual {
+                    instance: below, ..
+                } = reference
+                else {
+                    continue;
+                };
+                if sources.iter().any(|(id, _)| id == below) {
+                    continue;
+                }
+                match self.decoders.channels.get(below) {
+                    Some(derived) => sources.push((*below, derived.clone())),
+                    None => missing = true,
+                }
+            }
+            (!missing).then_some(sources)
+        };
+        let started = match (ready, source, input, channel_sources) {
+            (true, Some(source), Some(input), Some(channel_sources)) => {
+                Some((source, descriptor, input, channel_sources))
+            }
             _ => None,
         };
         let mut view = instance;
@@ -693,11 +840,18 @@ impl Shell {
             }
             return;
         }
-        if let Some((source, descriptor, input)) = started {
+        if let Some((source, descriptor, input, channel_sources)) = started {
             match self.decoders.registry.create(&view.setup) {
                 Ok(run) => {
                     let output = ItemStream::new();
                     self.decoders.streams.insert(id, output.clone());
+                    // A decoder that publishes channels gets a new source for this pass; the
+                    // instances that read them start again below and take it.
+                    let channel_output = (!descriptor.virtual_channels.is_empty()).then(|| {
+                        let derived = DerivedSource::new();
+                        self.decoders.channels.insert(id, derived.clone());
+                        derived
+                    });
                     let job = Job::spawn(JobSpec {
                         descriptor,
                         setup: view.setup.clone(),
@@ -711,6 +865,8 @@ impl Shell {
                         deadlines: self.decoders.deadlines,
                         output,
                         inputs: input,
+                        channel_sources,
+                        channel_output,
                     });
                     self.decoders.jobs.insert(id, job);
                     view.state = InstanceState::Running;
@@ -767,16 +923,19 @@ impl Shell {
     /// A new capture starts: every instance decodes it from the start.
     pub(crate) fn restart_decoders(&mut self, state: &mut State) {
         state.decoders.selection = None;
-        // Instances that read the capture start; the ones stacked on them follow.
+        // Instances that read only the capture start; the ones that read items or virtual channels
+        // of others follow when those start.
         let ids: Vec<u32> = state
             .decoders
             .instances
             .iter()
             .filter(|i| {
-                self.decoders
-                    .registry
-                    .get(&i.setup.decoder)
-                    .is_some_and(|d| matches!(d.input, Input::Signals))
+                i.setup.below().is_empty()
+                    && self
+                        .decoders
+                        .registry
+                        .get(&i.setup.decoder)
+                        .is_some_and(|d| matches!(d.input, Input::Signals))
             })
             .map(|i| i.id)
             .collect();
@@ -828,25 +987,41 @@ impl Shell {
     }
 
     /// Removes an instance and every instance stacked on it, after the user agreed.
+    /// Removes `id` and the instances that read its items, directly or through others (they cannot
+    /// run without it). Roles that read the virtual channels of a removed instance are unassigned
+    /// instead (FR-014): their setups become incomplete with `decoder.source_removed`, their results
+    /// are cleared, and one notice names the removed sources.
     pub(crate) fn remove_with_dependants(
         &mut self,
         state: &mut State,
         id: u32,
     ) -> Result<Executed, Reject> {
+        if state.decoders.instance(id).is_none() {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
         let setups: Vec<Setup> = state
             .decoders
             .instances
             .iter()
             .map(|i| i.setup.clone())
             .collect();
-        let mut doomed = dependants(&setups, id);
+        let mut doomed = item_dependants(&setups, id);
         doomed.push(id);
+        // The prefixes of the removed instances, for the notice.
+        let prefixes: BTreeMap<u32, String> = state
+            .decoders
+            .instances
+            .iter()
+            .filter(|i| doomed.contains(&i.id))
+            .map(|i| (i.id, i.identifier_prefix()))
+            .collect();
         for gone in doomed.iter().rev() {
             if let Some(job) = self.decoders.jobs.remove(gone) {
                 job.cancel();
             }
             self.decoders.results.remove(gone);
             self.decoders.streams.remove(gone);
+            self.decoders.channels.remove(gone);
         }
         state.decoders.instances.retain(|i| !doomed.contains(&i.id));
         for gone in &doomed {
@@ -861,8 +1036,55 @@ impl Shell {
             state.decoders.selection = None;
         }
         state.decoders.refusal = None;
+        let mut changes = Changes::DECODERS;
+        // The roles that read a channel of a removed instance are left empty.
+        let mut sources: Vec<u32> = Vec::new();
+        let mut readers: Vec<u32> = Vec::new();
+        for instance in &mut state.decoders.instances {
+            let before = instance.setup.channels.len();
+            instance
+                .setup
+                .channels
+                .retain(|_, channel| match channel.instance() {
+                    Some(source) if doomed.contains(&source) => {
+                        if !sources.contains(&source) {
+                            sources.push(source);
+                        }
+                        false
+                    }
+                    _ => true,
+                });
+            if instance.setup.channels.len() != before {
+                readers.push(instance.id);
+            }
+        }
+        for reader in &readers {
+            // Not ready any more: the pass stops, the results go, and what reads this one starts
+            // again; then the reason is set, after the pass has cleared it.
+            self.start_pass_keeping(state, *reader, false);
+            if let Some(view) = state.decoders.instance_mut(*reader) {
+                view.fault = Some(la_decoders::error::SOURCE_REMOVED);
+                view.incomplete = true;
+            }
+        }
+        if !sources.is_empty() {
+            sources.sort_unstable();
+            let names: Vec<&str> = sources
+                .iter()
+                .filter_map(|s| prefixes.get(s).map(String::as_str))
+                .collect();
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-source-removed",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
+        }
         mark_dirty(state);
-        Ok(Executed::Changed(Changes::DECODERS))
+        Ok(Executed::Changed(changes))
     }
 
     /// What the instance could read from: the capture (for a decoder that reads signals) or an
@@ -960,7 +1182,7 @@ impl Shell {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
         let id = state.decoders.next_id;
-        let setup = Setup::new(id, decoder);
+        let mut setup = Setup::new(id, decoder);
         if state
             .decoders
             .instances
@@ -972,6 +1194,13 @@ impl Shell {
             return Ok(Self::refuse(state, &error));
         }
         state.decoders.next_id = id.saturating_add(1);
+        let next = state
+            .decoders
+            .next_ordinals
+            .entry(decoder.to_owned())
+            .or_insert(1);
+        setup.ordinal = *next;
+        *next = next.saturating_add(1);
         state.decoders.refusal = None;
         state.decoders.instances.push(InstanceView {
             id,
@@ -1003,6 +1232,7 @@ impl Shell {
         };
         setup.instance = id;
         setup.decoder = current.setup.decoder.clone();
+        setup.ordinal = current.setup.ordinal;
         setup.name = sanitize_text(&setup.name, MAX_NAME_CHARS);
         let others = Self::other_setups(state, id);
         let channels = Self::decoder_channels(state);
@@ -1033,33 +1263,6 @@ impl Shell {
         if changes_results || current.state == InstanceState::Waiting {
             self.start_pass_keeping(state, id, true);
         }
-        Ok(Executed::Changed(Changes::DECODERS))
-    }
-
-    pub(crate) fn remove_decoder(
-        &mut self,
-        state: &mut State,
-        id: u32,
-    ) -> Result<Executed, Reject> {
-        if state.decoders.instance(id).is_none() {
-            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
-        }
-        if let Some(job) = self.decoders.jobs.remove(&id) {
-            job.cancel();
-        }
-        self.decoders.results.remove(&id);
-        state.decoders.instances.retain(|i| i.id != id);
-        state.presentation.forget_decoder(id);
-        if state
-            .decoders
-            .selection
-            .as_ref()
-            .is_some_and(|s| s.instance == id)
-        {
-            state.decoders.selection = None;
-        }
-        state.decoders.refusal = None;
-        mark_dirty(state);
         Ok(Executed::Changed(Changes::DECODERS))
     }
 
@@ -1299,6 +1502,8 @@ impl Shell {
             });
             let (incomplete, refused) =
                 stored.map_or((false, 0), |r| (r.coverage.incomplete, r.coverage.refused));
+            // Results cut short by a source (FR-013) say why, unless the pass failed itself.
+            let reason = stored.and_then(|r| r.incomplete_reason);
             if let Some(view) = state.decoders.instance_mut(id) {
                 let before = view.clone();
                 view.state = new_state;
@@ -1313,6 +1518,9 @@ impl Shell {
                     || new_state == InstanceState::Failed;
                 if fault.is_some() {
                     view.fault = fault;
+                } else if finished && reason.is_some() {
+                    view.fault = reason;
+                    view.incomplete = true;
                 }
                 if *view != before {
                     changes.insert(Changes::DECODERS);
@@ -1413,13 +1621,7 @@ impl Shell {
         from: usize,
         to: usize,
     ) -> Result<Executed, Reject> {
-        let channels = shown_channels(state);
-        let decoders = self.shown_decoders(state);
-        let slots: Vec<Option<u16>> = decoders
-            .iter()
-            .map(|id| state.presentation.decoder_slots.get(id).copied())
-            .collect();
-        let mut order = crate::plan::lane_order(channels.len(), &slots);
+        let (channels, decoders, virtuals, mut order) = self.lane_layout(state);
         if from == to || from >= order.len() || to >= order.len() {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
@@ -1431,7 +1633,7 @@ impl Shell {
             .iter()
             .filter_map(|slot| match slot {
                 crate::plan::LaneSlot::Channel(n) => channels.get(*n).copied(),
-                crate::plan::LaneSlot::Decoder(_) => None,
+                crate::plan::LaneSlot::Decoder(_) | crate::plan::LaneSlot::Virtual(_) => None,
             })
             .collect();
         let styles = &mut state.presentation.channels;
@@ -1450,19 +1652,325 @@ impl Shell {
                 *place = style;
             }
         }
-        // Every shown decoder lane is pinned where it now is, so that the order is exactly this one.
-        for (at, slot) in order.iter().enumerate() {
-            if let crate::plan::LaneSlot::Decoder(n) = slot {
-                if let Some(id) = decoders.get(*n) {
-                    state
-                        .presentation
-                        .decoder_slots
-                        .insert(*id, u16::try_from(at).unwrap_or(u16::MAX));
-                }
-            }
-        }
+        pin_lanes(state, &order, &decoders, &virtuals);
         mark_dirty(state);
         Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// `Command::BeginChannelPick`.
+    pub(crate) fn begin_channel_pick(
+        &self,
+        state: &mut State,
+        id: u32,
+        role: String,
+    ) -> Result<Executed, Reject> {
+        let known = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .and_then(|d| crate::channels::role_required(d, &role))
+            .is_some();
+        if !known {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        state.pick = crate::state::PickState::Picking { instance: id, role };
+        state.decoders.refusal = None;
+        Ok(Executed::Changed(Changes::DECODERS))
+    }
+
+    /// `Command::PickLane`: the channel of the lane goes to the waiting role, as
+    /// `SetDecoderChannel` would set it. Pick mode ends when the role took it.
+    pub(crate) fn pick_lane(
+        &mut self,
+        state: &mut State,
+        slot: crate::plan::LaneSlot,
+    ) -> Result<Executed, Reject> {
+        let crate::state::PickState::Picking { instance, role } = state.pick.clone() else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        if state.decoders.instance(instance).is_none() {
+            state.pick = crate::state::PickState::None;
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let (channels, _, virtuals, order) = self.lane_layout(state);
+        if !order.contains(&slot) {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let channel = match slot {
+            crate::plan::LaneSlot::Channel(n) => channels.get(n).map(|c| ChannelRef::Physical(*c)),
+            crate::plan::LaneSlot::Virtual(n) => virtuals
+                .get(n)
+                .and_then(|at| state.presentation.virtual_lanes.get(*at))
+                .map(|lane| lane.channel),
+            crate::plan::LaneSlot::Decoder(_) => {
+                let error = la_decoders::error::pick_not_a_channel(format!(
+                    "channels.{role}: a decoder lane shows no channel"
+                ));
+                return Ok(Self::refuse(state, &error));
+            }
+        };
+        let Some(channel) = channel else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let executed = self.edit_decoder(state, instance, |setup| {
+            setup.channels.insert(role.clone(), channel);
+        })?;
+        let taken = state
+            .decoders
+            .instance(instance)
+            .is_some_and(|i| i.setup.channels.get(&role) == Some(&channel));
+        if taken {
+            state.pick = crate::state::PickState::None;
+        }
+        Ok(executed)
+    }
+
+    /// The shown lanes: the shown channels, the shown decoder instances (stack order), the shown
+    /// virtual lanes (positions in `Presentation::virtual_lanes`), and their order from top to
+    /// bottom, as the frame plan has them.
+    pub(crate) fn lane_layout(
+        &self,
+        state: &State,
+    ) -> (Vec<u8>, Vec<u32>, Vec<usize>, Vec<crate::plan::LaneSlot>) {
+        let channels = shown_channels(state);
+        let decoders = self.shown_decoders(state);
+        let virtuals = shown_virtual_lanes(state);
+        let slots: Vec<Option<u16>> = decoders
+            .iter()
+            .map(|id| state.presentation.decoder_slots.get(id).copied())
+            .collect();
+        let virtual_slots: Vec<u16> = virtuals
+            .iter()
+            .filter_map(|at| state.presentation.virtual_lanes.get(*at).map(|l| l.slot))
+            .collect();
+        let order = crate::plan::lane_order(channels.len(), &slots, &virtual_slots);
+        (channels, decoders, virtuals, order)
+    }
+
+    /// `Command::ShowVirtualChannel`: a new lane goes right under the lane of its instance, after the
+    /// instance's other shown channels with a lower index (clarification of 2026-12-15); every
+    /// other lane keeps its place. `shown: false` removes the lane.
+    pub(crate) fn show_virtual_channel(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        channel: u8,
+        shown: bool,
+    ) -> Result<Executed, Reject> {
+        let declared = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .map_or(0, |d| d.virtual_channels.len());
+        if usize::from(channel) >= declared {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        let reference = ChannelRef::Virtual {
+            instance: id,
+            channel,
+        };
+        let lanes = &mut state.presentation.virtual_lanes;
+        let existing = lanes.iter().position(|l| l.channel == reference);
+        if !shown {
+            let Some(at) = existing else {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+            };
+            lanes.remove(at);
+            mark_dirty(state);
+            return Ok(Executed::Changed(Changes::PRESENTATION));
+        }
+        if let Some(at) = existing {
+            let lane = lanes
+                .get_mut(at)
+                .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?;
+            if lane.visible {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+            }
+            lane.visible = true;
+            mark_dirty(state);
+            return Ok(Executed::Changed(Changes::PRESENTATION));
+        }
+        self.add_virtual_lane(
+            state,
+            crate::presentation::VirtualLane {
+                channel: reference,
+                name: String::new(),
+                colour: crate::presentation::virtual_lane_colour(reference),
+                visible: true,
+                height: 0,
+                slot: 0,
+            },
+        );
+        mark_dirty(state);
+        Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// Adds `lane` (a virtual channel of an instance) right under the lane of its instance, after
+    /// the instance's other shown channels with a lower index; every other lane keeps its place.
+    pub(crate) fn add_virtual_lane(
+        &self,
+        state: &mut State,
+        mut lane: crate::presentation::VirtualLane,
+    ) {
+        let ChannelRef::Virtual {
+            instance: id,
+            channel,
+        } = lane.channel
+        else {
+            return;
+        };
+        let (_, decoders, _, _) = self.lane_layout(state);
+        // Last until it is given its place below.
+        lane.slot = u16::MAX;
+        state.presentation.virtual_lanes.push(lane);
+        let (_, _, virtuals, mut order) = self.lane_layout(state);
+        let added = state.presentation.virtual_lanes.len().saturating_sub(1);
+        let new_slot = virtuals
+            .iter()
+            .position(|at| *at == added)
+            .map(crate::plan::LaneSlot::Virtual);
+        if let Some(new_slot) = new_slot {
+            order.retain(|slot| *slot != new_slot);
+            let lanes = &state.presentation.virtual_lanes;
+            let of_this = |slot: &crate::plan::LaneSlot| match slot {
+                crate::plan::LaneSlot::Decoder(n) => decoders.get(*n) == Some(&id),
+                crate::plan::LaneSlot::Virtual(n) => virtuals
+                    .get(*n)
+                    .and_then(|at| lanes.get(*at))
+                    .is_some_and(|l| {
+                        matches!(l.channel, ChannelRef::Virtual { instance, channel: c }
+                            if instance == id && c < channel)
+                    }),
+                crate::plan::LaneSlot::Channel(_) => false,
+            };
+            // After the instance's lane and its lower channels; at the end when its lane is not shown.
+            let at = order
+                .iter()
+                .rposition(of_this)
+                .map_or(order.len(), |p| p.saturating_add(1));
+            order.insert(at, new_slot);
+            pin_lanes(state, &order, &decoders, &virtuals);
+        }
+    }
+
+    /// The virtual channels of an instance, for the decoder's menu: index, name, whether its lane
+    /// is shown and its colour. Empty for an instance that does not exist or publishes none.
+    #[must_use]
+    pub fn virtual_channels(&self, instance: u32) -> Vec<VirtualChannel> {
+        let Some(descriptor) = self
+            .state
+            .decoders
+            .instance(instance)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+        else {
+            return Vec::new();
+        };
+        descriptor
+            .virtual_channels
+            .iter()
+            .enumerate()
+            .filter_map(|(n, declared)| {
+                let channel = u8::try_from(n).ok()?;
+                let reference = ChannelRef::Virtual { instance, channel };
+                let lane = self.state.presentation.virtual_lane(reference);
+                Some(VirtualChannel {
+                    channel,
+                    name: declared.name.to_owned(),
+                    shown: lane.is_some_and(|l| l.visible),
+                    colour: crate::presentation::virtual_colour(lane, reference),
+                })
+            })
+            .collect()
+    }
+
+    /// The plans of the shown virtual lanes for a window, in the order of
+    /// [`shown_virtual_lanes`]. What an instance has not published yet is missing.
+    pub(crate) fn virtual_lane_plans(
+        &self,
+        capture: &la_storage::Snapshot,
+        window: &ViewWindow,
+        pixels: u32,
+        probes: &mut u64,
+    ) -> Vec<crate::plan::VirtualLanePlan> {
+        let view = lanes::Window {
+            start: window.start,
+            end: window.end(),
+            columns: pixels,
+        };
+        let mut plans = Vec::new();
+        for at in shown_virtual_lanes(&self.state) {
+            let Some(lane) = self.state.presentation.virtual_lanes.get(at) else {
+                continue;
+            };
+            let ChannelRef::Virtual { instance, channel } = lane.channel else {
+                continue;
+            };
+            let published = self
+                .decoders
+                .channels
+                .get(&instance)
+                .and_then(la_decoders::run::DerivedSource::latest)
+                .filter(|p| channel < p.channels())
+                .unwrap_or_else(|| {
+                    la_storage::DerivedChannels::new(channel.saturating_add(1)).publish(0)
+                });
+            let Some(found) =
+                crate::plan::virtual_segments(capture, &published, channel, window, pixels)
+            else {
+                continue;
+            };
+            *probes = probes.saturating_add(found.probes);
+            let name = if lane.name.is_empty() {
+                self.channel_name(lane.channel)
+            } else {
+                lane.name.clone()
+            };
+            let overlays = self
+                .state
+                .decoders
+                .instances
+                .iter()
+                .filter(|i| i.setup.lane_visible)
+                .filter_map(|i| {
+                    let results = self.decoders.results.get(&i.id)?;
+                    let snapshot = results.overlays.get(&lane.channel)?;
+                    Some((i.id, lanes::plan(snapshot, &view, OVERLAY_ROWS)))
+                })
+                .collect();
+            plans.push(crate::plan::VirtualLanePlan {
+                channel: lane.channel,
+                name,
+                identifier: self.channel_identifier(lane.channel),
+                source: self
+                    .state
+                    .decoders
+                    .instance(instance)
+                    .map_or_else(String::new, |i| self.instance_title(i)),
+                colour: lane.colour,
+                height: lane.height,
+                slot: lane.slot,
+                edge_before: found.edge_before,
+                edge_after: found.edge_after,
+                segments: found.segments,
+                overlays,
+            });
+        }
+        plans
+    }
+
+    /// The title of an instance: the user's name for it, or else its decoder's name (empty for a
+    /// decoder this build does not have).
+    pub(crate) fn instance_title(&self, instance: &InstanceView) -> String {
+        if instance.setup.name.is_empty() {
+            self.state
+                .decoders
+                .catalogue
+                .iter()
+                .find(|c| c.id == instance.setup.decoder)
+                .map_or_else(String::new, |c| c.name.clone())
+        } else {
+            instance.setup.name.clone()
+        }
     }
 
     /// The lane plans and the overlay plans of the visible instances for a window.
@@ -1497,16 +2005,7 @@ impl Shell {
             let Some(results) = self.decoders.results.get(&instance.id) else {
                 continue;
             };
-            let name = if instance.setup.name.is_empty() {
-                self.state
-                    .decoders
-                    .catalogue
-                    .iter()
-                    .find(|c| c.id == instance.setup.decoder)
-                    .map_or_else(String::new, |c| c.name.clone())
-            } else {
-                instance.setup.name.clone()
-            };
+            let name = self.instance_title(instance);
             lane_plans.push(LanePlan {
                 instance: instance.id,
                 name,
@@ -1548,7 +2047,7 @@ impl Shell {
                     }),
             });
             for channel in shown_channels {
-                if let Some(snapshot) = results.overlays.get(channel) {
+                if let Some(snapshot) = results.overlays.get(&ChannelRef::Physical(*channel)) {
                     overlay_plans.push(OverlayPlan {
                         channel: *channel,
                         instance: instance.id,
@@ -1632,6 +2131,8 @@ impl Shell {
 /// One instance's results as they come back from the worker that rebuilt them.
 pub(crate) struct LoadedBlock {
     instance: u32,
+    /// The version of the decoder that made the results.
+    decoder_version: u16,
     results: Results,
     stream: ItemStream,
     covered: u64,
@@ -1647,6 +2148,8 @@ pub(crate) enum LoadOutcome {
     Invalid(&'static str),
     /// The results do not fit the memory limit.
     TooBig,
+    /// The section is of an earlier version: every instance decodes again.
+    Outdated,
 }
 
 impl Shell {
@@ -1673,6 +2176,7 @@ impl Shell {
                 Err(la_decoders::persist::Rejection::Newer) => {
                     LoadOutcome::Invalid("newer version")
                 }
+                Err(la_decoders::persist::Rejection::TooOld) => LoadOutcome::Outdated,
                 Ok(blocks) => {
                     let mut loaded = Vec::new();
                     let mut too_big = false;
@@ -1685,6 +2189,7 @@ impl Shell {
                                     .fold(results.lane.len(), |n, s| n.saturating_add(s.len()));
                                 loaded.push(LoadedBlock {
                                     instance: block.instance,
+                                    decoder_version: block.decoder_version,
                                     results,
                                     stream,
                                     covered: block.covered,
@@ -1723,15 +2228,54 @@ impl Shell {
         self.decoders.loading = None;
         let mut changes = Changes::DECODERS;
         let mut loaded_ids = Vec::new();
+        let mut outdated: Vec<u32> = Vec::new();
         match outcome {
             LoadOutcome::Loaded(blocks) => {
+                // A block is a cache entry (R17): it is used only when its decoder has the version
+                // that made it and the blocks of everything below it were used too.
+                let setups: Vec<Setup> = state
+                    .decoders
+                    .instances
+                    .iter()
+                    .map(|i| i.setup.clone())
+                    .collect();
+                let mut accepted: Vec<u32> = Vec::new();
+                for id in stack_order(&setups) {
+                    let Some(block) = blocks.iter().find(|b| b.instance == id) else {
+                        continue;
+                    };
+                    let Some(setup) = setups.iter().find(|s| s.instance == id) else {
+                        continue;
+                    };
+                    let current = self
+                        .decoders
+                        .registry
+                        .get(&setup.decoder)
+                        .map(|d| d.version);
+                    let below = setup.below().iter().all(|b| accepted.contains(b));
+                    if current == Some(block.decoder_version) && below {
+                        accepted.push(id);
+                    } else {
+                        outdated.push(id);
+                    }
+                }
                 for block in blocks {
-                    // Something the user did meanwhile (a new pass) wins over saved results.
+                    if !accepted.contains(&block.instance) {
+                        continue;
+                    }
+                    // Something the user did meanwhile (a new pass) wins over saved results. An
+                    // instance whose virtual channels others read decodes again: the file does not
+                    // hold the channels.
                     let waiting = state
                         .decoders
                         .instance(block.instance)
                         .is_some_and(|v| v.state == InstanceState::Waiting);
-                    if !waiting {
+                    let channels_read = state.decoders.instances.iter().any(|i| {
+                        i.setup.channels.values().any(|c| {
+                            matches!(c, ChannelRef::Virtual { instance, .. } if *instance == block.instance)
+                        })
+                    });
+                    if !waiting || channels_read {
                         continue;
                     }
                     self.decoders
@@ -1760,6 +2304,27 @@ impl Shell {
                 report_into(state, Severity::Warning, &error);
                 changes.insert(Changes::NOTICES);
             }
+            LoadOutcome::Outdated => {
+                outdated = state.decoders.instances.iter().map(|i| i.id).collect();
+            }
+        }
+        if !outdated.is_empty() {
+            let names: Vec<String> = state
+                .decoders
+                .instances
+                .iter()
+                .filter(|i| outdated.contains(&i.id))
+                .map(InstanceView::identifier_prefix)
+                .collect();
+            state.notices.add(
+                Severity::Info,
+                NoticeContent::Info {
+                    key: "notice-results-outdated",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
         }
         self.start_idle_instances(state, &loaded_ids);
         changes
@@ -1783,4 +2348,24 @@ impl Shell {
             }
         }
     }
+}
+
+/// The instances that read the items of `id`, directly or through the items of others (not `id`
+/// itself). Reading a virtual channel of `id` does not count: such a role is unassigned when `id`
+/// goes, not removed with it.
+#[must_use]
+pub(crate) fn item_dependants(setups: &[Setup], id: u32) -> Vec<u32> {
+    let mut found: Vec<u32> = Vec::new();
+    let mut frontier = vec![id];
+    while let Some(current) = frontier.pop() {
+        for setup in setups {
+            let reads = setup.source == Source::Instance(current)
+                || setup.inputs.values().any(|below| *below == current);
+            if reads && setup.instance != id && !found.contains(&setup.instance) {
+                found.push(setup.instance);
+                frontier.push(setup.instance);
+            }
+        }
+    }
+    found
 }

@@ -52,6 +52,7 @@ error-session-damaged = The session file is damaged and cannot be opened. If you
 error-session-inconsistent = The session file contains data that does not make sense, so it cannot be opened. If you have a backup copy of the file, open that instead.
 # An internal problem while saving or opening a session.
 error-session-internal = The program hit an unexpected problem while handling the session file. Please try again; if it keeps happening, report it with the log file.
+error-session-decoders_dropped = The decoders in this file were set up by an earlier version of the program and cannot be read, so the file opened without them. Everything captured, the view and the markers are kept. Add the decoders again if you need them.
 # The file name, the folder or another input of a save is unusable.
 error-session-invalid_input = The file name or location cannot be used. Choose another file name or folder.
 # Reading the session file failed (missing, no permission, in use).
@@ -81,6 +82,8 @@ error-storage-channel_out_of_range = That channel does not exist in this capture
 error-storage-chunk_empty = The device delivered an empty block of data. Try again; if it keeps happening, report it with the log file.
 # A block of data did not continue where the capture ended.
 error-storage-chunk_out_of_order = Data arrived out of order, so the capture was stopped. Everything captured so far is kept. Try again; if it keeps happening, report it with the log file.
+# A decoder wrote the levels of one of its virtual channels out of order.
+error-storage-derived_out_of_order = The decoder produced the signal of a virtual channel out of order, so that part was not kept. The capture is not changed. Please report it with the log file.
 # A block of data was larger than the program accepts at once.
 error-storage-chunk_too_large = The device delivered more data at once than the program accepts. Try again with a lower sample rate.
 # Data was added to a capture that has already been finished.
@@ -119,6 +122,7 @@ error-host-settings_write = Your settings could not be saved and will be lost wh
 # The saved view (channel names, colours, markers) of an opened session is invalid.
 error-host-view_invalid = The saved view of this session (channel names, colours and markers) could not be restored, so the defaults are shown. The captured signals are not affected. Choose the names and colours again if you want them.
 error-host-layout_invalid = The saved heights of the signals in this session could not be restored, so the automatic heights are shown. The captured signals are not affected. Choose the heights again if you want them.
+error-host-virtual_lanes_invalid = The virtual channels shown as signals in this session could not be restored, so they are not shown. The captured signals and the decoders are not affected. Choose them again in the decoder's menu if you want them.
 # The signal view could not be drawn.
 error-host-render_failed = The signals could not be drawn. The capture is not affected and can still be saved. Resize the window or change the zoom; if it keeps happening, report it with the log file.
 # A command failed unexpectedly (a contained panic or an impossible state).
@@ -142,6 +146,10 @@ error-decoder-too_many_stuck = Several decoders stopped responding and are still
 error-decoder-section_invalid = The decoder part of this session file is damaged. The decoders that could be read are restored; the capture and the rest of the session are not affected. Check the decoders and set up any that are missing again.
 error-decoder-unknown_decoder = This session uses a decoder that this version of the application does not have. It was skipped and the rest of the session is restored. Update the application if you need that decoder.
 error-decoder-options_skipped = Some saved decoder options were not understood and were skipped, so the defaults are used for them. Check the decoder settings.
+error-decoder-virtual_channel_unknown = That virtual channel does not exist: its decoder was removed or no longer publishes it, so nothing was changed. Choose another channel.
+error-decoder-bus_size = The lines of that bus must be chosen in order, from the first, up to the number the decoder allows, so nothing was changed. Choose the next line or remove the last one.
+error-decoder-source_incomplete = The decoder whose channels this one reads stopped early, so the results end where its channels end. Check that decoder, then start it again to decode the rest.
+error-decoder-source_removed = The decoder whose channels this one read was removed, so those roles are now empty and the results were cleared. Choose other channels for them to decode again.
 
 ### WeAct LogicAnalyzer
 
@@ -193,3 +201,6 @@ error-logic16-stream_stopped = The capture ended early because the computer coul
 error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in memory. Check that there is free space in the data folder; the program will try again later.
 # The list of tabs of the previous run could not be read.
 error-host-tabs_file_damaged = The tabs of the previous run could not be restored, so the program starts with an empty Capture tab. Files you saved yourself are not affected: Open them again from the File menu.
+error-channel-name_taken = That name is already used by another channel (names are compared ignoring case, and with the default labels of unnamed channels). Choose a different name.
+error-channel-name_has_dot = A channel name cannot contain a dot, because the dot separates a decoder from its channel in names such as pcf8574_1.P0. Choose a name without a dot.
+error-decoder-pick_not_a_channel = That lane shows a decoder's results, not a channel, so nothing was assigned. Choose the lane of a channel instead, or press Escape to stop picking.

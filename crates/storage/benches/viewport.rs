@@ -8,6 +8,10 @@
 //! `tests/complexity.rs`; this benchmark reports wall-clock numbers, writes them to
 //! `target/la-storage-bench/viewport.json`, and fails if a measurement is more than 5x
 //! slower than the baseline or if the probe growth ratio breaks the documented bound.
+//!
+//! The `derived_*` cases hold the same transitions as the `real_*` cases in a derived channel
+//! (`specs/027-virtual-channels`, SC-004): they must take the same probes, and their time is
+//! reported against the recorded case.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -22,7 +26,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use la_storage::testing::synthetic_capture;
-use la_storage::{Capture, CaptureConfig, Limits, Snapshot};
+use la_storage::{Capture, CaptureConfig, DerivedChannels, Limits, Snapshot, ViewportResult};
 
 const PIXELS: u32 = 2_000;
 const CHANNELS: u8 = 16;
@@ -41,10 +45,17 @@ struct Measurement {
 
 /// Times one query over all channels, repeated `RUNS` times after a warm-up.
 fn measure(name: &str, snap: &Snapshot, channels: u8) -> Measurement {
+    measure_with(name, channels, |ch| {
+        snap.viewport(ch, 0, snap.length(), PIXELS).unwrap()
+    })
+}
+
+/// Times `viewport(ch)` over all channels, repeated `RUNS` times after a warm-up.
+fn measure_with(name: &str, channels: u8, viewport: impl Fn(u8) -> ViewportResult) -> Measurement {
     let query = || {
         let mut probes = 0;
         for ch in 0..channels {
-            let r = snap.viewport(ch, 0, snap.length(), PIXELS).unwrap();
+            let r = viewport(ch);
             probes += r.stats.probes;
             black_box(&r);
         }
@@ -156,6 +167,22 @@ fn main() {
         }
         let snap = capture.reader().snapshot();
         results.push(measure(&format!("real_1e{}", n.ilog10()), &snap, 1));
+
+        // The same transitions in a derived channel (SC-004).
+        let mut derived = DerivedChannels::new(1);
+        for p in 0..n as u64 {
+            derived.set_level(0, p, p & 1 == 1).unwrap();
+        }
+        let published = derived.publish(snap.length());
+        results.push(measure_with(
+            &format!("derived_1e{}", n.ilog10()),
+            1,
+            |ch| {
+                published
+                    .viewport(&snap, ch, 0, snap.length(), PIXELS)
+                    .unwrap()
+            },
+        ));
     }
 
     // The workspace target directory (a bench runs in the crate directory), so CI finds the file.
@@ -199,6 +226,27 @@ fn main() {
     if growth >= 3.0 {
         println!("FAIL: probe growth ratio breaks SC-003");
         failed = true;
+    }
+    // SC-004: a derived channel costs what a recorded one costs.
+    for exp in [6, 7] {
+        let real = results
+            .iter()
+            .find(|m| m.name == format!("real_1e{exp}"))
+            .unwrap();
+        let derived = results
+            .iter()
+            .find(|m| m.name == format!("derived_1e{exp}"))
+            .unwrap();
+        println!(
+            "SC-004 1e{exp}: derived {:.2}x the recorded time, probes {} vs {}",
+            derived.median_us / real.median_us,
+            derived.probes,
+            real.probes
+        );
+        if derived.probes != real.probes {
+            println!("FAIL: a derived channel takes other probes than a recorded one");
+            failed = true;
+        }
     }
     // SC-002 on the largest synthetic capture.
     let big = results.iter().find(|m| m.name == "synthetic_1e9").unwrap();

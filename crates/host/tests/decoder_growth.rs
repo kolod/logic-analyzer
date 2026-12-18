@@ -9,6 +9,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
@@ -58,7 +59,7 @@ fn with_sample(dir: &TempDir) -> (Shell, u32) {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -144,7 +145,7 @@ fn slow_shell(dir: &TempDir, instances: usize) -> (Shell, Vec<u32>) {
             Command::SetDecoderChannel {
                 id,
                 role: "clock".into(),
-                channel: Some(0),
+                channel: Some(ChannelRef::Physical(0)),
             },
         );
         ids.push(id);
@@ -175,7 +176,7 @@ fn more_instances_than_decode_threads_take_turns() {
             Command::SetDecoderChannel {
                 id,
                 role: "clock".into(),
-                channel: Some(0),
+                channel: Some(ChannelRef::Physical(0)),
             },
         );
         ids.push(id);

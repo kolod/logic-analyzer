@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::spi::ID;
 use la_decoders::model::Text;
 use la_decoders::run::Results;
@@ -140,7 +141,7 @@ fn channels(shell: &mut Shell, id: u32, assign: &[(&str, Option<u8>)]) {
             Command::SetDecoderChannel {
                 id,
                 role: (*role).to_owned(),
-                channel: *channel,
+                channel: channel.map(ChannelRef::Physical),
             },
         );
     }
@@ -240,8 +241,8 @@ fn the_spi_decoder_is_in_the_catalogue_and_reads_a_capture_of_a_bus() {
         ["0x9F/0x00", "0x00/0xEF", "0x00/0x40", "0x05/0xAA"]
     );
     // Eight arrows on the clock for each of the four bytes, two dots on enable for each frame.
-    assert_eq!(results.overlays[&CLK].len(), 32);
-    assert_eq!(results.overlays[&EN].len(), 4);
+    assert_eq!(results.overlays[&ChannelRef::Physical(CLK)].len(), 32);
+    assert_eq!(results.overlays[&ChannelRef::Physical(EN)].len(), 4);
 
     // The frame plan has a lane named after the decoder, two rows: the MOSI words above, the MISO
     // words below.
@@ -564,7 +565,7 @@ fn a_decoder_without_an_enable_line_reads_the_whole_capture_as_one_frame() {
         words(&results),
         ["0x9F/0x00", "0x00/0xEF", "0x00/0x40", "0x05/0xAA"]
     );
-    assert!(!results.overlays.contains_key(&EN));
+    assert!(!results.overlays.contains_key(&ChannelRef::Physical(EN)));
 }
 
 #[test]

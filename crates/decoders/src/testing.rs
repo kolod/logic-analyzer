@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use la_core::Error;
 
+use crate::ChannelRef;
 use crate::descriptor::{Descriptor, Input, InputRole, Signal};
-use crate::input::{Chunk, ItemChunk, SignalReader};
+use crate::input::{Chunk, ItemChunk, Level, SignalReader};
 use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target, Text};
 use crate::registry::Registry;
 use crate::run::{DecodeError, End, Run, Sink};
@@ -59,6 +60,8 @@ const fn descriptor(id: &'static str) -> Descriptor {
         lane_rows: 3,
         needs_one_of: &[],
         block_outline: crate::descriptor::BlockOutline::Rectangle,
+        buses: &[],
+        virtual_channels: &[],
     }
 }
 
@@ -152,7 +155,7 @@ enum Kind0 {
 struct Fixture {
     kind: Kind0,
     chunks: u64,
-    channel: u8,
+    channel: Option<ChannelRef>,
     pending: Option<Item>,
 }
 
@@ -253,7 +256,7 @@ impl Run for Fixture {
                     ),
                     annotation(
                         Kind::Point { at: chunk.start },
-                        Target::Channel(200),
+                        Target::Channel(ChannelRef::Physical(200)),
                         Text::Literal("channel".into()),
                     ),
                     annotation(
@@ -382,7 +385,7 @@ macro_rules! create {
             Ok(Box::new(Fixture {
                 kind: $kind,
                 chunks: 0,
-                channel: setup.channels.get("clock").copied().unwrap_or(0),
+                channel: setup.channels.get("clock").copied(),
                 pending: None,
             }))
         }
@@ -403,6 +406,182 @@ create!(create_grows_memory, Kind0::GrowsMemory);
 create!(create_too_many, Kind0::TooMany);
 create!(create_invalid, Kind0::Invalid);
 
+static COPY_SIGNALS: [Signal; 1] = [Signal {
+    role: "in",
+    label: "decoder-sample-clocked-bits-signal-clock",
+    required: true,
+    may_share: false,
+}];
+static COPY_CHANNELS: [crate::descriptor::VirtualChannel; 1] =
+    [crate::descriptor::VirtualChannel { name: "Q" }];
+
+/// Publishes channel `Q`, a copy of its input `in`: each transition at an edge of the input (a
+/// legal producer of decoder API 2.0), not known inside the gaps of the capture.
+pub static COPY: Descriptor = Descriptor {
+    signals: &COPY_SIGNALS,
+    virtual_channels: &COPY_CHANNELS,
+    ..descriptor("test.copy")
+};
+
+/// Like [`COPY`], but its pass returns an error at chunk [`FAULT_AT_CHUNK`]: a source of
+/// virtual channels that fails.
+pub static COPY_FAILS: Descriptor = Descriptor {
+    signals: &COPY_SIGNALS,
+    virtual_channels: &COPY_CHANNELS,
+    ..descriptor("test.copy_fails")
+};
+
+static BUS_D: [crate::descriptor::Bus; 1] = [crate::descriptor::Bus {
+    prefix: "d",
+    label: "decoder-sample-clocked-bits-signal-clock",
+    min: 1,
+    max: 8,
+}];
+
+/// Reads a bus `d` of 1 to 8 lines and writes its value (`0x..`) as a lane point at every edge.
+pub static BUS_VALUE: Descriptor = Descriptor {
+    signals: &[],
+    buses: &BUS_D,
+    ..descriptor("test.bus_value")
+};
+
+/// The pass of [`COPY`] and of [`COPY_FAILS`].
+struct Copier {
+    started: bool,
+    /// The chunks seen so far.
+    chunks: u64,
+    /// The chunk at which the pass fails, if it does.
+    fail_at: Option<u64>,
+}
+
+impl Run for Copier {
+    fn process(
+        &mut self,
+        chunk: &Chunk,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        self.chunks = self.chunks.saturating_add(1);
+        if self.fail_at == Some(self.chunks) {
+            return Err(DecodeError::new("planned error"));
+        }
+        // Events in position order: a gap start makes `Q` not known; at its end (and at the start
+        // of the pass) `Q` takes the level of the input; an edge is copied.
+        let mut events: Vec<(u64, u8, bool)> = Vec::new();
+        if !self.started {
+            self.started = true;
+            events.push((chunk.start, 1, false));
+        }
+        for gap in &chunk.gaps {
+            if gap.start >= chunk.start {
+                events.push((gap.start, 0, false));
+            }
+            if let Some(end) = gap.end() {
+                if end < chunk.end {
+                    events.push((end, 1, false));
+                }
+            }
+        }
+        for edge in reader.edges(chunk.start, chunk.end) {
+            events.push((edge.position, 2, edge.rising));
+        }
+        events.sort_by_key(|(position, order, _)| (*position, *order));
+        for (position, order, rising) in events {
+            match order {
+                0 => sink.set_unknown(0, position)?,
+                1 => match reader.level("in", position) {
+                    Level::High => sink.set_level(0, position, true)?,
+                    Level::Low => sink.set_level(0, position, false)?,
+                    Level::Missing => {}
+                },
+                _ => sink.set_level(0, position, rising)?,
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: End, _: &SignalReader, _: &mut Sink) -> Result<(), DecodeError> {
+        Ok(())
+    }
+}
+
+/// The pass of [`BUS_VALUE`].
+struct BusValue;
+
+impl Run for BusValue {
+    fn process(
+        &mut self,
+        chunk: &Chunk,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let lines = reader.bus_len("d");
+        let mut last = None;
+        for edge in reader.edges(chunk.start, chunk.end) {
+            if last == Some(edge.position) {
+                continue;
+            }
+            last = Some(edge.position);
+            let mut value = 0_u32;
+            let mut known = true;
+            for line in 0..lines {
+                match reader.line_level("d", line, edge.position) {
+                    Level::High => value |= 1 << line,
+                    Level::Low => {}
+                    Level::Missing => known = false,
+                }
+            }
+            let text = if known {
+                format!("{value:#x}")
+            } else {
+                "?".to_owned()
+            };
+            sink.annotate(annotation(
+                Kind::Point { at: edge.position },
+                Target::Lane,
+                Text::Literal(text),
+            ))?;
+        }
+        Ok(())
+    }
+
+    fn finish(&mut self, _: End, _: &SignalReader, _: &mut Sink) -> Result<(), DecodeError> {
+        Ok(())
+    }
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature of a registry entry"
+)]
+fn create_copy(_: &Setup) -> Result<Box<dyn Run>, Error> {
+    Ok(Box::new(Copier {
+        started: false,
+        chunks: 0,
+        fail_at: None,
+    }))
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature of a registry entry"
+)]
+fn create_copy_fails(_: &Setup) -> Result<Box<dyn Run>, Error> {
+    Ok(Box::new(Copier {
+        started: false,
+        chunks: 0,
+        fail_at: Some(FAULT_AT_CHUNK),
+    }))
+}
+
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "the signature of a registry entry"
+)]
+fn create_bus_value(_: &Setup) -> Result<Box<dyn Run>, Error> {
+    Ok(Box::new(BusValue))
+}
+
 /// Every fixture with the function that creates its passes.
 #[must_use]
 pub fn fixtures() -> Vec<(&'static Descriptor, crate::registry::Create)> {
@@ -420,6 +599,9 @@ pub fn fixtures() -> Vec<(&'static Descriptor, crate::registry::Create)> {
         (&GROWS_MEMORY, create_grows_memory),
         (&TOO_MANY_ANNOTATIONS, create_too_many),
         (&INVALID_OUTPUT, create_invalid),
+        (&COPY, create_copy),
+        (&COPY_FAILS, create_copy_fails),
+        (&BUS_VALUE, create_bus_value),
     ]
 }
 
@@ -437,7 +619,9 @@ pub fn registry() -> Registry {
 #[must_use]
 pub fn setup(descriptor: &Descriptor, instance: u32) -> Setup {
     let mut setup = Setup::new(instance, descriptor.id);
-    setup.channels.insert("clock".into(), 0);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
     setup
 }
 

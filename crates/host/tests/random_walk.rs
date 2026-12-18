@@ -20,6 +20,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -88,7 +89,7 @@ fn make_files(dir: &TempDir) -> Files {
         with_decoders.apply(Command::SetDecoderChannel {
             id,
             role: role.into(),
-            channel: Some(channel),
+            channel: Some(ChannelRef::Physical(channel)),
         });
     }
     with_decoders.apply(Command::SetSaveDecoderResults(true));
@@ -354,7 +355,8 @@ fn check_decoders(shell: &Shell) -> Result<(), String> {
             .setup
             .channels
             .values()
-            .any(|c| *c >= channels.max(1))
+            .filter_map(|c| c.physical())
+            .any(|c| c >= channels.max(1))
             && channels > 0
         {
             return Err(format!(
@@ -461,7 +463,8 @@ fn decoder_action(rng: &mut Lcg, shell: &Shell, files: &Files) -> Command {
         4..=7 => Command::SetDecoderChannel {
             id,
             role: ["clock", "data", "mystery"][rng.below(3) as usize].into(),
-            channel: [None, Some(0), Some(1), Some(rng.below(40) as u8)][rng.below(4) as usize],
+            channel: [None, Some(0), Some(1), Some(rng.below(40) as u8)][rng.below(4) as usize]
+                .map(la_decoders::ChannelRef::Physical),
         },
         8 => Command::SetDecoderOption {
             id,
@@ -523,7 +526,7 @@ fn random_pointer(rng: &mut Lcg, channel: u8) -> la_host::markers::Pointer {
     la_host::markers::Pointer {
         x: [-50.0, f32::NAN, 0.0, 400.0, 799.0, 5_000.0][rng.below(6) as usize]
             + rng.below(100) as f32,
-        lane: [None, Some(channel)][rng.below(2) as usize],
+        lane: [None, Some(la_decoders::ChannelRef::Physical(channel))][rng.below(2) as usize],
     }
 }
 
@@ -718,7 +721,7 @@ fn random_action(rng: &mut Lcg, files: &Files, shell: &Shell) -> Command {
             ][rng.below(4) as usize],
         ),
         55..=57 => Command::ScrollToEdge {
-            channel,
+            channel: la_decoders::ChannelRef::Physical(channel),
             direction: if rng.below(2) == 0 {
                 la_host::EdgeDirection::Next
             } else {

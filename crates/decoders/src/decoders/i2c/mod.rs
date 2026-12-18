@@ -21,6 +21,7 @@ use la_core::Error;
 use self::bus::{Bus, WORK_EDGES};
 use self::period::Period;
 use self::text::{Display, Radix};
+use crate::ChannelRef;
 use crate::descriptor::{Descriptor, Input, OptionKind, OptionSpec, Signal};
 use crate::input::{Chunk, SignalReader};
 use crate::run::{DecodeError, End, Run, Sink};
@@ -87,6 +88,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     lane_rows: 2,
     needs_one_of: &[],
     block_outline: crate::descriptor::BlockOutline::Rectangle,
+    buses: &[],
+    virtual_channels: &[],
 };
 
 /// Finding the period: the part of the capture read so far, and the estimator.
@@ -153,8 +156,8 @@ enum State {
 
 /// The state of one pass.
 struct I2c {
-    scl_channel: u8,
-    sda_channel: u8,
+    scl_channel: ChannelRef,
+    sda_channel: ChannelRef,
     display: Display,
     state: State,
 }

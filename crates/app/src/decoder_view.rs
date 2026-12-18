@@ -9,6 +9,7 @@
 use iced::alignment::Vertical;
 use iced::widget::canvas::{Frame, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Size, Theme};
+use la_decoders::ChannelRef;
 use la_decoders::descriptor::BlockOutline;
 use la_decoders::lanes::{Cell, DenseCell, MarkCell, Plan, SpanCell};
 use la_decoders::model::{Shape, Style, Target};
@@ -555,39 +556,60 @@ pub fn draw_overlays(
         else {
             continue;
         };
-        // Everything an overlay draws is centred in the lane of its channel, on the signal's
-        // line of travel, and takes the colour of that signal unless it names its own.
         let centre = lane_top(index) + lane_height(index) / 2.0;
         let signal = plan
             .channels
             .get(index)
             .map(|c| look.variant.channel(c.colour));
-        let legible = marks_legible(&overlay.plan, plan.pixels as f32 * scale);
-        for cell in overlay.plan.rows.iter().flatten() {
-            if !legible && matches!(cell, Cell::Mark(_)) {
-                continue;
-            }
-            match cell {
-                Cell::Mark(mark) => draw_mark(frame, mark, centre, scale, signal, look),
-                Cell::Span(span) => draw_span(
-                    frame,
-                    span,
-                    centre - OVERLAY_BAND / 2.0 + 1.0,
-                    OVERLAY_BAND - 2.0,
-                    scale,
-                    Placement {
-                        signal,
-                        right_limit: None,
-                        outline: BlockOutline::Rectangle,
-                    },
-                    look,
-                ),
-            }
+        draw_overlay(
+            frame,
+            &overlay.plan,
+            centre,
+            signal,
+            plan.pixels as f32 * scale,
+            scale,
+            look,
+        );
+    }
+}
+
+/// Draws what one decoder instance puts on top of a signal lane: everything is centred on
+/// `centre`, the signal's line of travel, and takes the colour `signal` unless it names its own.
+/// `width` is the width of the waveform area.
+pub fn draw_overlay(
+    frame: &mut Frame,
+    overlay: &Plan,
+    centre: f32,
+    signal: Option<Color>,
+    width: f32,
+    scale: f32,
+    look: &Look<'_>,
+) {
+    let legible = marks_legible(overlay, width);
+    for cell in overlay.rows.iter().flatten() {
+        if !legible && matches!(cell, Cell::Mark(_)) {
+            continue;
         }
-        if legible {
-            for cell in &overlay.plan.dense {
-                draw_dense(frame, cell, centre - STRIP / 2.0, scale, look);
-            }
+        match cell {
+            Cell::Mark(mark) => draw_mark(frame, mark, centre, scale, signal, look),
+            Cell::Span(span) => draw_span(
+                frame,
+                span,
+                centre - OVERLAY_BAND / 2.0 + 1.0,
+                OVERLAY_BAND - 2.0,
+                scale,
+                Placement {
+                    signal,
+                    right_limit: None,
+                    outline: BlockOutline::Rectangle,
+                },
+                look,
+            ),
+        }
+    }
+    if legible {
+        for cell in &overlay.dense {
+            draw_dense(frame, cell, centre - STRIP / 2.0, scale, look);
         }
     }
 }
@@ -718,7 +740,7 @@ pub fn hit_test(
             return Some(Hit {
                 instance: overlay.instance,
                 annotation: AnnotationRef {
-                    target: Target::Channel(overlay.channel),
+                    target: Target::Channel(ChannelRef::Physical(overlay.channel)),
                     id,
                     start,
                 },

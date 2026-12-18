@@ -198,6 +198,16 @@ pub enum AnnotationTarget {
     Previous,
 }
 
+/// How `Command::FillBus` chooses the lines after the first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FillBy {
+    /// The channels that follow the first line in the channel picker's list, in order.
+    Following,
+    /// The channels whose identifiers share the first line's prefix and carry the next numbers
+    /// (`D0`, `D1`, ...; case is ignored).
+    Names,
+}
+
 /// Everything a user interface can ask of the host.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
@@ -339,8 +349,8 @@ pub enum Command {
     /// Scrolls to the next edge of a channel beyond the visible window, a quarter of the view from
     /// the side it came from; the zoom does not change.
     ScrollToEdge {
-        /// The channel.
-        channel: u8,
+        /// The channel: of the capture, or a shown virtual channel.
+        channel: la_decoders::ChannelRef,
         /// The side to look on.
         direction: crate::state::EdgeDirection,
     },
@@ -434,14 +444,25 @@ pub enum Command {
         /// The new setup.
         setup: Setup,
     },
-    /// Assigns a channel to a signal role of an instance, or none.
+    /// Assigns a channel (physical, constant or virtual) to a signal role or bus line of an
+    /// instance, or none.
     SetDecoderChannel {
         /// The instance.
         id: u32,
-        /// The signal role.
+        /// The signal role or bus line (`d3`).
         role: String,
         /// The channel, or none.
-        channel: Option<u8>,
+        channel: Option<la_decoders::ChannelRef>,
+    },
+    /// Fills a bus of an instance from its first line (FR-028). The lines after the first are
+    /// replaced; filling stops at the most lines of the bus or at the first channel missing.
+    FillBus {
+        /// The instance.
+        id: u32,
+        /// The prefix of the bus (`d`).
+        prefix: String,
+        /// Which channels follow the first line.
+        by: FillBy,
     },
     /// Sets one option of an instance.
     SetDecoderOption {
@@ -465,6 +486,38 @@ pub enum Command {
         id: u32,
         /// Whether they are shown.
         visible: bool,
+    },
+    /// Shows virtual channel `channel` of an instance as a lane, right under the instance's lane
+    /// after its other shown channels, or removes that lane (spec 027, research R15).
+    ShowVirtualChannel {
+        /// The instance.
+        id: u32,
+        /// The index of the channel in the decoder's `virtual_channels`.
+        channel: u8,
+        /// Whether the lane is shown (`false` removes it).
+        shown: bool,
+    },
+    /// Enters pick mode: the role `role` (a signal role or a bus line, `d3`) of instance `id` takes
+    /// the channel of the next lane picked with [`Command::PickLane`]. Ignored for an unknown
+    /// instance or role.
+    BeginChannelPick {
+        /// The instance.
+        id: u32,
+        /// The role.
+        role: String,
+    },
+    /// In pick mode: assigns the channel of the lane at `LaneSlot` (as `FramePlan::order` gives
+    /// it) to the waiting role, and leaves pick mode. A decoder's lane is refused
+    /// (`decoder.pick_not_a_channel`), as is a channel the role cannot take; pick mode then stays.
+    PickLane(crate::plan::LaneSlot),
+    /// Leaves pick mode.
+    CancelChannelPick,
+    /// Renames, recolours, hides, shows or sets the height of the lane of a virtual channel.
+    EditVirtualLane {
+        /// The channel of the lane.
+        channel: la_decoders::ChannelRef,
+        /// What changes.
+        edit: crate::presentation::LaneEdit,
     },
     /// Removes an instance and its results (asks first when other instances read from it).
     RemoveDecoder(u32),
@@ -621,9 +674,13 @@ impl Command {
                 | Command::AddDecoder { .. }
                 | Command::ConfigureDecoder { .. }
                 | Command::SetDecoderChannel { .. }
+                | Command::FillBus { .. }
                 | Command::SetDecoderOption { .. }
                 | Command::RenameDecoder { .. }
                 | Command::ShowDecoderLane { .. }
+                | Command::ShowVirtualChannel { .. }
+                | Command::EditVirtualLane { .. }
+                | Command::PickLane(_)
                 | Command::RemoveDecoder(_)
                 | Command::StackDecoder { .. }
                 | Command::SetDecoderInput { .. }
@@ -694,9 +751,15 @@ impl Command {
             Command::AddDecoder { .. } => "add_decoder",
             Command::ConfigureDecoder { .. } => "configure_decoder",
             Command::SetDecoderChannel { .. } => "set_decoder_channel",
+            Command::FillBus { .. } => "fill_bus",
             Command::SetDecoderOption { .. } => "set_decoder_option",
             Command::RenameDecoder { .. } => "rename_decoder",
             Command::ShowDecoderLane { .. } => "show_decoder_lane",
+            Command::ShowVirtualChannel { .. } => "show_virtual_channel",
+            Command::EditVirtualLane { .. } => "edit_virtual_lane",
+            Command::BeginChannelPick { .. } => "begin_channel_pick",
+            Command::PickLane(_) => "pick_lane",
+            Command::CancelChannelPick => "cancel_channel_pick",
             Command::RemoveDecoder(_) => "remove_decoder",
             Command::StackDecoder { .. } => "stack_decoder",
             Command::SetDecoderInput { .. } => "set_decoder_input",

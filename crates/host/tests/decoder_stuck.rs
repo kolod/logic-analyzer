@@ -12,6 +12,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell, wait_operation};
@@ -53,7 +54,7 @@ fn add(shell: &mut Shell, decoder: &str) -> u32 {
         Command::SetDecoderChannel {
             id,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     id

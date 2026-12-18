@@ -56,6 +56,8 @@ view-no-capture = Захоплення ще немає. Виберіть при�
 view-empty = У захопленні немає відліків.
 view-cannot-draw = Сигнали неможливо намалювати.
 channel-default = Канал { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = вірт
 dialog-unsaved-title = Незбережене захоплення
 dialog-unsaved-body = Захоплення не збережено. Що з ним зробити?
 dialog-save = Зберегти
@@ -488,6 +490,17 @@ decoder-needs-inputs = Оберіть декодери, з яких читати
 decoder-input-none = — немає —
 decoder-channel-none = (немає)
 decoder-channel-unavailable = { $name } (не записується)
+decoder-channel-group-constants = Константи
+decoder-channel-group-physical = Канали
+decoder-channel-group-instance = { $name } · { $prefix }
+channel-picker-unassigned = не призначено
+channel-picker-filter = Введіть, щоб відфільтрувати
+channel-picker-pick = Вибрати доріжку у вікні сигналів (Escape скасовує)
+decoder-bus-remove-line = Прибрати останню лінію
+decoder-bus-fill-following = Заповнити наступними каналами
+decoder-bus-fill-names = Заповнити за іменами
+channel-picker-no-match = Жоден канал не підходить
+channel-picker-used-by = використовує { $name }
 decoder-channels-unrecorded = Канал цього декодера не записується, тому декодер не запускається.
 decoder-annotations = Анотацій: { $number }
 decoder-incomplete = Неповні результати
@@ -498,6 +511,8 @@ decoder-generator-rate = Приблизно кожен такий за раху�
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Скасувати
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Канали
 settings-decoder-memory = Обмеження пам'яті для результатів декодерів
 settings-decoder-memory-note = Спільне для всіх декодерів. Діє з наступного проходу.
 
@@ -511,6 +526,11 @@ dialog-remove-decoder-confirm = Прибрати всі
 ### Decoders: saving and opening
 notice-decoders-newer = У цьому файлі є декодери з новішої версії застосунку. Їх збережено як є й не показано; захоплення відкривається як зазвичай.
 notice-layout-newer = Цей файл містить висоту сигналів, збережену новішою версією застосунку. Її збережено без змін і не показано; захоплення відкривається з автоматичною висотою.
+notice-virtual-lanes-newer = Віртуальні канали, показані в цьому файлі, збережено новішою версією, тому їх не показано. Вони залишаються у файлі без змін.
+notice-virtual-lanes-dropped = Показаних віртуальних каналів, яких немає серед декодерів чи каналів цього файлу: { $text }. Їх не показано.
+notice-source-removed = { $text } видалено: у декодерів, що читали його канали, ці ролі тепер порожні. Виберіть для них інші канали.
+notice-channel-names-cleared = Деякі назви каналів цього файлу більше не дозволені (назва, що повторюється, або з крапкою), тому ці канали показують типові підписи: { $text }. Перейменуйте їх, якщо потрібно.
+notice-results-outdated = Збережені результати цих декодерів зроблено їхньою попередньою версією, тому вони декодуються знову: { $text }.
 settings-save-decoder-results = Зберігати результати декодування разом із сеансом
 settings-save-decoder-results-note = Файл стає більшим. Без цього декодери запускаються знову, коли файл відкривають.
 
@@ -544,3 +564,16 @@ status-files-waiting = { $count ->
 }
 instance-unreachable-title = Logic Analyzer уже запущено
 instance-unreachable-body = Logic Analyzer уже запущено, але він не відповідає, тож файл не вдалося в ньому відкрити. Перейдіть до його вікна або закрийте його (чи завершіть у диспетчері завдань) і спробуйте ще раз.
+decoder-pcf8574-name = Розширювач портів I2C
+decoder-pcf8574-description = Читає результати декодера I2C і стежить за вісьмома виводами P0–P7 мікросхеми PCF8574 або PCF8574A: кожен байт, записаний у мікросхему, задає їх, кожен прочитаний байт їх показує. Виводи — віртуальні канали, які можуть читати інші декодери.
+decoder-pcf8574-chip = Мікросхема
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Виводи адреси A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = читання 0x{ $value } · { $second }
+ann-pcf8574-read = Ч { $value }
+ann-pcf8574-nak-long = не підтверджено
+ann-pcf8574-nak = NAK

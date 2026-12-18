@@ -7,6 +7,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::spi::{DESCRIPTOR, ID, ITEM, settings};
 use la_decoders::descriptor::{Input, OptionKind};
 use la_decoders::error;
@@ -15,10 +16,16 @@ use la_decoders::setup::{Setup, Value};
 
 fn full() -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clk".into(), 2);
-    setup.channels.insert("enable".into(), 3);
-    setup.channels.insert("mosi".into(), 0);
-    setup.channels.insert("miso".into(), 1);
+    setup.channels.insert("clk".into(), ChannelRef::Physical(2));
+    setup
+        .channels
+        .insert("enable".into(), ChannelRef::Physical(3));
+    setup
+        .channels
+        .insert("mosi".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("miso".into(), ChannelRef::Physical(1));
     setup
 }
 
@@ -96,10 +103,14 @@ fn a_setup_needs_the_clock_and_one_data_line_and_the_enable_line_is_optional() {
 #[test]
 fn one_channel_may_not_serve_two_signals_and_the_channel_must_exist() {
     let mut shared = full();
-    shared.channels.insert("miso".into(), 0);
+    shared
+        .channels
+        .insert("miso".into(), ChannelRef::Physical(0));
     assert_eq!(refusal(&shared).0, error::INVALID_SETUP);
     let mut absent = full();
-    absent.channels.insert("clk".into(), 8);
+    absent
+        .channels
+        .insert("clk".into(), ChannelRef::Physical(8));
     assert_eq!(refusal(&absent).0, error::INVALID_SETUP);
 }
 

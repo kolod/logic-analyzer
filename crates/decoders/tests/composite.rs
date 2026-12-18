@@ -8,6 +8,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::ID;
 use la_decoders::generators::clocked_bits::{claim, source};
 use la_decoders::generators::composite::CompositeFactory;
@@ -16,8 +17,12 @@ use la_devices::{RandomSource, SignalSource, SignalSourceFactory};
 
 fn setup() -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clock".into(), 1);
-    setup.channels.insert("data".into(), 2);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(1));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(2));
     setup
 }
 
@@ -132,8 +137,8 @@ fn a_setup_without_channels_makes_no_claim() {
 fn the_i2c_claim_fills_only_its_two_channels_and_an_incomplete_setup_gives_none() {
     use la_decoders::generators::i2c;
     let mut setup = Setup::new(1, la_decoders::decoders::i2c::ID);
-    setup.channels.insert("scl".into(), 1);
-    setup.channels.insert("sda".into(), 2);
+    setup.channels.insert("scl".into(), ChannelRef::Physical(1));
+    setup.channels.insert("sda".into(), ChannelRef::Physical(2));
     let claim = i2c::claim(&setup).unwrap();
     assert_eq!(claim.channels, 0b110);
     let mask = 0b1111_1111;
@@ -172,6 +177,7 @@ mod stacked {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use la_decoders::ChannelRef;
     use la_decoders::generators::composite::Claim;
     use la_decoders::registry::Registry;
     use la_decoders::setup::Setup;
@@ -184,7 +190,7 @@ mod stacked {
         let mut channels = 0_u32;
         for below in setup.below() {
             let lower = all.iter().find(|s| s.instance == below)?;
-            for channel in lower.channels.values() {
+            for channel in lower.channels.values().filter_map(|c| c.physical()) {
                 channels |= 1 << channel;
             }
         }
@@ -196,8 +202,12 @@ mod stacked {
 
     fn lower(id: u32, clock: u8, data: u8) -> Setup {
         let mut setup = Setup::new(id, "sample.clocked_bits");
-        setup.channels.insert("clock".into(), clock);
-        setup.channels.insert("data".into(), data);
+        setup
+            .channels
+            .insert("clock".into(), ChannelRef::Physical(clock));
+        setup
+            .channels
+            .insert("data".into(), ChannelRef::Physical(data));
         setup
     }
 

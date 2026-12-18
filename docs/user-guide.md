@@ -117,7 +117,11 @@ The legend is the strip at the left of the signals, one row for each channel:
   (`D0`, `D1`, …), which does not change when you move the row, so you can always tell which wire a
   signal is on. A very low row shows the number at its right edge instead.
 - **Click the name** to rename the channel in place: Enter accepts, Escape cancels. An empty name
-  gives back the default one. Names are yours and are never translated.
+  gives back the default one. Names are yours and are never translated. Two channels cannot have the
+  same name (`CLK` and `clk` are the same name, and so is the default label of another channel, such
+  as `Channel 2`), and a name cannot contain a dot, because the dot separates a decoder from its
+  channel in names such as `pcf8574_1.P0`. A refused name says why, and the old one stays. `0` and `1`
+  are allowed: they are still channels, not the constant levels.
 - **Drag the name** up or down to move the channel; a line shows where it will land. Release outside
   the legend to cancel.
 - **Drag the border** below a row to make the signal taller or shorter (24 to 240 pixels);
@@ -181,7 +185,8 @@ the frequency shows only as many digits as the duration really resolves.
 
 ## Decoders
 
-A decoder reads the signals of the capture on screen and says what they mean. There are three:
+A decoder reads the signals of the capture on screen and says what they mean. Besides the I2C port
+expander, UART and Modbus RTU described below, there are three:
 **I2C**, which reads the two-wire bus (see "Decoding I2C" below), **SPI**, which reads the four-wire
 bus (see "Decoding SPI" below), and the sample decoder **Clocked bits**, which samples a data channel
 on every edge of a clock channel and groups the bits into bytes. The rest of this chapter holds for all
@@ -369,10 +374,80 @@ decoder again, the ones above show their old results (flagged as outdated) until
 if the lower one fails, the results above are marked incomplete. Removing a decoder that others read
 from asks first, because they go with it. Lanes are in stack order, lowest first.
 
+### Choosing a channel for a signal
+
+Each signal of a decoder has a **channel picker**: a button with the channel's name (or *not assigned*).
+Click it for the list, which comes in groups:
+
+- **(none)**, for a signal the decoder can do without;
+- **Constants**: `0` and `1`, a level that never changes. Use them for a signal that is tied to a level on
+  the board, such as the chip select of an SPI device wired to ground; nothing has to be recorded for it;
+- **Channels**: the channels of the capture, with their colours. One that another signal of the decoder
+  already reads is dimmed and says *used by* that signal; it can still be chosen. A channel that is
+  assigned but not recorded in this capture is still listed, flagged, and the block says that the decoder
+  does not run until it is recorded again;
+- one group for each other decoder that publishes **virtual channels** (below), named after it, for example
+  `I2C port expander · pcf8574_1`. A decoder is never offered its own channels, nor those of decoders that read
+  it, since that would make a loop.
+
+Type to filter the list (by name or identifier); **Enter** takes the first match and **Escape** closes the
+list. The crosshair button by the picker starts **pick mode**: click a lane in the signal view (a channel
+or a virtual channel) and it becomes the signal's channel. The lane under the pointer is highlighted;
+Escape, or a click on a decoder's lane, which shows no channel, leaves the channel as it was.
+
+**Buses.** A decoder that reads a bus of several lines (none of the built-in decoders does yet) shows a
+picker for the first line; once a line is chosen, a picker for the next one appears, up to the most lines
+the decoder takes. The bin by the last line removes it. Once the first line is chosen, two buttons fill the
+rest in one step: **Fill with the following channels** takes the channels that come after it in the list,
+and **Fill by names** takes the channels whose names carry the next numbers (`D0`, `D1`, `D2`…, or
+`DB4`, `DB5`…, ignoring case). Filling stops at the most lines or at the first channel missing.
+
+### Virtual channels
+
+Some decoders work out the levels of signals that were not recorded and publish them as **virtual
+channels**. The I2C port expander below publishes the eight pins of the chip, `P0` to `P7`. A virtual
+channel is named `{decoder}_{n}.{pin}`, for example `pcf8574_1.P3`, where `n` numbers the decoders of one
+kind in the order they were added; a removed decoder's number is not given again.
+
+- **Another decoder can read it** like a recorded channel: choose it in the picker. The reader waits for
+  the decoder that publishes it and decodes again whenever that one does. If that decoder is removed, the
+  signals that read its channels become not assigned, and a message names it.
+- **It can be shown as a lane**: the **Channels** button in the decoder's block lists its virtual channels
+  as buttons in their colours, like the channels to record; a filled one is drawn as a lane under the
+  decoder's lane, marked `virt`, and pressing it again removes the lane. It is renamed,
+  recoloured, resized, hidden and moved in the legend like a channel, markers snap to its edges, and the
+  arrow buttons at its ends jump to its next edge. Where its level is not known (before the first state,
+  after lost samples) it is drawn dimmed, as a gap.
+
+A virtual channel changes level only on an edge of a recorded channel that caused it, so a measurement
+between its edges is as exact as one between recorded edges.
+
+### Decoding through an I2C port expander
+
+The **I2C port expander** follows the eight pins of a PCF8574 or PCF8574A from the I2C traffic to it (see
+[decoders/pcf8574.md](decoders/pcf8574.md)). Add an **I2C** decoder for the bus first, then add **I2C port
+expander**, choose that I2C decoder as its source, and set the **Chip** and the **Address pins A2 A1 A0**
+(the block shows the full address). Its lane shows every byte written to the chip (its value and its
+bits, `P7` to `P0`), every byte read back, and in red every byte the chip did not acknowledge.
+
+A pin changes at the clock edge of the acknowledge bit of the byte that set it. A typical use is a display
+or an SPI device driven through the expander: add that decoder and choose the expander's pins for its
+signals, for example **SPI** with `pcf8574_1.P0` as the clock and `pcf8574_1.P1` as the data. With the
+simulated device the expander has a generator of its own: its writes and reads, and with **Plant deliberate
+errors** some writes to another address and some bytes not acknowledged.
+
 **Saving.** The decoders you set up are saved with the session and decode again when it is opened. The
 setting **Save decoded results with the session** also saves what they found, so that it shows at once
 when the file is opened (the file is larger); change a channel or an option to decode anew. A file from a newer
-version keeps decoders this version does not have, and they are written back unchanged.
+version keeps decoders this version does not have, and they are written back unchanged. The saved results of a
+decoder are used only if that decoder and every decoder it reads are still the versions that found them; the
+others decode again, and a message names them.
+
+**Files saved before virtual channels.** The decoders of files (and of the temporary files of the tabs) saved
+by versions before virtual channels cannot be read: such a file opens with its capture, channels, view and
+markers, without its decoders, and a message says so. Add the decoders again. Channel names of an older file
+that are no longer allowed (a name used twice, or one with a dot) show their default labels, and a message
+names those channels.
 
 Decoding never changes the capture. A dashed line along the bottom of a lane means that its results
 are not whole (the decoder was cancelled or stopped).

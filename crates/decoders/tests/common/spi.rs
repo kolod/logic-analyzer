@@ -12,6 +12,7 @@
 
 use std::sync::atomic::AtomicBool;
 
+use la_decoders::ChannelRef;
 use la_decoders::decoders::spi::{DESCRIPTOR, ID, create};
 use la_decoders::model::{Annotation, Item, Kind, Shape, Style, Target, Text};
 use la_decoders::run::{ChunkLimits, Outcome, Pass, Sink, run_pass};
@@ -403,7 +404,7 @@ pub fn incomplete_blocks(
 pub fn arrow(at: u64, rising: bool) -> Annotation {
     annotation(
         Kind::Edge { at, rising },
-        Target::Channel(CLK),
+        Target::Channel(ChannelRef::Physical(CLK)),
         None,
         Shape::Arrow,
         "ann-spi-clock-sample",
@@ -416,7 +417,7 @@ pub fn arrow(at: u64, rising: bool) -> Annotation {
 pub fn dot(at: u64, start: bool) -> Annotation {
     annotation(
         Kind::Point { at },
-        Target::Channel(EN),
+        Target::Channel(ChannelRef::Physical(EN)),
         None,
         Shape::Dot,
         if start {
@@ -446,7 +447,7 @@ pub fn sorted(mut list: Vec<Annotation>) -> Vec<Annotation> {
 fn sort_key(a: &Annotation) -> (Option<u8>, (u64, u64), String) {
     let channel = match a.target {
         Target::Lane => None,
-        Target::Channel(c) => Some(c),
+        Target::Channel(c) => c.physical(),
     };
     (channel, a.span(), key_of(&a.text))
 }
@@ -456,15 +457,23 @@ fn sort_key(a: &Annotation) -> (Option<u8>, (u64, u64), String) {
 /// The setup of an SPI instance for a mode.
 pub fn setup(mode: &Mode) -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clk".into(), CLK);
+    setup
+        .channels
+        .insert("clk".into(), ChannelRef::Physical(CLK));
     if mode.enable {
-        setup.channels.insert("enable".into(), EN);
+        setup
+            .channels
+            .insert("enable".into(), ChannelRef::Physical(EN));
     }
     if mode.mosi {
-        setup.channels.insert("mosi".into(), MOSI);
+        setup
+            .channels
+            .insert("mosi".into(), ChannelRef::Physical(MOSI));
     }
     if mode.miso {
-        setup.channels.insert("miso".into(), MISO);
+        setup
+            .channels
+            .insert("miso".into(), ChannelRef::Physical(MISO));
     }
     let choice = |s: &str| Value::Choice(s.to_owned());
     setup
@@ -521,7 +530,7 @@ impl Decoded {
     pub fn overlay(&self, channel: u8) -> Vec<Annotation> {
         self.all
             .iter()
-            .filter(|a| a.target == Target::Channel(channel))
+            .filter(|a| a.target == Target::Channel(ChannelRef::Physical(channel)))
             .cloned()
             .collect()
     }

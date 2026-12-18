@@ -13,6 +13,7 @@ mod common;
 use common::modbus::{Decoded, Delivery, run_full, run_with};
 use common::uart::{Cfg, decode_capture};
 use common::{Part, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::modbus::ID;
 use la_decoders::generators::modbus::{slot_length, source};
 use la_decoders::model::Item;
@@ -23,7 +24,9 @@ use la_devices::SignalSource;
 fn uart_setup(cfg: &Cfg, id: u32, channel: u8) -> Setup {
     let mut setup = common::uart::setup(cfg);
     setup.instance = id;
-    setup.channels.insert("line".into(), channel);
+    setup
+        .channels
+        .insert("line".into(), ChannelRef::Physical(channel));
     setup
 }
 

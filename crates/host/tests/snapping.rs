@@ -34,7 +34,7 @@ fn shell(name: &str) -> (TempDir, Shell) {
 fn over(sample: u64, lane: Option<u8>) -> Pointer {
     Pointer {
         x: ((sample as f64 + 0.5) * 800.0 / LENGTH as f64) as f32,
-        lane,
+        lane: lane.map(la_decoders::ChannelRef::Physical),
     }
 }
 
@@ -47,7 +47,7 @@ fn the_line_snaps_to_the_nearest_transition_of_the_lane_under_the_pointer() {
     assert_eq!(
         resolved.snapped,
         Some(Snapped {
-            channel: 0,
+            channel: la_decoders::ChannelRef::Physical(0),
             position: 1_100
         })
     );
@@ -82,7 +82,7 @@ fn only_the_lane_the_pointer_is_over_attracts_the_line() {
     assert_eq!(
         own.snapped,
         Some(Snapped {
-            channel: 1,
+            channel: la_decoders::ChannelRef::Physical(1),
             position: 1_040
         })
     );
@@ -136,7 +136,7 @@ fn zoomed_in_the_distance_is_still_twelve_pixels() {
     let x = |offset: f64| (offset * 4.0 + 2.0) as f32;
     let at = |offset: f64| Pointer {
         x: x(offset),
-        lane: Some(0),
+        lane: Some(la_decoders::ChannelRef::Physical(0)),
     };
     // 1,098 is 2 from 1,100: snaps. 1,096 is 4 away: stays.
     assert_eq!(
@@ -162,7 +162,10 @@ fn a_pointer_anywhere_gives_a_position_inside_the_capture() {
         f32::NEG_INFINITY,
     ] {
         for lane in [None, Some(0), Some(1), Some(2), Some(200)] {
-            let resolved = shell.resolve_pointer(Pointer { x, lane });
+            let resolved = shell.resolve_pointer(Pointer {
+                x,
+                lane: lane.map(la_decoders::ChannelRef::Physical),
+            });
             assert!(resolved.position < LENGTH, "x = {x}: {resolved:?}");
             if let Some(snapped) = resolved.snapped {
                 assert_eq!(snapped.position, resolved.position);
@@ -243,7 +246,7 @@ fn the_answer_is_the_nearest_transition_found_by_a_scan_of_every_one() {
                 .min_by_key(|p| (p.abs_diff(t), *p));
             match (nearest, resolved.snapped) {
                 (Some(expected), Some(snapped)) => {
-                    assert_eq!(snapped.channel, lane);
+                    assert_eq!(snapped.channel, la_decoders::ChannelRef::Physical(lane));
                     assert_eq!(snapped.position, expected, "round {round} pointer {t}");
                     assert_eq!(resolved.position, expected);
                 }

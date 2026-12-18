@@ -12,6 +12,7 @@ use iced::widget::{
 };
 use iced::{Element, Fill, Length, Subscription, Task, Theme, keyboard, theme, window};
 use iced_aw::NumberInput;
+use la_decoders::ChannelRef;
 use la_decoders::setup::{Source, Value};
 use la_devices::{DeviceId, Pattern, Trigger, TriggerKind};
 use la_host::decoders::{CatalogueOptionKind, InstanceState};
@@ -38,9 +39,9 @@ pub enum Message {
     AreaResized(f32),
     /// An icon of the strip at the right edge was clicked: this is the view that results.
     SidePanel(la_host::SidePanel),
-    /// The user clicked the name of a channel (its number and the top of its lane in the view):
-    /// the in-place editor opens over it.
-    EditChannelName(u8, f32),
+    /// The user clicked the name of a channel or of a virtual channel (the channel and the top of
+    /// its lane in the view): the in-place editor opens over it.
+    EditChannelName(ChannelRef, f32),
     /// A lane was dragged from the lane `from` to the lane `to` of the signal view (positions in
     /// the list of the lanes that are shown).
     MoveLane {
@@ -188,8 +189,18 @@ pub enum Message {
     /// A decoder instance was renamed in the panel.
     /// The properties of a decoder are folded or unfolded.
     DecoderToggled(u32),
-    /// A channel was chosen for a signal of a decoder instance.
-    DecoderChannelPicked(u32, String, Choice<Option<u8>>),
+    /// The list of the virtual channels of a decoder instance is opened or closed.
+    VirtualChannelsMenu(u32),
+    /// Opens the channel picker of a role of an instance, or closes it when it is open.
+    PickerOpen(u32, String),
+    /// Closes the open channel picker (Escape, or a click outside it).
+    PickerClose,
+    /// The text of the open picker's filter changed.
+    PickerFilter(String),
+    /// Enter in the open picker's filter: the first row that matches is chosen.
+    PickerSubmit,
+    /// A row of a picker was chosen: the channel (or none) of the role of the instance.
+    PickerChoose(u32, String, Option<ChannelRef>),
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
     /// The number of a number option of a decoder instance changed (typed, or stepped): it is kept as a draft
@@ -529,6 +540,12 @@ pub struct App {
     cache: canvas::Cache,
     cache_key: (u64, Variant, la_i18n::Language, bool),
     open_menu: Option<usize>,
+    /// The decoder instance whose list of virtual channels is open in its block.
+    virtual_menu: Option<u32>,
+    /// The channel picker that is open: the instance and the role.
+    picker: Option<(u32, String)>,
+    /// The text of the open picker's filter.
+    picker_filter: String,
     /// The entry of the open menu (its index in the table) whose submenu is open.
     open_submenu: Option<usize>,
     /// The open menu of a tab.
@@ -593,7 +610,7 @@ pub struct App {
 /// The in-place editor of a channel name.
 #[derive(Debug, Clone)]
 struct ChannelEdit {
-    channel: u8,
+    channel: ChannelRef,
     /// The top of the lane in the signal view, in logical pixels.
     top: f32,
     text: String,
@@ -778,6 +795,9 @@ impl App {
             cache: canvas::Cache::new(),
             cache_key: (0, variant, la_i18n::Language::En, false),
             open_menu: None,
+            virtual_menu: None,
+            picker: None,
+            picker_filter: String::new(),
             open_submenu: None,
             tab_menu: None,
             tab_row_hover: false,
@@ -1503,6 +1523,12 @@ impl App {
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
+            }) if self.shell.state().pick != la_host::PickState::None => {
+                self.run(Command::CancelChannelPick)
+            }
+            Message::Key(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
             }) if self.editing.is_some() => self.update(Message::ChannelNameCancel),
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
@@ -1575,15 +1601,16 @@ impl App {
                 }
             }
             Message::EditChannelName(channel, top) => {
-                let original = self
-                    .shell
-                    .state()
-                    .presentation
-                    .channels
-                    .iter()
-                    .find(|c| c.index == channel)
-                    .map(|c| c.name.clone())
-                    .unwrap_or_default();
+                let presentation = &self.shell.state().presentation;
+                let original = match channel {
+                    ChannelRef::Physical(index) => presentation
+                        .channels
+                        .iter()
+                        .find(|c| c.index == index)
+                        .map(|c| c.name.clone()),
+                    _ => presentation.virtual_lane(channel).map(|l| l.name.clone()),
+                }
+                .unwrap_or_default();
                 self.editing = Some(ChannelEdit {
                     channel,
                     top,
@@ -1604,10 +1631,16 @@ impl App {
                 Task::none()
             }
             Message::ChannelNameAccept => match self.editing.take() {
-                Some(edit) if edit.text != edit.original => self.run(Command::RenameChannel {
-                    channel: edit.channel,
-                    name: edit.text,
-                }),
+                Some(edit) if edit.text != edit.original => match edit.channel {
+                    ChannelRef::Physical(channel) => self.run(Command::RenameChannel {
+                        channel,
+                        name: edit.text,
+                    }),
+                    channel => self.run(Command::EditVirtualLane {
+                        channel,
+                        edit: la_host::presentation::LaneEdit::Rename(edit.text),
+                    }),
+                },
                 _ => Task::none(),
             },
             Message::ChannelNameCancel => {
@@ -1833,6 +1866,11 @@ impl App {
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = None;
+                // The pick button of a picker closes the list: the lane is picked in the view.
+                if matches!(command, Command::BeginChannelPick { .. }) {
+                    self.picker = None;
+                    self.picker_filter.clear();
+                }
                 // A marker being dragged rests like one being placed.
                 if let Command::MoveMarkerEnd { pointer, .. } = &command {
                     self.dwell.moved(Some(*pointer), Instant::now());
@@ -1881,12 +1919,49 @@ impl App {
                 }
                 Task::none()
             }
-            Message::DecoderChannelPicked(id, role, choice) => {
-                self.run(Command::SetDecoderChannel {
-                    id,
-                    role,
-                    channel: choice.value,
-                })
+            Message::VirtualChannelsMenu(id) => {
+                self.virtual_menu = if self.virtual_menu == Some(id) {
+                    None
+                } else {
+                    Some(id)
+                };
+                Task::none()
+            }
+            Message::PickerOpen(id, role) => {
+                self.picker_filter.clear();
+                if self.picker.as_ref() == Some(&(id, role.clone())) {
+                    self.picker = None;
+                    return Task::none();
+                }
+                self.picker = Some((id, role));
+                iced::widget::operation::focus(crate::channel_picker::FILTER_INPUT)
+            }
+            Message::PickerClose => {
+                self.picker = None;
+                self.picker_filter.clear();
+                Task::none()
+            }
+            Message::PickerFilter(filter) => {
+                self.picker_filter = filter;
+                Task::none()
+            }
+            Message::PickerSubmit => {
+                let Some((id, role)) = self.picker.clone() else {
+                    return Task::none();
+                };
+                let rows = self.picker_rows(id, &role);
+                match crate::channel_picker::first_match(&rows, &self.picker_filter) {
+                    Some(row) => {
+                        let channel = row.channel;
+                        self.update(Message::PickerChoose(id, role, channel))
+                    }
+                    None => Task::none(),
+                }
+            }
+            Message::PickerChoose(id, role, channel) => {
+                self.picker = None;
+                self.picker_filter.clear();
+                self.run(Command::SetDecoderChannel { id, role, channel })
             }
             Message::DecoderOptionPicked(id, option, choice) => {
                 self.run(Command::SetDecoderOption {
@@ -2981,29 +3056,97 @@ impl App {
             InstanceState::Cancelled => "decoder-state-cancelled",
             InstanceState::Failed => "decoder-state-failed",
         };
-        let mut block = column![
-            row![
-                button(icons::icon(
-                    if folded {
-                        Icon::ChevronRight
+        // The decoder menu: only for an instance that publishes channels.
+        let virtual_channels = self.shell.virtual_channels(id);
+        let mut header = row![
+            button(icons::icon(
+                if folded {
+                    Icon::ChevronRight
+                } else {
+                    Icon::ChevronDown
+                },
+                false,
+            ))
+            .style(button::text)
+            .padding(2)
+            .on_press(Message::DecoderToggled(id)),
+            text(name).size(14).width(Fill),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        let menu_open = self.virtual_menu == Some(id) && !virtual_channels.is_empty();
+        if !virtual_channels.is_empty() {
+            header = header.push(
+                button(text(self.t("decoder-virtual-channels")).size(12))
+                    .style(if menu_open {
+                        button::secondary
                     } else {
-                        Icon::ChevronDown
-                    },
-                    false,
-                ))
+                        button::text
+                    })
+                    .padding([2, 6])
+                    .on_press(Message::VirtualChannelsMenu(id)),
+            );
+        }
+        header = header.push(
+            button(icons::icon(Icon::Trash, false))
                 .style(button::text)
                 .padding(2)
-                .on_press(Message::DecoderToggled(id)),
-                text(name).size(14).width(Fill),
-                button(icons::icon(Icon::Trash, false))
-                    .style(button::text)
-                    .padding(2)
-                    .on_press(Message::Run(Command::RemoveDecoder(id))),
-            ]
-            .spacing(4)
-            .align_y(iced::Alignment::Center)
-        ]
-        .spacing(3);
+                .on_press(Message::Run(Command::RemoveDecoder(id))),
+        );
+        let mut block = column![header].spacing(3);
+        if menu_open {
+            // Its virtual channels as buttons like those of the channels to record: a filled one
+            // is shown as a lane.
+            let variant = self.variant;
+            let mut rows = column![].spacing(CHANNEL_GAP);
+            for chunk in virtual_channels.chunks(8) {
+                let mut line = row![].spacing(CHANNEL_GAP);
+                for entry in chunk {
+                    let (channel, on, colour) = (entry.channel, entry.shown, entry.colour);
+                    let press = button(
+                        container(text(entry.name.clone()).size(12))
+                            .center_x(Fill)
+                            .center_y(Fill),
+                    )
+                    .width(Fill)
+                    .height(CHANNEL_BUTTON)
+                    .padding(0)
+                    .style(move |theme: &Theme, status| {
+                        crate::theme::channel_button_style(variant, colour, on, theme, status)
+                    })
+                    .on_press(Message::Run(Command::ShowVirtualChannel {
+                        id,
+                        channel,
+                        shown: !on,
+                    }));
+                    let identifier = self.shell.channel_identifier(ChannelRef::Virtual {
+                        instance: id,
+                        channel,
+                    });
+                    line = line.push(
+                        tooltip(
+                            press,
+                            container(text(identifier).size(12))
+                                .padding(4)
+                                .style(container::bordered_box),
+                            tooltip::Position::Bottom,
+                        )
+                        .style(|_: &Theme| container::Style::default()),
+                    );
+                }
+                // A short last row keeps the widths of the full ones.
+                for _ in chunk.len()..8 {
+                    line = line.push(Space::new().width(Fill));
+                }
+                rows = rows.push(line.width(Fill));
+            }
+            block = block.push(container(rows).padding(iced::Padding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 4.0,
+                left: 24.0,
+            }));
+        }
         let mut status = self.t(state_key);
         if instance.state == InstanceState::Running && instance.length > 0 {
             let percent = instance
@@ -3142,20 +3285,110 @@ impl App {
                     .into(),
                 ));
             }
-            let (channel_choices, unrecorded_assigned) = self.channel_choices(instance);
+            let mut unrecorded_assigned = false;
             for signal in &entry.signals {
+                let rows = self.picker_rows(id, &signal.role);
                 let current = instance.setup.channels.get(&signal.role).copied();
-                let selected = channel_choices.iter().find(|c| c.value == current).cloned();
-                let role = signal.role.clone();
+                unrecorded_assigned |= self.unrecorded_assigned(id, &signal.role);
+                let open = self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|(i, r)| *i == id && *r == signal.role);
                 block = block.push(labelled(
                     signal.label.clone(),
-                    pick_list(channel_choices.clone(), selected, move |choice| {
-                        Message::DecoderChannelPicked(id, role.clone(), choice)
-                    })
-                    .text_size(13)
-                    .width(Fill)
-                    .into(),
+                    crate::channel_picker::view(crate::channel_picker::Picker {
+                        instance: id,
+                        role: signal.role.clone(),
+                        rows,
+                        current,
+                        open,
+                        filter: if open { &self.picker_filter } else { "" },
+                        texts: self.picker_texts(),
+                    }),
                 ));
+            }
+            for bus in &entry.buses {
+                // One picker per line chosen and one for the next, up to the most lines (FR-027).
+                let assigned = (0..bus.max)
+                    .take_while(|line| {
+                        instance
+                            .setup
+                            .channels
+                            .contains_key(&format!("{}{line}", bus.prefix))
+                    })
+                    .count();
+                let mut lines = column![text(bus.label.clone()).size(12)].spacing(3);
+                for line in 0..bus.max {
+                    let index = usize::from(line);
+                    if index > assigned {
+                        break;
+                    }
+                    let role = format!("{}{line}", bus.prefix);
+                    let rows = self.picker_rows(id, &role);
+                    let current = instance.setup.channels.get(&role).copied();
+                    unrecorded_assigned |= self.unrecorded_assigned(id, &role);
+                    let open = self
+                        .picker
+                        .as_ref()
+                        .is_some_and(|(i, r)| *i == id && *r == role);
+                    let picker = crate::channel_picker::view(crate::channel_picker::Picker {
+                        instance: id,
+                        role: role.clone(),
+                        rows,
+                        current,
+                        open,
+                        filter: if open { &self.picker_filter } else { "" },
+                        texts: self.picker_texts(),
+                    });
+                    // The last chosen line can be removed; the bus never has a gap.
+                    let field: Element<'_, Message> = if index.saturating_add(1) == assigned {
+                        row![
+                            picker,
+                            tooltip(
+                                button(icons::icon(Icon::Trash, false))
+                                    .style(button::text)
+                                    .padding(2)
+                                    .on_press(Message::Run(Command::SetDecoderChannel {
+                                        id,
+                                        role: role.clone(),
+                                        channel: None,
+                                    })),
+                                container(text(self.t("decoder-bus-remove-line")).size(12))
+                                    .padding(4)
+                                    .style(container::bordered_box),
+                                tooltip::Position::Top,
+                            )
+                        ]
+                        .spacing(4)
+                        .align_y(iced::Alignment::Center)
+                        .into()
+                    } else {
+                        picker
+                    };
+                    lines = lines.push(labelled(role.to_uppercase(), field));
+                }
+                // Once the first line is chosen, the rest can be filled in one step (FR-028).
+                if assigned >= 1 && assigned < usize::from(bus.max) {
+                    let fill = |key: &'static str, by: la_host::FillBy| {
+                        button(text(self.t(key)).size(12))
+                            .style(button::secondary)
+                            .padding([2, 6])
+                            .on_press(Message::Run(Command::FillBus {
+                                id,
+                                prefix: bus.prefix.clone(),
+                                by,
+                            }))
+                    };
+                    lines = lines.push(
+                        row![
+                            fill("decoder-bus-fill-following", la_host::FillBy::Following),
+                            fill("decoder-bus-fill-names", la_host::FillBy::Names),
+                        ]
+                        .spacing(4)
+                        .wrap(),
+                    );
+                }
+                block = block.push(lines);
             }
             if unrecorded_assigned {
                 block = block.push(
@@ -3283,52 +3516,59 @@ impl App {
             .into()
     }
 
-    /// The channels a decoder's signals can be assigned to (FR-026): "none" and the channels that are
-    /// recorded. A channel that is assigned but not recorded stays in the list, marked, so that the
-    /// assignment is not lost silently; the flag tells whether there is one.
-    fn channel_choices(
-        &self,
-        instance: &la_host::decoders::InstanceView,
-    ) -> (Vec<Choice<Option<u8>>>, bool) {
-        let state = self.shell.state();
-        let localizer = self.shell.localizer();
-        let mut choices: Vec<Choice<Option<u8>>> = vec![Choice {
-            value: None,
-            label: self.t("decoder-channel-none"),
-        }];
-        let recorded = la_host::Shell::recorded_channels(state);
-        let assigned: Vec<u8> = instance.setup.channels.values().copied().collect();
-        let mut unrecorded_assigned = false;
-        for style in &state.presentation.channels {
-            let is_recorded = recorded
-                .as_ref()
-                .is_none_or(|channels| channels.contains(&style.index));
-            if !is_recorded && !assigned.contains(&style.index) {
-                continue;
-            }
-            let label = if style.name.is_empty() {
-                localizer.message(
-                    &Key::from_static("channel-default"),
-                    &Args::new().uint("number", u64::from(style.index)),
-                )
-            } else {
-                style.name.clone()
-            };
-            let label = if is_recorded {
-                label
-            } else {
-                unrecorded_assigned = true;
-                localizer.message(
-                    &Key::from_static("decoder-channel-unavailable"),
-                    &Args::new().text("name", &label),
-                )
-            };
-            choices.push(Choice {
-                value: Some(style.index),
-                label,
-            });
+    /// The rows of the channel picker of the role `role` of instance `id`, as the host lists them
+    /// (`Shell::channel_choices`), in the current language and colours: a channel that is
+    /// assigned but not recorded stays, marked, so that the assignment is not lost silently
+    /// (FR-026), and a channel another role of the instance reads is dimmed, with that role.
+    fn picker_rows(&self, id: u32, role: &str) -> Vec<crate::channel_picker::Row> {
+        let variant = self.variant;
+        self.shell
+            .channel_choices(id, role)
+            .into_iter()
+            .map(|choice| {
+                let name = if choice.recorded {
+                    choice.name
+                } else {
+                    self.shell.localizer().message(
+                        &Key::from_static("decoder-channel-unavailable"),
+                        &Args::new().text("name", &choice.name),
+                    )
+                };
+                let note = choice.used_by.as_ref().map(|used_by| {
+                    self.shell.localizer().message(
+                        &Key::from_static("channel-picker-used-by"),
+                        &Args::new().text("name", used_by),
+                    )
+                });
+                crate::channel_picker::Row {
+                    channel: choice.channel,
+                    group: choice.group_label,
+                    name,
+                    identifier: choice.identifier,
+                    colour: choice.colour.map(|colour| variant.channel(colour)),
+                    dimmed: note.is_some(),
+                    note,
+                }
+            })
+            .collect()
+    }
+
+    /// Whether the role `role` of instance `id` is assigned a channel the capture did not record.
+    fn unrecorded_assigned(&self, id: u32, role: &str) -> bool {
+        self.shell
+            .channel_choices(id, role)
+            .iter()
+            .any(|choice| !choice.recorded)
+    }
+
+    /// The texts of a channel picker in the current language.
+    fn picker_texts(&self) -> crate::channel_picker::Texts {
+        crate::channel_picker::Texts {
+            unassigned: self.t("channel-picker-unassigned"),
+            filter: self.t("channel-picker-filter"),
+            pick: self.t("channel-picker-pick"),
+            no_match: self.t("channel-picker-no-match"),
         }
-        (choices, unrecorded_assigned)
     }
 
     /// How many rows of eight buttons `channels` channels need.
@@ -3799,10 +4039,13 @@ impl App {
         // The editor of a channel name sits over the canvas, over the name it edits.
         let signal: Element<'_, Message> = match &self.editing {
             Some(edit) => {
-                let placeholder = self.shell.text(
-                    &Key::from_static("channel-default"),
-                    &Args::new().uint("number", u64::from(edit.channel)),
-                );
+                let placeholder = match edit.channel {
+                    ChannelRef::Physical(number) => self.shell.text(
+                        &Key::from_static("channel-default"),
+                        &Args::new().uint("number", u64::from(number)),
+                    ),
+                    channel => self.shell.channel_name(channel),
+                };
                 let editor = text_input(&placeholder, &edit.text)
                     .id(NAME_EDITOR)
                     .size(13)
@@ -4146,13 +4389,10 @@ mod tests {
         }));
         let id = app.shell.state().decoders.instances[0].id;
         for (role, channel) in [("clock", 0_u8), ("data", 1)] {
-            let _ = app.update(Message::DecoderChannelPicked(
+            let _ = app.update(Message::PickerChoose(
                 id,
                 role.to_owned(),
-                Choice {
-                    value: Some(channel),
-                    label: String::new(),
-                },
+                Some(ChannelRef::Physical(channel)),
             ));
         }
         let _ = app.update(Message::Run(Command::EditConfig(ConfigEdit::Length(
@@ -4262,6 +4502,461 @@ mod tests {
             let pointer = pointer_for(app, sample);
             let _ = app.update(Message::Run(Command::FixPlacement { pointer }));
         }
+    }
+
+    /// The shown lanes of the plan from top to bottom: `C<channel>`, `D<instance>` or the identifier
+    /// of a virtual lane.
+    fn lane_names(app: &App) -> Vec<String> {
+        let plan = &app.plan;
+        plan.order()
+            .iter()
+            .map(|slot| match slot {
+                la_host::plan::LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
+                la_host::plan::LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
+                la_host::plan::LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+            })
+            .collect()
+    }
+
+    /// I2C on channels 0 and 1, the expander on it, and SPI with nothing assigned, all in the
+    /// decoders panel with the I2C and expander blocks folded: (app, i2c, expander, spi).
+    fn app_with_a_chain(name: &str) -> (App, u32, u32, u32) {
+        let mut app = app_with_capture(name);
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let add = |app: &mut App, decoder: &str| {
+            let _ = app.update(Message::AddDecoderPicked(Choice {
+                value: decoder.to_owned(),
+                label: String::new(),
+            }));
+            app.shell.state().decoders.instances.last().unwrap().id
+        };
+        let i2c = add(&mut app, "i2c");
+        let expander = add(&mut app, "pcf8574");
+        for (role, channel) in [("scl", 0_u8), ("sda", 1)] {
+            let _ = app.update(Message::PickerChoose(
+                i2c,
+                role.to_owned(),
+                Some(ChannelRef::Physical(channel)),
+            ));
+        }
+        let _ = app.update(Message::DecoderSourcePicked(
+            expander,
+            Choice {
+                value: Source::Instance(i2c),
+                label: String::new(),
+            },
+        ));
+        let spi = add(&mut app, "spi");
+        let _ = app.update(Message::DecoderToggled(i2c));
+        let _ = app.update(Message::DecoderToggled(expander));
+        (app, i2c, expander, spi)
+    }
+
+    /// Quickstart scenario 4 (spec 027, US5): the test bus decoder on 16 channels named `D0` to
+    /// `D15`. Its lines are chosen one by one, filled by names up to its maximum of 8, the last is
+    /// removed, and the bus is the same after saving and reopening.
+    #[test]
+    fn quickstart_4_a_bus_is_chosen_line_by_line_filled_by_names_and_kept_in_the_session() {
+        let _turn = render_turn();
+        let dir = std::env::temp_dir().join(format!("la-app-bus-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&dir)));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        for edit in [
+            ConfigEdit::Realtime(false),
+            ConfigEdit::Channels(la_devices::ChannelSet::from_u32(0xFFFF)),
+            ConfigEdit::SampleRate(1_000_000),
+            ConfigEdit::Length(50_000),
+            ConfigEdit::Seed(Some(3)),
+        ] {
+            let _ = app.update(Message::Run(Command::EditConfig(edit)));
+        }
+        let _ = app.update(Message::Run(Command::StartCapture));
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app.shell.state().activity != Activity::Idle {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the capture did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let _ = app.update(Message::AreaResized(1000.0));
+        for channel in 0..16_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: "test.bus_value".to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let lines = |app: &App| -> Vec<ChannelRef> {
+            let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+            (0..)
+                .map_while(|line| setup.channels.get(&format!("d{line}")).copied())
+                .collect()
+        };
+        let physical =
+            |count: u8| -> Vec<ChannelRef> { (0..count).map(ChannelRef::Physical).collect() };
+        let fill_names = app.t("decoder-bus-fill-names");
+        // One picker, for D0, and nothing to fill yet.
+        {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D0").is_ok());
+            assert!(ui.find("D1").is_err());
+            assert!(ui.find(fill_names.as_str()).is_err());
+        }
+        // Choosing D0 brings a picker for D1 and the fill buttons.
+        let _ = app.update(Message::PickerChoose(
+            id,
+            "d0".to_owned(),
+            Some(ChannelRef::Physical(0)),
+        ));
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D1").is_ok());
+            assert!(
+                ui.find(app.t("decoder-bus-fill-following").as_str())
+                    .is_ok()
+            );
+            let _ = ui.click(fill_names.as_str());
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::Run(Command::FillBus { .. }))),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        // Filled by names, up to the maximum of 8: no picker for a ninth line, nothing to fill.
+        assert_eq!(lines(&app), physical(8));
+        {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("D8").is_err());
+            assert!(ui.find(fill_names.as_str()).is_err());
+        }
+        // Removing the last line (the button by the last picker).
+        let _ = app.update(Message::Run(Command::SetDecoderChannel {
+            id,
+            role: "d7".to_owned(),
+            channel: None,
+        }));
+        assert_eq!(lines(&app), physical(7));
+        // Saved and reopened: the same seven lines, in order.
+        let path = dir.join("bus.lasession");
+        let _ = app.update(Message::Run(Command::SaveSessionAs(path.clone())));
+        while app.shell.operation_running() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the save did not end");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let reopened_dir = dir.join("reopened");
+        std::fs::create_dir_all(&reopened_dir).unwrap();
+        let mut app = App::with_shell(Shell::new(ShellConfig::for_tests(&reopened_dir)));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        let _ = app.update(Message::Run(Command::OpenSession(path)));
+        while app.shell.operation_running() || app.shell.state().capture.is_none() {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the session did not open");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let instances = &app.shell.state().decoders.instances;
+        assert_eq!(instances.len(), 1);
+        let setup = &instances[0].setup;
+        let reopened: Vec<ChannelRef> = (0..)
+            .map_while(|line| setup.channels.get(&format!("d{line}")).copied())
+            .collect();
+        assert_eq!(reopened, physical(7));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn picker_ui(app: &App) -> iced_test::Simulator<'_, Message> {
+        iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        )
+    }
+
+    #[test]
+    fn the_picker_groups_the_channels_filters_them_and_enter_picks_the_first() {
+        let _turn = render_turn();
+        let (mut app, i2c, expander, spi) = app_with_a_chain("picker-groups");
+        let pin = |channel| ChannelRef::Virtual {
+            instance: expander,
+            channel,
+        };
+        // The groups, in order: the constants, the channels, then the expander.
+        let rows = app.picker_rows(spi, "clk");
+        let mut groups: Vec<String> = Vec::new();
+        for row in rows.iter().filter(|r| !r.group.is_empty()) {
+            if groups.last() != Some(&row.group) {
+                groups.push(row.group.clone());
+            }
+        }
+        let expander_group = rows
+            .iter()
+            .find(|r| r.channel == Some(pin(0)))
+            .unwrap()
+            .group
+            .clone();
+        assert!(expander_group.contains("pcf8574_1"), "{expander_group}");
+        assert_eq!(
+            groups,
+            vec![
+                app.t("decoder-channel-group-constants"),
+                app.t("decoder-channel-group-physical"),
+                expander_group.clone(),
+            ]
+        );
+        // No cycle is offered: I2C is read by the expander, so it is not offered its pins.
+        assert!(
+            app.picker_rows(i2c, "scl")
+                .iter()
+                .all(|r| !matches!(r.channel, Some(ChannelRef::Virtual { .. })))
+        );
+        // Closed, a role with no channel says so; a click opens the list with its groups.
+        let unassigned = app.t("channel-picker-unassigned");
+        assert!(picker_ui(&app).find(unassigned.as_str()).is_ok());
+        let _ = app.update(Message::PickerOpen(spi, "clk".to_owned()));
+        assert!(
+            picker_ui(&app).find(expander_group.as_str()).is_ok(),
+            "the list is open"
+        );
+        // The filter: `p2` leaves the pins named P2.
+        let _ = app.update(Message::PickerFilter("p2".to_owned()));
+        {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find("pcf8574_1.P2").is_ok());
+            assert!(ui.find("pcf8574_1.P0").is_err());
+        }
+        // Enter takes the first row that matches, and closes the list.
+        let _ = app.update(Message::PickerSubmit);
+        let setup = &app.shell.state().decoders.instance(spi).unwrap().setup;
+        assert_eq!(setup.channels.get("clk"), Some(&pin(2)));
+        assert!(app.picker.is_none());
+        assert!(app.picker_filter.is_empty());
+        // Escape closes an open list without choosing.
+        let _ = app.update(Message::PickerOpen(spi, "mosi".to_owned()));
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            let _ = ui.tap_key(keyboard::Key::Named(keyboard::key::Named::Escape));
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages.iter().any(|m| matches!(m, Message::PickerClose)),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(app.picker.is_none());
+        let setup = &app.shell.state().decoders.instance(spi).unwrap().setup;
+        assert!(!setup.channels.contains_key("mosi"));
+    }
+
+    #[test]
+    fn a_channel_another_role_reads_is_dimmed_with_that_role_and_a_lane_can_be_picked() {
+        let _turn = render_turn();
+        let (mut app, _, expander, spi) = app_with_a_chain("picker-used");
+        let pin = |channel| ChannelRef::Virtual {
+            instance: expander,
+            channel,
+        };
+        let _ = app.update(Message::PickerChoose(spi, "clk".to_owned(), Some(pin(0))));
+        let rows = app.picker_rows(spi, "mosi");
+        let used = rows.iter().find(|r| r.channel == Some(pin(0))).unwrap();
+        assert!(used.dimmed);
+        let note = used.note.clone().unwrap();
+        let _ = app.update(Message::PickerOpen(spi, "mosi".to_owned()));
+        assert!(picker_ui(&app).find(note.as_str()).is_ok(), "{note}");
+        // The pick button: the list closes and the view waits for a lane.
+        let _ = app.update(Message::Run(Command::BeginChannelPick {
+            id: spi,
+            role: "mosi".to_owned(),
+        }));
+        assert!(app.picker.is_none());
+        let _ = app.update(Message::Tick(Instant::now()));
+        assert!(app.plan.picking);
+        // A click on the lane of channel 2 (sent by the view as PickLane) assigns it.
+        let slot = app
+            .plan
+            .order()
+            .into_iter()
+            .find(|slot| {
+                matches!(slot, la_host::plan::LaneSlot::Channel(n)
+                    if app.plan.channels[*n].channel == 2)
+            })
+            .unwrap();
+        let _ = app.update(Message::Run(Command::PickLane(slot)));
+        let setup = &app.shell.state().decoders.instance(spi).unwrap().setup;
+        assert_eq!(setup.channels.get("mosi"), Some(&ChannelRef::Physical(2)));
+        // Pick mode again, then Escape leaves it.
+        let _ = app.update(Message::Run(Command::BeginChannelPick {
+            id: spi,
+            role: "enable".to_owned(),
+        }));
+        assert_ne!(app.shell.state().pick, la_host::PickState::None);
+        let escape = keyboard::Key::Named(keyboard::key::Named::Escape);
+        let _ = app.update(Message::Key(keyboard::Event::KeyPressed {
+            key: escape.clone(),
+            modified_key: escape,
+            physical_key: keyboard::key::Physical::Code(keyboard::key::Code::Escape),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        }));
+        assert_eq!(app.shell.state().pick, la_host::PickState::None);
+    }
+
+    #[test]
+    fn the_expander_offers_the_generator_errors_on_the_virtual_device() {
+        let _turn = render_turn();
+        let (mut app, _, expander, spi) = app_with_a_chain("expander-generator");
+        assert!(
+            app.shell
+                .state()
+                .decoders
+                .catalogue
+                .iter()
+                .any(|c| c.id == "pcf8574" && c.has_generator)
+        );
+        // Only the expander's block is open.
+        let _ = app.update(Message::DecoderToggled(spi));
+        let _ = app.update(Message::DecoderToggled(expander));
+        let errors = app.t("decoder-generator-errors");
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            let _ = ui.click(errors.as_str());
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::DecoderGenerator(id, "errors", 1) if *id == expander
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let setup = &app.shell.state().decoders.instance(expander).unwrap().setup;
+        assert_eq!(setup.generator.get("errors"), Some(&1));
+        // With errors on, their rate can be set.
+        let rate = app.t("decoder-generator-rate");
+        assert!(picker_ui(&app).find(rate.as_str()).is_ok());
+        let _ = app.update(Message::DecoderRateText(expander, "3".to_owned()));
+        let setup = &app.shell.state().decoders.instance(expander).unwrap().setup;
+        assert_eq!(setup.generator.get("error_rate"), Some(&3));
+    }
+
+    #[test]
+    fn pressing_a_pin_in_the_decoder_menu_shows_its_lane_under_the_expander_and_pressing_it_again_removes_it()
+     {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-virtual-menu");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let add = |app: &mut App, decoder: &str| {
+            let _ = app.update(Message::AddDecoderPicked(Choice {
+                value: decoder.to_owned(),
+                label: String::new(),
+            }));
+            app.shell.state().decoders.instances.last().unwrap().id
+        };
+        let i2c = add(&mut app, "i2c");
+        let expander = add(&mut app, "pcf8574");
+        for (role, channel) in [("scl", 0_u8), ("sda", 1)] {
+            let _ = app.update(Message::PickerChoose(
+                i2c,
+                role.to_owned(),
+                Some(ChannelRef::Physical(channel)),
+            ));
+        }
+        let _ = app.update(Message::DecoderSourcePicked(
+            expander,
+            Choice {
+                value: Source::Instance(i2c),
+                label: String::new(),
+            },
+        ));
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app
+            .shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .any(|i| i.state != InstanceState::Finished)
+        {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(Instant::now() < deadline, "the decoders did not finish");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Only the expander publishes channels: one menu button, in its block.
+        let label = app.t("decoder-virtual-channels");
+        let size = iced::Size::new(1180.0, 720.0);
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click(label.as_str());
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::VirtualChannelsMenu(id) if *id == expander)),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        // The buttons of its pins: pressing P0 shows its lane right under the expander's lane.
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click("P0");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Run(Command::ShowVirtualChannel { id, channel: 0, shown: true })
+                    if *id == expander
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let names = lane_names(&app);
+        let under = names
+            .iter()
+            .position(|n| *n == format!("D{expander}"))
+            .map(|at| names.get(at + 1));
+        assert_eq!(under, Some(Some(&"pcf8574_1.P0".to_owned())), "{names:?}");
+        // Filled now; pressing it again removes the lane.
+        assert!(app.shell.virtual_channels(expander)[0].shown);
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        let _ = ui.click("P0");
+        let messages: Vec<Message> = ui.into_messages().collect();
+        assert!(
+            messages.iter().any(|m| matches!(
+                m,
+                Message::Run(Command::ShowVirtualChannel { shown: false, .. })
+            )),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(!lane_names(&app).iter().any(|n| n.contains(".P0")));
+        // A decoder that publishes nothing has no menu button.
+        let _ = app.update(Message::Run(Command::RemoveDecoder(expander)));
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(ui.find(label.as_str()).is_err());
     }
 
     fn app_with_capture(name: &str) -> App {
@@ -4616,8 +5311,11 @@ mod tests {
         }));
         for language in [la_i18n::Language::En, la_i18n::Language::Uk] {
             let _ = app.update(Message::Run(Command::SetLanguage(language)));
-            let _ = app.update(Message::EditChannelName(0, 40.0));
-            assert_eq!(app.editing.as_ref().map(|e| e.channel), Some(0));
+            let _ = app.update(Message::EditChannelName(ChannelRef::Physical(0), 40.0));
+            assert_eq!(
+                app.editing.as_ref().map(|e| e.channel),
+                Some(ChannelRef::Physical(0))
+            );
             let mut ui = iced_test::Simulator::with_size(
                 crate::fonts::settings(),
                 iced::Size::new(800.0, 560.0),
@@ -4766,6 +5464,119 @@ mod tests {
                 assert!(app.length_error.is_none(), "{language:?} {text}");
             }
         }
+    }
+
+    #[test]
+    fn a_role_can_read_a_pin_of_the_expander_and_the_decoder_runs() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("decoder-virtual-pick");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let add = |app: &mut App, decoder: &str| {
+            let _ = app.update(Message::AddDecoderPicked(Choice {
+                value: decoder.to_owned(),
+                label: String::new(),
+            }));
+            app.shell.state().decoders.instances.last().unwrap().id
+        };
+        let i2c = add(&mut app, "i2c");
+        let expander = add(&mut app, "pcf8574");
+        let spi = add(&mut app, "spi");
+        for (role, channel) in [("scl", 0_u8), ("sda", 1)] {
+            let _ = app.update(Message::PickerChoose(
+                i2c,
+                role.to_owned(),
+                Some(ChannelRef::Physical(channel)),
+            ));
+        }
+        let _ = app.update(Message::DecoderSourcePicked(
+            expander,
+            Choice {
+                value: Source::Instance(i2c),
+                label: String::new(),
+            },
+        ));
+        // The list of the clock role offers the pins of the expander, named by their identifier.
+        let pin = ChannelRef::Virtual {
+            instance: expander,
+            channel: 0,
+        };
+        let choices = app.picker_rows(spi, "clk");
+        let choice = choices
+            .iter()
+            .find(|c| c.channel == Some(pin))
+            .expect("P0 of the expander is offered")
+            .clone();
+        assert_eq!(choice.identifier, "pcf8574_1.P0");
+        let _ = app.update(Message::PickerChoose(spi, "clk".to_owned(), choice.channel));
+        assert_eq!(
+            app.shell
+                .state()
+                .decoders
+                .instance(spi)
+                .unwrap()
+                .setup
+                .channels
+                .get("clk"),
+            Some(&pin)
+        );
+        // SPI needs a data line too: P1.
+        let mosi = ChannelRef::Virtual {
+            instance: expander,
+            channel: 1,
+        };
+        let choices = app.picker_rows(spi, "mosi");
+        let data = choices
+            .into_iter()
+            .find(|c| c.channel == Some(mosi))
+            .unwrap();
+        let _ = app.update(Message::PickerChoose(spi, "mosi".to_owned(), data.channel));
+        // The three run, the reader of the pin after its source.
+        let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
+        while app
+            .shell
+            .state()
+            .decoders
+            .instances
+            .iter()
+            .any(|i| i.state != InstanceState::Finished)
+        {
+            let _ = app.update(Message::Tick(Instant::now()));
+            assert!(
+                Instant::now() < deadline,
+                "the decoders did not finish: {:?}",
+                app.shell.state().decoders.instances
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ran = app.shell.state().decoders.instance(spi).unwrap();
+        assert!(
+            ran.ready && !ran.incomplete && ran.fault.is_none(),
+            "{ran:?}"
+        );
+        assert_eq!(ran.covered, ran.length);
+        // The form selects the chosen pin: its list holds the assignment, by its identifier (the
+        // text a pick list draws is not found by the simulator, so the list is checked).
+        assert!(!app.unrecorded_assigned(spi, "clk"));
+        let choices = app.picker_rows(spi, "clk");
+        let selected = choices.iter().find(|c| c.channel == Some(pin)).unwrap();
+        assert_eq!(selected.identifier, "pcf8574_1.P0");
+        let _ = app.update(Message::DecoderToggled(i2c));
+        let _ = app.update(Message::DecoderToggled(expander));
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        let spi_name = &app
+            .shell
+            .state()
+            .decoders
+            .catalogue
+            .iter()
+            .find(|c| c.id == "spi")
+            .unwrap()
+            .name;
+        assert!(ui.find(spi_name.as_str()).is_ok());
     }
 
     #[test]
@@ -5490,7 +6301,7 @@ mod tests {
     fn the_name_editor_accepts_with_enter_and_cancels_with_escape() {
         let _turn = render_turn();
         let mut app = app_with_capture("legend-name");
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput("Clock".to_owned()));
         let _ = app.update(Message::ChannelNameAccept);
         assert!(app.editing.is_none());
@@ -5507,12 +6318,12 @@ mod tests {
         };
         assert_eq!(name(&app), "Clock");
         // Cancelling keeps the old name.
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput("Other".to_owned()));
         let _ = app.update(Message::ChannelNameCancel);
         assert_eq!(name(&app), "Clock");
         // An empty text gives back the default name (the host decides).
-        let _ = app.update(Message::EditChannelName(2, 40.0));
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(2), 40.0));
         let _ = app.update(Message::ChannelNameInput(String::new()));
         let _ = app.update(Message::ChannelNameAccept);
         assert_eq!(name(&app), "");
@@ -5526,13 +6337,10 @@ mod tests {
         }));
         let id = app.shell.state().decoders.instances[0].id;
         for (role, channel) in [("clock", 0_u8), ("data", 1)] {
-            let _ = app.update(Message::DecoderChannelPicked(
+            let _ = app.update(Message::PickerChoose(
                 id,
                 role.to_owned(),
-                Choice {
-                    value: Some(channel),
-                    label: String::new(),
-                },
+                Some(ChannelRef::Physical(channel)),
             ));
         }
         let deadline = Instant::now().checked_add(Duration::from_secs(30)).unwrap();
@@ -5581,13 +6389,13 @@ mod tests {
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-registered");
-        // The built-in decoders: the sample decoder, I2C, SPI, UART and Modbus RTU.
-        assert_eq!(app.shell.state().decoders.catalogue.len(), 5);
+        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU and PCF8574.
+        assert_eq!(app.shell.state().decoders.catalogue.len(), 6);
         app.shell
             .register_decoder(&ECHO, la_decoders::decoders::clocked_bits::create)
             .unwrap();
         let catalogue = &app.shell.state().decoders.catalogue;
-        assert_eq!(catalogue.len(), 6);
+        assert_eq!(catalogue.len(), 7);
         let echo = catalogue.iter().find(|c| c.id == "test.echo").unwrap();
         // The setup form is built from the descriptor: its signals and options.
         assert_eq!(echo.signals.len(), 2);
@@ -5670,7 +6478,7 @@ mod tests {
             .iter()
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
-        assert_eq!(names.len(), 5);
+        assert_eq!(names.len(), 6);
         assert!(names.iter().any(|(id, _)| id == "spi" || id == "uart"));
         for (id, _) in &names {
             let _ = app.update(Message::MenuToggled(menu));
@@ -6073,7 +6881,11 @@ mod tests {
         use std::time::Duration;
         let mut app = app_with_capture("dwell");
         let _ = app.update(Message::AreaResized(1000.0));
-        let lane = app.plan.channels.first().map(|c| c.channel);
+        let lane = app
+            .plan
+            .channels
+            .first()
+            .map(|c| la_decoders::ChannelRef::Physical(c.channel));
         let _ = app.update(Message::Run(Command::BeginPlacement(
             la_host::markers::Kind::Single,
         )));
@@ -6122,7 +6934,11 @@ mod tests {
         use std::time::Duration;
         let mut app = app_with_capture("dwell-stop");
         let _ = app.update(Message::AreaResized(1000.0));
-        let lane = app.plan.channels.first().map(|c| c.channel);
+        let lane = app
+            .plan
+            .channels
+            .first()
+            .map(|c| la_decoders::ChannelRef::Physical(c.channel));
         let _ = app.update(Message::Run(Command::BeginPlacement(
             la_host::markers::Kind::Single,
         )));
@@ -7253,51 +8069,38 @@ mod tests {
             label: String::new(),
         }));
         let id = app.shell.state().decoders.instances[0].id;
-        let numbers = |app: &App| -> Vec<Option<u8>> {
-            let instance = app.shell.state().decoders.instance(id).unwrap().clone();
-            app.channel_choices(&instance)
-                .0
+        // The "none" row and the physical channels (the clock is required: no "none").
+        fn physical(choices: &[crate::channel_picker::Row]) -> Vec<Option<u8>> {
+            choices
                 .iter()
-                .map(|c| c.value)
+                .filter_map(|c| match c.channel {
+                    None => Some(None),
+                    Some(ChannelRef::Physical(n)) => Some(Some(n)),
+                    Some(_) => None,
+                })
                 .collect()
-        };
-        assert_eq!(
-            numbers(&app),
-            vec![None, Some(0), Some(1), Some(2), Some(3)]
-        );
+        }
+        let numbers = |app: &App| -> Vec<Option<u8>> { physical(&app.picker_rows(id, "clock")) };
+        assert_eq!(numbers(&app), vec![Some(0), Some(1), Some(2), Some(3)]);
         // Channel 3 is assigned, then the next capture does not record it.
-        let _ = app.update(Message::DecoderChannelPicked(
+        let _ = app.update(Message::PickerChoose(
             id,
             "clock".to_owned(),
-            Choice {
-                value: Some(3),
-                label: String::new(),
-            },
+            Some(ChannelRef::Physical(3)),
         ));
         capture(&mut app, 0b0111);
-        let instance = app.shell.state().decoders.instance(id).unwrap().clone();
-        let (choices, unrecorded) = app.channel_choices(&instance);
-        assert!(unrecorded);
+        let choices = app.picker_rows(id, "clock");
+        assert!(app.unrecorded_assigned(id, "clock"));
         assert_eq!(
-            choices.iter().map(|c| c.value).collect::<Vec<_>>(),
-            vec![None, Some(0), Some(1), Some(2), Some(3)],
+            physical(&choices),
+            vec![Some(0), Some(1), Some(2), Some(3)],
             "the assigned channel stays"
         );
-        assert!(
-            choices[4].label.contains("not recorded"),
-            "{}",
-            choices[4].label
-        );
+        let last = choices.last().unwrap();
+        assert!(last.name.contains("not recorded"), "{}", last.name);
         // Unassigned, it is no longer offered.
-        let _ = app.update(Message::DecoderChannelPicked(
-            id,
-            "clock".to_owned(),
-            Choice {
-                value: None,
-                label: String::new(),
-            },
-        ));
-        assert_eq!(numbers(&app), vec![None, Some(0), Some(1), Some(2)]);
+        let _ = app.update(Message::PickerChoose(id, "clock".to_owned(), None));
+        assert_eq!(numbers(&app), vec![Some(0), Some(1), Some(2)]);
     }
 
     #[test]

@@ -128,6 +128,10 @@ fn layout_tag() -> Option<SectionTag> {
     SectionTag::new(crate::layout_section::TAG).ok()
 }
 
+fn vlan_tag() -> Option<SectionTag> {
+    SectionTag::new(crate::vlan_section::TAG).ok()
+}
+
 fn view_tag() -> Option<SectionTag> {
     SectionTag::new(view_section::TAG).ok()
 }
@@ -175,6 +179,18 @@ pub(crate) fn session_data(shell: &Shell, state: &State) -> Result<SessionData, 
         crate::layout_section::encode(&state.presentation),
         layout_tag(),
     ) {
+        if !state.session_extras.iter().any(|s| s.tag == tag) {
+            data = data.with_section(Section {
+                tag,
+                critical: false,
+                payload,
+            })?;
+        }
+    }
+    // The shown virtual lanes: a newer VLAN section of the opened file is kept as it is.
+    if let (Some(payload), Some(tag)) =
+        (crate::vlan_section::encode(&state.presentation), vlan_tag())
+    {
         if !state.session_extras.iter().any(|s| s.tag == tag) {
             data = data.with_section(Section {
                 tag,
@@ -424,6 +440,7 @@ impl Shell {
         let deco_tag = SectionTag::new(crate::decoder_sessions::DECO_TAG).ok();
         let dann_tag = SectionTag::new(crate::decoder_sessions::DANN_TAG).ok();
         let mut deco_section: Option<&Section> = None;
+        let mut vlan_section: Option<&Section> = None;
         let mut dann_section: Option<&Section> = None;
         let layout = layout_tag();
         let mut heights: Vec<(u8, u16)> = Vec::new();
@@ -464,6 +481,10 @@ impl Shell {
                 dann_section = Some(section);
                 continue;
             }
+            if Some(&section.tag) == vlan_tag().as_ref() {
+                vlan_section = Some(section);
+                continue;
+            }
             if Some(&section.tag) != view_tag().as_ref() {
                 extras.push(section.clone());
                 continue;
@@ -499,6 +520,24 @@ impl Shell {
         for (channel, height) in heights {
             presentation.set_height(channel, height);
         }
+        // Names an earlier version allowed and this one does not are cleared, with one warning.
+        let cleared = crate::channels::clear_invalid_names(&mut presentation, &|index| {
+            self.localizer().message(
+                &la_i18n::Key::from_static("channel-default"),
+                &la_i18n::Args::new().uint("number", u64::from(index)),
+            )
+        });
+        if !cleared.is_empty() {
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-channel-names-cleared",
+                    text: Some(cleared.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            notices = true;
+        }
         let limits = window_limits(bounds.length, state.view_size.pixels);
         state.decoders.reset();
         state.capture = Some(view);
@@ -514,7 +553,7 @@ impl Shell {
         state.placement = None;
         state.snap_zoom = None;
         state.drag = None;
-        let (decoder_extras, decoder_notices) =
+        let (decoder_extras, decoder_notices, decoders_dropped) =
             self.apply_decoder_sections(state, deco_section, dann_section, bounds);
         // The heights of the lanes of the instances that were restored.
         for (instance, height) in decoder_heights {
@@ -524,6 +563,11 @@ impl Shell {
         }
         extras.extend(decoder_extras);
         notices |= decoder_notices;
+        // The shown virtual lanes, read against the instances DECO restored; with the decoders of
+        // an earlier version they go too, without a warning of their own.
+        if let Some(section) = vlan_section.filter(|_| !decoders_dropped) {
+            notices |= self.apply_vlan_section(state, section, &mut extras);
+        }
         state.session_extras = extras;
         match window {
             Some((start, length)) => {
@@ -554,6 +598,67 @@ impl Shell {
             changes.insert(self.add_recent(state, path));
         }
         changes
+    }
+
+    /// Restores the virtual lanes of a `VLAN` section: the lanes of instances and channels that
+    /// exist. Whether a notice was added.
+    fn apply_vlan_section(
+        &self,
+        state: &mut State,
+        section: &Section,
+        extras: &mut Vec<Section>,
+    ) -> bool {
+        match crate::vlan_section::decode(&section.payload) {
+            Ok(crate::vlan_section::Decoded::Lanes(lanes)) => {
+                let total = lanes.len();
+                let kept: Vec<_> = lanes
+                    .into_iter()
+                    .filter(|lane| {
+                        let la_decoders::ChannelRef::Virtual { instance, channel } = lane.channel
+                        else {
+                            return false;
+                        };
+                        state
+                            .decoders
+                            .instance(instance)
+                            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+                            .is_some_and(|d| usize::from(channel) < d.virtual_channels.len())
+                    })
+                    .collect();
+                let dropped = total.saturating_sub(kept.len());
+                state.presentation.virtual_lanes = kept;
+                if dropped == 0 {
+                    return false;
+                }
+                state.notices.add(
+                    Severity::Warning,
+                    NoticeContent::Info {
+                        key: "notice-virtual-lanes-dropped",
+                        text: Some(dropped.to_string()),
+                    },
+                    crate::shell::now_seconds(),
+                );
+                true
+            }
+            Ok(crate::vlan_section::Decoded::Newer) => {
+                // Kept untouched; the capture shows without its virtual lanes.
+                extras.push(section.clone());
+                state.notices.add(
+                    Severity::Info,
+                    NoticeContent::Info {
+                        key: "notice-virtual-lanes-newer",
+                        text: None,
+                    },
+                    crate::shell::now_seconds(),
+                );
+                true
+            }
+            Err(e) => {
+                // The invalid section is dropped: it is not written back.
+                report_into(state, Severity::Warning, &e);
+                true
+            }
+        }
     }
 
     /// Takes a file out of the list of recent files (the file itself stays); `None` when it is

@@ -9,6 +9,7 @@
     clippy::panic
 )]
 
+use la_decoders::ChannelRef;
 use la_decoders::model::{
     Annotation, Bounds, COLOURS, Item, Kind, MAX_ARG_BYTES, MAX_ARGS, MAX_PAYLOAD_BYTES,
     MAX_TEXT_BYTES, Payload, Refusal, Shape, Style, Target, Text,
@@ -68,7 +69,11 @@ fn a_valid_annotation_of_every_kind_is_accepted() {
         assert_eq!(plain(kind).validate(&BOUNDS), Ok(()), "{kind:?}");
     }
     // Overlays on every existing channel, and on the lane.
-    for target in [Target::Lane, Target::Channel(0), Target::Channel(3)] {
+    for target in [
+        Target::Lane,
+        Target::Channel(ChannelRef::Physical(0)),
+        Target::Channel(ChannelRef::Physical(3)),
+    ] {
         let a = annotation(Kind::Point { at: 5 }, target, Text::Literal("t".into()));
         assert_eq!(a.validate(&BOUNDS), Ok(()), "{target:?}");
     }
@@ -141,13 +146,13 @@ fn a_range_may_not_end_before_it_starts() {
 fn an_overlay_must_target_an_existing_channel() {
     let a = annotation(
         Kind::Point { at: 1 },
-        Target::Channel(4),
+        Target::Channel(ChannelRef::Physical(4)),
         Text::Literal("t".into()),
     );
     assert_eq!(a.validate(&BOUNDS), Err(Refusal::Target));
     let a = annotation(
         Kind::Point { at: 1 },
-        Target::Channel(255),
+        Target::Channel(ChannelRef::Physical(255)),
         Text::Literal("t".into()),
     );
     assert_eq!(a.validate(&BOUNDS), Err(Refusal::Target));

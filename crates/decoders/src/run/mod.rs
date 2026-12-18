@@ -3,6 +3,7 @@
 
 mod job;
 mod sink;
+mod sources;
 mod worker;
 
 pub use job::{
@@ -10,6 +11,7 @@ pub use job::{
     run_pass,
 };
 pub use sink::{Limit, Refused, Results, Sink};
+pub use sources::DerivedSource;
 pub use worker::{
     Deadlines, Ended, Job, JobEnd, JobSpec, MAX_STUCK_WORKERS, Overdue, Progress, stuck_workers,
 };

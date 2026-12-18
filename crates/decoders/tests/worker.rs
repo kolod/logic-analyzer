@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::{Lcg, Part, capture_from_parts};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::clocked_bits::{DESCRIPTOR, ID};
 use la_decoders::input::{Chunk, SignalReader};
 use la_decoders::registry::Registry;
@@ -22,8 +23,12 @@ use la_decoders::store::{Budget, Limits};
 
 fn setup() -> Setup {
     let mut setup = Setup::new(1, ID);
-    setup.channels.insert("clock".into(), 0);
-    setup.channels.insert("data".into(), 1);
+    setup
+        .channels
+        .insert("clock".into(), ChannelRef::Physical(0));
+    setup
+        .channels
+        .insert("data".into(), ChannelRef::Physical(1));
     setup
 }
 
@@ -58,6 +63,8 @@ fn spec(run: Box<dyn Run>, capture: &la_storage::Capture, chunk: ChunkLimits) ->
         deadlines: la_decoders::run::Deadlines::default(),
         output: la_decoders::stack::ItemStream::new(),
         inputs: Vec::new(),
+        channel_sources: Vec::new(),
+        channel_output: None,
     }
 }
 

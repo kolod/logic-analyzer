@@ -38,8 +38,19 @@ pub const UNKNOWN_DECODER: &str = "decoder.unknown_decoder";
 /// Some saved options of a decoder were not understood and were skipped.
 pub const OPTIONS_SKIPPED: &str = "decoder.options_skipped";
 
+/// A virtual channel names an instance that does not exist or a channel it does not publish.
+pub const VIRTUAL_CHANNEL_UNKNOWN: &str = "decoder.virtual_channel_unknown";
+/// A bus has fewer lines than it needs, more than it can have, or a gap.
+pub const BUS_SIZE: &str = "decoder.bus_size";
+/// An instance whose channels a decoder reads ended cut or failed: the results end there.
+pub const SOURCE_INCOMPLETE: &str = "decoder.source_incomplete";
+/// The instance whose channels a role read was removed: the role is unassigned.
+pub const SOURCE_REMOVED: &str = "decoder.source_removed";
+/// In pick mode, a lane that does not show a channel (a decoder's lane) was clicked.
+pub const PICK_NOT_A_CHANNEL: &str = "decoder.pick_not_a_channel";
+
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 15] = [
+pub const ALL_CODES: [&str; 20] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -55,6 +66,11 @@ pub const ALL_CODES: [&str; 15] = [
     SECTION_INVALID,
     UNKNOWN_DECODER,
     OPTIONS_SKIPPED,
+    VIRTUAL_CHANNEL_UNKNOWN,
+    BUS_SIZE,
+    SOURCE_INCOMPLETE,
+    SOURCE_REMOVED,
+    PICK_NOT_A_CHANNEL,
 ];
 
 macro_rules! constructor {
@@ -168,7 +184,7 @@ mod tests {
         assert!(codes.iter().all(|c| c.starts_with("decoder.")));
         codes.sort_unstable();
         codes.dedup();
-        assert_eq!(codes.len(), 15);
+        assert_eq!(codes.len(), ALL_CODES.len());
     }
 
     #[test]
@@ -181,3 +197,33 @@ mod tests {
         assert_eq!(options_skipped("x").code(), OPTIONS_SKIPPED);
     }
 }
+constructor!(
+    /// A virtual channel that does not exist was chosen.
+    virtual_channel_unknown,
+    InvalidInput,
+    VIRTUAL_CHANNEL_UNKNOWN
+);
+constructor!(
+    /// A bus has a wrong number of lines or a gap.
+    bus_size,
+    InvalidInput,
+    BUS_SIZE
+);
+constructor!(
+    /// A source of virtual channels ended before the capture did.
+    source_incomplete,
+    Resource,
+    SOURCE_INCOMPLETE
+);
+constructor!(
+    /// The instance whose channels a role read was removed.
+    source_removed,
+    InvalidInput,
+    SOURCE_REMOVED
+);
+constructor!(
+    /// In pick mode, a lane that does not show a channel was clicked.
+    pick_not_a_channel,
+    InvalidInput,
+    PICK_NOT_A_CHANNEL
+);

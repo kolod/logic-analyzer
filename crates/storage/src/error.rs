@@ -38,6 +38,8 @@ pub const INVALID_GAP: &str = "storage.invalid_gap";
 pub const INVALID_RESTORE: &str = "storage.invalid_restore";
 /// A state that cannot be reached from external input; indicates a bug.
 pub const INTERNAL: &str = "storage.internal";
+/// A decoder wrote a derived channel at a position before its last write or transition.
+pub const DERIVED_OUT_OF_ORDER: &str = "storage.derived_out_of_order";
 /// A long operation (a crop) was cancelled by the user.
 pub const CANCELLED: &str = "storage.cancelled";
 
@@ -50,6 +52,14 @@ pub(crate) fn cancelled() -> Error {
         ErrorKind::Cancelled,
         CANCELLED,
         "the operation was cancelled",
+    )
+}
+
+pub(crate) fn derived_out_of_order(position: u64, last: u64) -> Error {
+    Error::new(
+        ErrorKind::InvalidInput,
+        DERIVED_OUT_OF_ORDER,
+        format!("a derived channel was written at {position}, before {last}"),
     )
 }
 

@@ -11,6 +11,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{Lcg, TempDir, finished_shell, wait_operation};
@@ -68,7 +69,7 @@ fn two_decoders(dir: &TempDir) -> (Shell, Vec<u32>) {
                 Command::SetDecoderChannel {
                     id,
                     role: role.into(),
-                    channel: Some(channel),
+                    channel: Some(ChannelRef::Physical(channel)),
                 },
             );
         }
@@ -86,6 +87,7 @@ fn lanes(shell: &Shell) -> Vec<String> {
         .map(|slot| match slot {
             LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
             LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
+            LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
         })
         .collect()
 }

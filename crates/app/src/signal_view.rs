@@ -15,9 +15,10 @@ use iced::alignment::Vertical;
 use iced::mouse;
 use iced::widget::canvas::{self, Cache, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
+use la_decoders::ChannelRef;
 use la_host::markers::{End, Kind, Placement, Pointer, Resolved};
 use la_host::plan::{ChannelPlan, FramePlan, FrameState, LanePlan, LaneSlot, PlanShape, Segment};
-use la_host::presentation::{Colour, PALETTE_SIZE};
+use la_host::presentation::{Colour, LaneEdit, PALETTE_SIZE};
 use la_host::sample_marks::{DOT_DIAMETER, SIGNAL_WIDTH, SampleMark, sample_marks};
 use la_host::{Command, EdgeDirection, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
@@ -239,6 +240,25 @@ fn next_colour(colour: Colour) -> Colour {
     }
 }
 
+/// A lane that carries one signal: a channel of the capture or a virtual channel.
+struct SignalLane<'p> {
+    channel: ChannelRef,
+    colour: Colour,
+    segments: &'p [Segment],
+    /// The main text of its legend.
+    name: String,
+    /// The small text under the name: the input of the analyzer, or the identifier of a virtual
+    /// channel.
+    number: String,
+    edge_before: bool,
+    edge_after: bool,
+    /// What decoder instances draw on top of a virtual channel (those on a channel of the capture
+    /// are in the plan's overlays).
+    overlays: &'p [(u32, la_decoders::lanes::Plan)],
+    /// The index of the channel in the plan, for its sample marks; none for a virtual channel.
+    marks: Option<usize>,
+}
+
 impl SignalView<'_> {
     /// The shown lanes from top to bottom: the channels and the decoder lanes, as the plan orders them.
     fn order(&self) -> Vec<LaneSlot> {
@@ -249,7 +269,7 @@ impl SignalView<'_> {
     fn channel_at(&self, lane: usize) -> Option<&ChannelPlan> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n),
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) => None,
         }
     }
 
@@ -257,7 +277,42 @@ impl SignalView<'_> {
     fn decoder_at(&self, lane: usize) -> Option<&LanePlan> {
         match self.order().get(lane)? {
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n),
-            LaneSlot::Channel(_) => None,
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) => None,
+        }
+    }
+
+    /// The signal in lane `lane`, if that lane carries one.
+    fn signal_at(&self, lane: usize) -> Option<SignalLane<'_>> {
+        match self.order().get(lane)? {
+            LaneSlot::Channel(n) => {
+                let channel = self.plan.channels.get(*n)?;
+                Some(SignalLane {
+                    channel: ChannelRef::Physical(channel.channel),
+                    colour: channel.colour,
+                    segments: &channel.segments,
+                    name: self.channel_label(lane),
+                    number: physical_label(channel.channel),
+                    edge_before: channel.edge_before,
+                    edge_after: channel.edge_after,
+                    overlays: &[],
+                    marks: Some(*n),
+                })
+            }
+            LaneSlot::Virtual(n) => {
+                let lane = self.plan.virtual_lanes.get(*n)?;
+                Some(SignalLane {
+                    channel: lane.channel,
+                    colour: lane.colour,
+                    segments: &lane.segments,
+                    name: lane.name.clone(),
+                    number: lane.identifier.clone(),
+                    edge_before: lane.edge_before,
+                    edge_after: lane.edge_after,
+                    overlays: &lane.overlays,
+                    marks: None,
+                })
+            }
+            LaneSlot::Decoder(_) => None,
         }
     }
 
@@ -277,6 +332,7 @@ impl SignalView<'_> {
                         *place = lane;
                     }
                 }
+                LaneSlot::Virtual(_) => {}
             }
         }
         (channels, decoders)
@@ -314,6 +370,10 @@ impl SignalView<'_> {
                         decoder_view::fitting_height(usize::from(l.rows))
                     },
                 }),
+                LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| LaneSpec {
+                    kind: LaneKind::Channel,
+                    height: l.height,
+                }),
             })
             .collect()
     }
@@ -322,27 +382,25 @@ impl SignalView<'_> {
         Layout::new(&self.specs(), height, scroll)
     }
 
-    /// The button that scrolls to an edge under the pointer: the lane of the channel, the side and
-    /// where it is drawn. It exists only inside the waveform area of a channel lane, near the end
-    /// where the plan says an edge lies beyond the window.
+    /// The button that scrolls to an edge under the pointer: the channel of the lane, the side and
+    /// where it is drawn. It exists only inside the waveform area of a signal lane (a channel or a
+    /// virtual channel), near the end where the plan says an edge lies beyond the window.
     fn edge_button(
         &self,
         position: Point,
         width: f32,
         layout: &Layout,
-    ) -> Option<(usize, EdgeDirection, Rectangle)> {
+    ) -> Option<(ChannelRef, EdgeDirection, Rectangle)> {
         if self.plan.state != FrameState::Ok || position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
-        let (lane_of_channel, _) = self.lane_maps();
-        let index = (0..self.plan.channels.len()).find(|i| {
-            lane_of_channel
-                .get(*i)
-                .and_then(|l| layout.lane(*l))
+        let index = (0..layout.count()).find(|i| {
+            layout
+                .lane(*i)
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
-        let lane = layout.lane(*lane_of_channel.get(index)?)?;
-        let channel = self.plan.channels.get(index)?;
+        let lane = layout.lane(index)?;
+        let channel = self.signal_at(index)?;
         let top = lane.top + (lane.height - EDGE_BUTTON) / 2.0;
         let (direction, left) = if channel.edge_after && position.x >= width - EDGE_ZONE {
             (EdgeDirection::Next, width - EDGE_ZONE)
@@ -352,7 +410,7 @@ impl SignalView<'_> {
             return None;
         };
         Some((
-            index,
+            channel.channel,
             direction,
             Rectangle::new(Point::new(left, top), Size::new(EDGE_BUTTON, EDGE_BUTTON)),
         ))
@@ -372,7 +430,7 @@ impl SignalView<'_> {
 
     /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
     /// over a decoder lane or outside the lanes.
-    fn lane_under(&self, position: Point, layout: &Layout) -> Option<u8> {
+    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
         if position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -381,7 +439,15 @@ impl SignalView<'_> {
                 .lane(*i)
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
-        self.channel_at(lane).map(|c| c.channel)
+        match self.order().get(lane)? {
+            LaneSlot::Channel(n) => self
+                .plan
+                .channels
+                .get(*n)
+                .map(|c| la_decoders::ChannelRef::Physical(c.channel)),
+            LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.channel),
+            LaneSlot::Decoder(_) => None,
+        }
     }
 
     /// The pointer as the host takes it: pixels of the plan from the left of the signal area, and
@@ -552,18 +618,26 @@ impl SignalView<'_> {
             Vec::new()
         };
 
-        // Lanes of the channels.
-        for (n, channel) in plan.channels.iter().enumerate() {
-            let index = lane_of_channel.get(n).copied().unwrap_or(n);
+        let look = Look {
+            variant: self.variant,
+            localizer: self.localizer,
+            theme,
+        };
+        // Lanes of the signals: the channels and the virtual channels, drawn alike; what is not
+        // known of a virtual channel is a gap of its segments.
+        for index in 0..layout.count() {
             let top = lane_top(index);
             let lane = lane_height(index);
             if top + lane < AXIS_HEIGHT || top > size.height {
                 continue;
             }
-            let colour = self.variant.channel(channel.colour);
+            let Some(signal) = self.signal_at(index) else {
+                continue;
+            };
+            let colour = self.variant.channel(signal.colour);
             // The colour bar, which a click steps through the palette.
-            frame.fill_rectangle(Point::new(0.0, top), Size::new(BAR_WIDTH, lane), colour);
-            self.draw_legend_text(frame, top, lane, index, colour);
+            draw_colour_bar(frame, top, lane, colour, signal.marks.is_none());
+            self.draw_legend_text(frame, top, lane, &signal, colour);
             frame.stroke(
                 &Path::line(
                     Point::new(0.0, top + lane),
@@ -571,10 +645,10 @@ impl SignalView<'_> {
                 ),
                 Stroke::default().with_color(hairline).with_width(1.0),
             );
-            self.draw_bands(frame, &channel.segments, top, lane, scale, colour);
+            self.draw_bands(frame, signal.segments, top, lane, scale, colour);
             frame.stroke(
                 &waveform(
-                    &channel.segments,
+                    signal.segments,
                     scale,
                     top + WAVE_MARGIN,
                     top + lane - WAVE_MARGIN,
@@ -584,19 +658,28 @@ impl SignalView<'_> {
                     .with_width(SIGNAL_WIDTH),
             );
             for (centre, radius) in mark_circles(
-                marks.get(n).map_or(&[], Vec::as_slice),
+                signal
+                    .marks
+                    .and_then(|n| marks.get(n))
+                    .map_or(&[], Vec::as_slice),
                 scale,
                 top + WAVE_MARGIN,
                 top + lane - WAVE_MARGIN,
             ) {
                 frame.fill(&Path::circle(centre, radius), colour);
             }
+            for (_, overlay) in signal.overlays {
+                decoder_view::draw_overlay(
+                    frame,
+                    overlay,
+                    top + lane / 2.0,
+                    Some(colour),
+                    area_width,
+                    scale,
+                    &look,
+                );
+            }
         }
-        let look = Look {
-            variant: self.variant,
-            localizer: self.localizer,
-            theme,
-        };
         // The lanes of the decoders come after the channels.
         for index in 0..plan.lanes.len() {
             let at = lane_of_decoder.get(index).copied().unwrap_or(index);
@@ -803,6 +886,27 @@ fn name_centre(top: f32, height: f32) -> f32 {
     }
 }
 
+/// The colour bar at the left of a signal lane. The bar of a virtual channel is its mark: an
+/// outline with a light fill instead of a solid bar.
+fn draw_colour_bar(frame: &mut Frame, top: f32, height: f32, colour: Color, is_virtual: bool) {
+    if !is_virtual {
+        frame.fill_rectangle(Point::new(0.0, top), Size::new(BAR_WIDTH, height), colour);
+        return;
+    }
+    frame.fill_rectangle(
+        Point::new(0.0, top),
+        Size::new(BAR_WIDTH, height),
+        Color { a: 0.3, ..colour },
+    );
+    frame.stroke(
+        &Path::rectangle(
+            Point::new(1.0, top + 1.0),
+            Size::new(BAR_WIDTH - 2.0, (height - 2.0).max(0.0)),
+        ),
+        Stroke::default().with_color(colour).with_width(2.0),
+    );
+}
+
 /// The label of the channel of the analyzer a lane shows: `D` and the number, as the digital
 /// inputs are marked on the devices. It is a mark, not a word, so it is not translated.
 fn physical_label(channel: u8) -> String {
@@ -980,6 +1084,15 @@ impl canvas::Program<Message> for SignalView<'_> {
                     return Some(canvas::Action::publish(Message::ChannelNameAccept).and_capture());
                 }
                 let layout = self.layout(bounds.height, state.scroll);
+                if self.plan.picking {
+                    // Pick mode: the lane under the pointer gives its channel; outside the lanes
+                    // the mode ends.
+                    let command = layout
+                        .lane_at(position.y)
+                        .and_then(|lane| self.order().get(lane).copied())
+                        .map_or(Command::CancelChannelPick, Command::PickLane);
+                    return Some(canvas::Action::publish(Message::Run(command)).and_capture());
+                }
                 if position.x < GUTTER {
                     let LegendHit { lane, zone } = layout.zone_at(position.x, position.y)?;
                     if zone == Zone::Border {
@@ -1011,14 +1124,13 @@ impl canvas::Program<Message> for SignalView<'_> {
                     return Some(canvas::Action::capture());
                 }
                 // A click on the edge button scrolls to the edge and does nothing else.
-                if let Some((index, direction, rectangle)) =
+                if let Some((channel, direction, rectangle)) =
                     self.edge_button(position, bounds.width, &layout)
                     && rectangle.contains(position)
                 {
-                    let channel = self.plan.channels.get(index)?;
                     return Some(
                         canvas::Action::publish(Message::Run(Command::ScrollToEdge {
-                            channel: channel.channel,
+                            channel,
                             direction,
                         }))
                         .and_capture(),
@@ -1207,15 +1319,21 @@ impl canvas::Program<Message> for SignalView<'_> {
                     (Some(Drag::Resize { .. }), _) => Some(canvas::Action::capture()),
                     (None, Some(press)) => {
                         // A click on the legend of a decoder lane does nothing (it can be dragged).
-                        let channel = self.channel_at(press.lane)?;
+                        let signal = self.signal_at(press.lane)?;
                         match press.zone {
-                            Zone::Bar => Some(
-                                canvas::Action::publish(Message::Run(Command::SetChannelColour {
-                                    channel: channel.channel,
-                                    colour: next_colour(channel.colour),
-                                }))
-                                .and_capture(),
-                            ),
+                            Zone::Bar => {
+                                let colour = next_colour(signal.colour);
+                                let command = match signal.channel {
+                                    ChannelRef::Physical(channel) => {
+                                        Command::SetChannelColour { channel, colour }
+                                    }
+                                    channel => Command::EditVirtualLane {
+                                        channel,
+                                        edit: LaneEdit::Colour(colour),
+                                    },
+                                };
+                                Some(canvas::Action::publish(Message::Run(command)).and_capture())
+                            }
                             Zone::Name => {
                                 // The editor opens over the name: its top, for the app to place.
                                 let top = layout.lane(press.lane).map_or(AXIS_HEIGHT, |l| {
@@ -1223,7 +1341,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                                 });
                                 Some(
                                     canvas::Action::publish(Message::EditChannelName(
-                                        channel.channel,
+                                        signal.channel,
                                         top,
                                     ))
                                     .and_capture(),
@@ -1289,6 +1407,11 @@ impl canvas::Program<Message> for SignalView<'_> {
             self.draw_hover(&mut overlay, size, position, theme, state.scroll);
         }
         self.draw_lane_drag(&mut overlay, size, theme, state);
+        if self.plan.picking
+            && let Some(position) = cursor.position_in(bounds)
+        {
+            self.draw_pick_highlight(&mut overlay, size, theme, state.scroll, position.y);
+        }
         if state.drag.is_none()
             && state.drag_from.is_none()
             && let Some(position) = cursor.position_in(bounds)
@@ -1361,6 +1484,13 @@ impl canvas::Program<Message> for SignalView<'_> {
             return mouse::Interaction::default();
         };
         let layout = self.layout(bounds.height, state.scroll);
+        if self.plan.picking {
+            return if layout.lane_at(position.y).is_some() {
+                mouse::Interaction::Crosshair
+            } else {
+                mouse::Interaction::default()
+            };
+        }
         if position.x < GUTTER {
             return match layout.zone_at(position.x, position.y).map(|h| h.zone) {
                 Some(Zone::Border) => mouse::Interaction::ResizingVertically,
@@ -1379,6 +1509,31 @@ impl canvas::Program<Message> for SignalView<'_> {
 }
 
 impl SignalView<'_> {
+    /// In pick mode: the lane under the pointer, outlined and lightly filled in the accent colour.
+    fn draw_pick_highlight(
+        &self,
+        frame: &mut Frame,
+        size: Size,
+        theme: &Theme,
+        scroll: f32,
+        y: f32,
+    ) {
+        let layout = self.layout(size.height, scroll);
+        let Some(lane) = layout.lane_at(y).and_then(|index| layout.lane(index)) else {
+            return;
+        };
+        let accent = theme.palette().primary;
+        let rectangle = Path::rectangle(
+            Point::new(1.0, lane.top + 1.0),
+            Size::new((size.width - 2.0).max(0.0), (lane.height - 2.0).max(0.0)),
+        );
+        frame.fill(&rectangle, accent.scale_alpha(0.12));
+        frame.stroke(
+            &rectangle,
+            Stroke::default().with_color(accent).with_width(2.0),
+        );
+    }
+
     /// The rounded square with an arrow that scrolls to the next edge on its side.
     fn draw_edge_button(
         &self,
@@ -1426,25 +1581,28 @@ impl SignalView<'_> {
     }
 
     /// The text of a lane in the legend: the name the user gave, as the main text, and under it the
-    /// number of the channel of the analyzer, so that the wire is never lost when the lanes are
-    /// moved. A lane too low for two lines shows the number small at the right edge instead.
+    /// number of the channel of the analyzer (or the identifier of a virtual channel with its
+    /// "virtual" mark), so that the wire is never lost when the lanes are moved. A lane too low for
+    /// two lines shows the number small at the right edge instead.
     fn draw_legend_text(
         &self,
         frame: &mut Frame,
         top: f32,
         height: f32,
-        index: usize,
+        signal: &SignalLane<'_>,
         colour: Color,
     ) {
-        let number = self
-            .channel_at(index)
-            .map(|c| physical_label(c.channel))
-            .unwrap_or_default();
         let left = BAR_WIDTH + 6.0;
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
+        let number = if two_lines || signal.marks.is_some() {
+            fit(&signal.number, 16)
+        } else {
+            // One line: the identifier does not fit beside the name, so only the mark.
+            message(self.localizer, "lane-virtual")
+        };
         frame.fill_text(Text {
-            content: fit(&self.channel_label(index), if two_lines { 13 } else { 9 }),
+            content: fit(&signal.name, if two_lines { 13 } else { 9 }),
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -1498,7 +1656,7 @@ impl SignalView<'_> {
         let lane = plan
             .channels
             .iter()
-            .position(|c| c.channel == snapped.channel)
+            .position(|c| la_decoders::ChannelRef::Physical(c.channel) == snapped.channel)
             .and_then(|index| lane_of_channel.get(index))
             .and_then(|index| layout.lane(*index));
         let Some(lane) = lane else {
@@ -1581,11 +1739,11 @@ impl SignalView<'_> {
         let Some(lane) = layout.lane(from) else {
             return;
         };
-        let Some(channel) = self.channel_at(from) else {
+        let Some(signal) = self.signal_at(from) else {
             self.draw_decoder_lane_drag(frame, size, theme, from, y, &layout);
             return;
         };
-        let colour = self.variant.channel(channel.colour);
+        let colour = self.variant.channel(signal.colour);
         // The lifted lane follows the pointer, kept inside the lanes' area.
         let top = (y - lane.height / 2.0)
             .clamp(AXIS_HEIGHT, (size.height - lane.height).max(AXIS_HEIGHT));
@@ -1598,10 +1756,10 @@ impl SignalView<'_> {
             },
         );
         let scale = (size.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
-        self.draw_bands(frame, &channel.segments, top, lane.height, scale, colour);
+        self.draw_bands(frame, signal.segments, top, lane.height, scale, colour);
         frame.stroke(
             &waveform(
-                &channel.segments,
+                signal.segments,
                 scale,
                 top + WAVE_MARGIN,
                 top + lane.height - WAVE_MARGIN,
@@ -1617,12 +1775,8 @@ impl SignalView<'_> {
                 ..palette.background
             },
         );
-        frame.fill_rectangle(
-            Point::new(0.0, top),
-            Size::new(BAR_WIDTH, lane.height),
-            colour,
-        );
-        self.draw_legend_text(frame, top, lane.height, from, colour);
+        draw_colour_bar(frame, top, lane.height, colour, signal.marks.is_none());
+        self.draw_legend_text(frame, top, lane.height, &signal, colour);
         // The outline of the lifted lane.
         let outline = Path::rectangle(Point::new(0.0, top), Size::new(size.width, lane.height));
         frame.stroke(
@@ -1681,6 +1835,10 @@ impl SignalView<'_> {
                 instance: self.plan.lanes.get(*n)?.instance,
                 height,
             }),
+            LaneSlot::Virtual(n) => Some(Command::EditVirtualLane {
+                channel: self.plan.virtual_lanes.get(*n)?.channel,
+                edit: la_host::presentation::LaneEdit::Height(height),
+            }),
         }
     }
 
@@ -1689,6 +1847,7 @@ impl SignalView<'_> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n).map(|c| c.height),
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n).map(|l| l.height),
+            LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.height),
         }
     }
 
@@ -2215,6 +2374,49 @@ mod tests {
         )
     }
 
+    #[test]
+    fn in_pick_mode_a_press_on_a_lane_picks_it_and_one_outside_the_lanes_cancels() {
+        let (mut plan, _shell) = plan_with_channels();
+        plan.picking = true;
+        let order = plan.order();
+        let layout = Layout::new(
+            &{
+                let cache = Cache::new();
+                let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
+                view_of(&plan, &cache, &localizer).specs()
+            },
+            500.0,
+            0.0,
+        );
+        let second = layout.lane(1).unwrap();
+        let inside = Point::new(400.0, second.top + second.height / 2.0);
+        let mut state = ViewState::default();
+        let published = drive(&plan, &mut state, &[press(inside)]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::PickLane(slot))] if *slot == order[1]
+            ),
+            "{published:?}"
+        );
+        // The axis is not a lane: the mode ends.
+        let published = drive(&plan, &mut state, &[press(Point::new(400.0, 2.0))]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::CancelChannelPick)]
+            ),
+            "{published:?}"
+        );
+        // Over the legend too, a lane is picked (not renamed or moved).
+        let legend = Point::new(GUTTER / 2.0, second.top + second.height / 2.0);
+        let published = drive(&plan, &mut state, &[press(legend)]);
+        assert!(
+            matches!(published.as_slice(), [Message::Run(Command::PickLane(_))]),
+            "{published:?}"
+        );
+    }
+
     /// A plan whose first channel has edges on both sides and whose second has none.
     fn plan_with_edges() -> (FramePlan, Shell) {
         let (mut plan, shell) = plan_with_channels();
@@ -2278,7 +2480,13 @@ mod tests {
         // Lane 0 is 28..100: ten pixels from the right end of the waveform area (900 wide).
         let right = view.edge_button(Point::new(890.0, 60.0), 900.0, &layout);
         let (index, direction, rectangle) = right.expect("the right button");
-        assert_eq!((index, direction), (0, EdgeDirection::Next));
+        assert_eq!(
+            (index, direction),
+            (
+                ChannelRef::Physical(plan.channels[0].channel),
+                EdgeDirection::Next
+            )
+        );
         assert!((rectangle.width - EDGE_BUTTON).abs() < f32::EPSILON);
         // Centred in the lane.
         assert!((rectangle.center_y() - 64.0).abs() < 0.01, "{rectangle:?}");
@@ -2352,7 +2560,7 @@ mod tests {
         assert!(
             matches!(
                 published.as_slice(),
-                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == channel
+                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
             ),
             "{published:?}"
         );
@@ -2516,7 +2724,7 @@ mod tests {
         let Message::EditChannelName(channel, top) = &published[0] else {
             panic!("{published:?}");
         };
-        assert_eq!(*channel, plan.channels[1].channel);
+        assert_eq!(*channel, ChannelRef::Physical(plan.channels[1].channel));
         // The editor sits over the name: the middle of the upper line of lane 1 (100..172) is 130.
         assert!((top - (130.0 - EDITOR_HALF)).abs() < f32::EPSILON, "{top}");
     }
@@ -2574,6 +2782,109 @@ mod tests {
         plan
     }
 
+    /// The plan of four channels with the virtual channel P3 of instance 9 shown as lane 1, with an
+    /// edge after the window and a part that is not known.
+    fn plan_with_a_virtual_lane() -> FramePlan {
+        let (mut plan, _shell) = plan_with_channels();
+        let pixels = plan.pixels;
+        plan.virtual_lanes.push(la_host::plan::VirtualLanePlan {
+            channel: ChannelRef::Virtual {
+                instance: 9,
+                channel: 3,
+            },
+            name: "CS".into(),
+            identifier: "pcf8574_1.P3".into(),
+            source: "PCF8574".into(),
+            colour: Colour::Palette(4),
+            height: 0,
+            slot: 1,
+            edge_before: false,
+            edge_after: true,
+            segments: vec![
+                Segment::Level {
+                    from: 0,
+                    to: pixels / 2,
+                    high: true,
+                },
+                Segment::Gap {
+                    from: pixels / 2,
+                    to: pixels,
+                },
+            ],
+            overlays: Vec::new(),
+        });
+        plan
+    }
+
+    #[test]
+    fn a_virtual_lane_is_a_signal_lane_with_its_identifier_and_the_virtual_mark() {
+        let plan = plan_with_a_virtual_lane();
+        let (cache, localizer) = (Cache::new(), Localizer::new(la_i18n::Language::En));
+        let view = view_of(&plan, &cache, &localizer);
+        let signal = view
+            .signal_at(1)
+            .expect("lane 1 carries the virtual channel");
+        assert_eq!(
+            signal.channel,
+            ChannelRef::Virtual {
+                instance: 9,
+                channel: 3
+            }
+        );
+        assert_eq!(signal.name, "CS");
+        assert_eq!(signal.number, "pcf8574_1.P3");
+        assert!(signal.marks.is_none());
+        // The channels keep their lanes around it.
+        assert_eq!(
+            view.signal_at(2).map(|s| s.channel),
+            Some(ChannelRef::Physical(plan.channels[1].channel))
+        );
+        // It has the height of a channel.
+        let layout = view.layout(500.0, 0.0);
+        assert_eq!(
+            layout.lane(1).map(|l| l.height),
+            layout.lane(0).map(|l| l.height)
+        );
+        // The edge button scrolls along the virtual channel.
+        let button = view.edge_button(Point::new(890.0, 130.0), 900.0, &layout);
+        assert_eq!(
+            button.map(|(c, d, _)| (c, d)),
+            Some((signal.channel, EdgeDirection::Next))
+        );
+    }
+
+    #[test]
+    fn the_colour_bar_and_the_name_of_a_virtual_lane_work_as_those_of_a_channel() {
+        let plan = plan_with_a_virtual_lane();
+        let channel = plan.virtual_lanes[0].channel;
+        let bar = Point::new(2.0, 130.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(bar), release(bar)],
+        );
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::EditVirtualLane {
+                    channel: c,
+                    edit: LaneEdit::Colour(Colour::Palette(5)),
+                })] if *c == channel
+            ),
+            "{published:?}"
+        );
+        let name = Point::new(60.0, 120.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(name), release(name)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::EditChannelName(c, _)] if *c == channel),
+            "{published:?}"
+        );
+    }
+
     #[test]
     fn a_decoder_lane_between_channels_has_the_height_its_rows_need_and_the_channels_keep_theirs() {
         let plan = plan_with_a_decoder_lane();
@@ -2596,7 +2907,7 @@ mod tests {
         assert_eq!(view.lane_under(Point::new(500.0, y(1)), &layout), None);
         assert_eq!(
             view.lane_under(Point::new(500.0, y(2)), &layout),
-            Some(plan.channels[1].channel)
+            Some(la_decoders::ChannelRef::Physical(plan.channels[1].channel))
         );
     }
 
@@ -2898,7 +3209,7 @@ mod tests {
         assert!((pointer.x - 188.0).abs() < 0.01, "{}", pointer.x);
         assert_eq!(
             pointer.lane,
-            Some(plan.channels[0].channel),
+            Some(la_decoders::ChannelRef::Physical(plan.channels[0].channel)),
             "the lane under the pointer"
         );
         // Over the ruler there is no lane, and the click still fixes it.
@@ -2957,7 +3268,10 @@ mod tests {
             panic!("{message:?}");
         };
         assert!((pointer.x - 300.0).abs() < 0.01);
-        assert_eq!(pointer.lane, Some(plan.channels[0].channel));
+        assert_eq!(
+            pointer.lane,
+            Some(la_decoders::ChannelRef::Physical(plan.channels[0].channel))
+        );
         // Over the legend there is no pointer for the signals; and leaving the view takes it away.
         let legend = Point::new(20.0, 60.0);
         let (message, _) = send_event(&view, &mut state, pointer_moved(legend), legend).unwrap();

@@ -12,6 +12,7 @@
 mod common;
 
 use common::uart::{Cfg, decode_with, setup};
+use la_decoders::ChannelRef;
 use la_decoders::generators::uart::{
     PlantedError, claims, expected, expected_errors, slot_length, source,
 };
@@ -222,7 +223,9 @@ fn a_claim_is_made_for_each_channel_from_its_first_setup() {
         .insert("baud".into(), la_decoders::setup::Value::Integer(115_200));
     let mut other = setup(&cfg);
     other.instance = 3;
-    other.channels.insert("line".into(), 2);
+    other
+        .channels
+        .insert("line".into(), ChannelRef::Physical(2));
     let made = claims(&[first.clone(), second, other]);
     assert_eq!(made.len(), 2);
     assert_eq!(made[0].channels, 1);

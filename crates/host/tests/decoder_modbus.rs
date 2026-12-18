@@ -12,6 +12,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -158,7 +159,7 @@ fn add_uart(shell: &mut Shell, channel: u8) -> u32 {
         Command::SetDecoderChannel {
             id,
             role: "line".to_owned(),
-            channel: Some(channel),
+            channel: Some(ChannelRef::Physical(channel)),
         },
     );
     done(

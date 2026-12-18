@@ -85,12 +85,20 @@ impl Shell {
             let at = kept.position.min(records.len());
             records.insert(at, kept.raw.clone());
         }
+        // Every next ordinal stays above the ordinals written, those of kept records included.
+        let mut next_ordinals = state.decoders.next_ordinals.clone();
+        for raw in &records {
+            if let Some((decoder, ordinal)) = deco::record_identity(raw) {
+                let slot = next_ordinals.entry(decoder).or_insert(1);
+                *slot = (*slot).max(ordinal.saturating_add(1));
+            }
+        }
         let mut sections = Vec::new();
         if let Some(tag) = tag(DECO_TAG) {
             sections.push(Section {
                 tag,
                 critical: false,
-                payload: deco::assemble(&records),
+                payload: deco::assemble(&next_ordinals, &records),
             });
         }
         if state.decoders.save_results {
@@ -105,7 +113,19 @@ impl Shell {
                         .get(id)
                         .map(la_decoders::stack::ItemStream::items)
                         .unwrap_or_default();
-                    Some(block_of(results, items, *id, 1, view.incomplete))
+                    let decoder_version = self
+                        .decoders
+                        .registry
+                        .get(&view.setup.decoder)
+                        .map_or(1, |d| d.version);
+                    Some(block_of(
+                        results,
+                        items,
+                        *id,
+                        decoder_version,
+                        1,
+                        view.incomplete,
+                    ))
                 })
                 .collect();
             if !blocks.is_empty() {
@@ -122,14 +142,15 @@ impl Shell {
     }
 
     /// Restores the decoders of an opened session. Returns the sections that stay in the session
-    /// as they are (a newer version's) and whether notices were added.
+    /// as they are (a newer version's), whether notices were added, and whether the decoders of the
+    /// file were dropped as an earlier version's.
     pub(crate) fn apply_decoder_sections(
         &mut self,
         state: &mut State,
         deco_section: Option<&Section>,
         dann_section: Option<&Section>,
         bounds: Bounds,
-    ) -> (Vec<Section>, bool) {
+    ) -> (Vec<Section>, bool, bool) {
         self.clear_decoder_runtime();
         let mut keep: Vec<Section> = Vec::new();
         let mut notices = false;
@@ -137,14 +158,14 @@ impl Shell {
             report_into(state, Severity::Warning, error);
         };
         let Some(section) = deco_section else {
-            return (keep, notices);
+            return (keep, notices, false);
         };
         let context = deco::Context {
             registry: &self.decoders.registry,
             channels: bounds.channels,
         };
-        let records: Vec<Record> = match deco::decode(&section.payload, &context) {
-            Ok(records) => records,
+        let decoded = match deco::decode(&section.payload, &context) {
+            Ok(decoded) => decoded,
             Err(Rejection::Newer) => {
                 keep.push(section.clone());
                 if let Some(dann) = dann_section {
@@ -158,29 +179,66 @@ impl Shell {
                     },
                     now_seconds(),
                 );
-                return (keep, true);
+                return (keep, true, false);
             }
             Err(Rejection::Invalid(why)) => {
                 warn(
                     state,
                     &la_decoders::error::section_invalid(format!("DECO: {}", why.0)),
                 );
-                return (keep, true);
+                return (keep, true, false);
+            }
+            Err(Rejection::TooOld) => {
+                // The decoders of an earlier version are dropped with their results and are not
+                // written back; the capture, the view, the markers and the layout open as they are
+                // (FR-010, R12).
+                warn(
+                    state,
+                    &la_session::error::decoders_dropped("DECO of an earlier version"),
+                );
+                return (keep, true, true);
             }
         };
+        state.decoders.next_ordinals = decoded.next_ordinals;
+        for (instance, code) in &decoded.unassigned {
+            notices = true;
+            let detail = format!("instance {instance}: a channel was left unassigned");
+            let error = match *code {
+                la_decoders::error::STACK_CYCLE => la_decoders::error::stack_cycle(detail),
+                la_decoders::error::STACK_TOO_DEEP => la_decoders::error::stack_too_deep(detail),
+                _ => la_decoders::error::virtual_channel_unknown(detail),
+            };
+            warn(state, &error);
+        }
+        let records: Vec<Record> = decoded.records;
+        // The records that can be created: known, and reading only from others that can be. The
+        // order of the records does not matter (a reader may come before its source).
+        let mut usable: Vec<u32> = records
+            .iter()
+            .filter(|r| r.parsed.is_some())
+            .map(|r| r.id)
+            .collect();
+        loop {
+            let before = usable.len();
+            let snapshot = usable.clone();
+            usable.retain(|id| {
+                records
+                    .iter()
+                    .find(|r| r.id == *id)
+                    .and_then(|r| r.parsed.as_ref())
+                    .is_some_and(|p| p.setup.below().iter().all(|b| snapshot.contains(b)))
+            });
+            if usable.len() == before {
+                break;
+            }
+        }
         let mut created: Vec<u32> = Vec::new();
         let mut unknown_reported = false;
         let mut skipped_reported = false;
         let mut all_ids: Vec<u32> = Vec::new();
         for (position, record) in records.into_iter().enumerate() {
             all_ids.push(record.id);
-            let usable = record.parsed.filter(|parsed| {
-                parsed
-                    .setup
-                    .below()
-                    .iter()
-                    .all(|below| created.contains(below))
-            });
+            let usable = record.parsed.filter(|_| usable.contains(&record.id));
             let Some(parsed) = usable else {
                 if !unknown_reported {
                     unknown_reported = true;
@@ -277,6 +335,6 @@ impl Shell {
         if !loading {
             self.start_idle_instances(state, &[]);
         }
-        (keep, notices)
+        (keep, notices, false)
     }
 }

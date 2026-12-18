@@ -1138,13 +1138,23 @@ fn copying_decoders_replaces_those_of_the_target() {
     );
     let state = shell.state();
     assert_eq!(state.shown_tab, target);
+    // The copies are the same setups under the target's next ids and ordinals (research R16).
+    let without_numbers = |setup: &la_decoders::setup::Setup| {
+        let mut setup = setup.clone();
+        setup.instance = 0;
+        setup.ordinal = 0;
+        setup
+    };
     let copied: Vec<_> = state
         .decoders
         .instances
         .iter()
-        .map(|i| i.setup.clone())
+        .map(|i| without_numbers(&i.setup))
         .collect();
-    assert_eq!(copied, setups);
+    assert_eq!(
+        copied,
+        setups.iter().map(without_numbers).collect::<Vec<_>>()
+    );
     // The names were not copied.
     assert_ne!(state.presentation.channels[0].name, "SCL");
     assert_eq!(state.unsaved, Unsaved::Dirty);
@@ -1283,4 +1293,184 @@ fn labels_name_the_capture_tab_the_file_or_an_untitled_number_in_the_chosen_lang
             .iter()
             .any(|t| t.id == file_tab.id && t.label == "named.lasession")
     );
+}
+
+// ---- Feature 027: copying decoders that read virtual channels (research R16) ----
+
+use la_decoders::ChannelRef;
+use la_decoders::setup::Source;
+
+fn add_decoder(shell: &mut Shell, decoder: &str) -> u32 {
+    done(
+        shell,
+        Command::AddDecoder {
+            decoder: decoder.into(),
+        },
+    );
+    shell.state().decoders.instances.last().unwrap().id
+}
+
+fn assign(shell: &mut Shell, id: u32, role: &str, channel: ChannelRef) {
+    done(
+        shell,
+        Command::SetDecoderChannel {
+            id,
+            role: role.into(),
+            channel: Some(channel),
+        },
+    );
+}
+
+fn by_decoder<'a>(shell: &'a Shell, decoder: &str) -> &'a la_host::decoders::InstanceView {
+    shell
+        .state()
+        .decoders
+        .instances
+        .iter()
+        .find(|i| i.setup.decoder == decoder)
+        .unwrap()
+}
+
+/// A kept tab with I2C → expander → SPI reading P0 and P1, and the lane of P0 shown as `SCK`
+/// (the source), and the Capture tab with a new capture and no decoder (the target, shown). The
+/// Capture tab gave ordinal 1 of each decoder before, so its copies must get ordinal 2.
+fn chain_source_and_target(dir: &TempDir) -> (Shell, u32, u32, [u32; 3]) {
+    let mut shell = finished_shell(dir, 0b1111, 10_000, 3);
+    for (descriptor, create) in la_decoders::testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    let i2c = add_decoder(&mut shell, "i2c");
+    let expander = add_decoder(&mut shell, "pcf8574");
+    done(
+        &mut shell,
+        Command::StackDecoder {
+            id: expander,
+            source: Source::Instance(i2c),
+        },
+    );
+    let spi = add_decoder(&mut shell, "spi");
+    assign(&mut shell, i2c, "scl", ChannelRef::Physical(0));
+    assign(&mut shell, i2c, "sda", ChannelRef::Physical(1));
+    let p = |channel| ChannelRef::Virtual {
+        instance: expander,
+        channel,
+    };
+    assign(&mut shell, spi, "clk", p(0));
+    assign(&mut shell, spi, "mosi", p(1));
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 0,
+            shown: true,
+        },
+    );
+    done(
+        &mut shell,
+        Command::EditVirtualLane {
+            channel: p(0),
+            edit: la_host::presentation::LaneEdit::Rename("SCK".into()),
+        },
+    );
+    done(&mut shell, Command::KeepCapture);
+    let source = shell.state().tabs[1].id;
+    let ids: Vec<u32> = shell
+        .state()
+        .decoders
+        .instances
+        .iter()
+        .map(|i| i.id)
+        .rev()
+        .collect();
+    for id in ids {
+        let _ = shell.apply(Command::RemoveDecoder(id));
+        if shell.state().pending_decision.is_some() {
+            done(&mut shell, Command::Decide(la_host::Decision::Discard));
+        }
+    }
+    assert!(shell.state().decoders.instances.is_empty());
+    capture_again(&mut shell, 10_000, 3);
+    let target = capture_id(&shell);
+    (shell, source, target, [i2c, expander, spi])
+}
+
+fn check_copied_chain(shell: &Shell, originals: [u32; 3]) {
+    let state = shell.state();
+    assert_eq!(state.decoders.instances.len(), 3);
+    let (i2c, expander, spi) = (
+        by_decoder(shell, "i2c"),
+        by_decoder(shell, "pcf8574"),
+        by_decoder(shell, "spi"),
+    );
+    // New ids and the next ordinals of the target.
+    for copy in [i2c, expander, spi] {
+        assert!(!originals.contains(&copy.id), "{}", copy.id);
+        assert_eq!(copy.setup.instance, copy.id);
+        assert_eq!(copy.setup.ordinal, 2, "{}", copy.setup.decoder);
+    }
+    // The references point to the copies.
+    assert_eq!(expander.setup.source, Source::Instance(i2c.id));
+    let p = |channel| ChannelRef::Virtual {
+        instance: expander.id,
+        channel,
+    };
+    assert_eq!(spi.setup.channels.get("clk"), Some(&p(0)));
+    assert_eq!(spi.setup.channels.get("mosi"), Some(&p(1)));
+    assert_eq!(
+        shell.channel_identifier(p(0)),
+        "pcf8574_2.P0",
+        "the identifier uses the new ordinal"
+    );
+    // The shown lane came along, with its name.
+    let lanes = &state.presentation.virtual_lanes;
+    assert_eq!(lanes.len(), 1);
+    assert_eq!((lanes[0].channel, lanes[0].name.as_str()), (p(0), "SCK"));
+}
+
+#[test]
+fn copying_decoders_rewrites_virtual_references_and_ordinals_and_copies_their_lanes() {
+    let dir = TempDir::new("tabs-copy-chain");
+    let (mut shell, source, target, originals) = chain_source_and_target(&dir);
+    done(
+        &mut shell,
+        Command::CopyToTab {
+            from: source,
+            to: target,
+            what: CopyWhat::Decoders,
+        },
+    );
+    assert_eq!(shell.state().shown_tab, target);
+    check_copied_chain(&shell, originals);
+    // The source is not changed.
+    done(&mut shell, Command::ShowTab(source));
+    let spi = by_decoder(&shell, "spi");
+    assert_eq!(
+        spi.setup.channels.get("clk"),
+        Some(&ChannelRef::Virtual {
+            instance: originals[1],
+            channel: 0
+        })
+    );
+    assert_eq!(
+        shell.channel_identifier(ChannelRef::Virtual {
+            instance: originals[1],
+            channel: 0
+        }),
+        "pcf8574_1.P0"
+    );
+}
+
+#[test]
+fn copying_all_settings_copies_the_chain_the_same_way() {
+    let dir = TempDir::new("tabs-copy-chain-all");
+    let (mut shell, source, target, originals) = chain_source_and_target(&dir);
+    done(
+        &mut shell,
+        Command::CopyToTab {
+            from: source,
+            to: target,
+            what: CopyWhat::All,
+        },
+    );
+    check_copied_chain(&shell, originals);
 }

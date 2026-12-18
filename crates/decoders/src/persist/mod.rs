@@ -23,6 +23,9 @@ pub enum Rejection {
     Invalid(Invalid),
     /// The payload is of a newer version: it is kept as it is and not interpreted.
     Newer,
+    /// The payload is of a version this one no longer reads (`DECO` 1 and 2, `DANN` 1): the host
+    /// drops the section and keeps the rest of the file.
+    TooOld,
 }
 
 /// The most distinct strings kept for the life of the process (see [`intern`]).
@@ -52,6 +55,7 @@ pub fn intern(text: &str) -> Option<&'static str> {
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use crate::ChannelRef;
 use crate::model::{Annotation, Item, Target};
 use crate::run::Results;
 use crate::stack::ItemStream;
@@ -64,6 +68,7 @@ pub fn block_of(
     results: &Results,
     items: Vec<Item>,
     instance: u32,
+    decoder_version: u16,
     setup_version: u64,
     incomplete: bool,
 ) -> dann::Block {
@@ -84,6 +89,7 @@ pub fn block_of(
     annotations.sort_by_key(|a| a.span().0);
     dann::Block {
         instance,
+        decoder_version,
         setup_version,
         covered: results.coverage.covered,
         incomplete: incomplete || results.coverage.incomplete,
@@ -106,7 +112,7 @@ pub fn results_of(
         max_annotations: usize::MAX,
     };
     let mut lane = Store::new(unlimited, Arc::clone(budget));
-    let mut overlays: BTreeMap<u8, Store> = BTreeMap::new();
+    let mut overlays: BTreeMap<ChannelRef, Store> = BTreeMap::new();
     for annotation in &block.annotations {
         let store = match annotation.target {
             Target::Lane => &mut lane,
@@ -132,6 +138,8 @@ pub fn results_of(
     let results = Results {
         lane: lane.snapshot(),
         overlays: snapshots,
+        channels: None,
+        incomplete_reason: None,
         coverage,
     };
     let stream = ItemStream::new();

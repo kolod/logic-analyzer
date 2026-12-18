@@ -13,6 +13,7 @@ use la_storage::Gap;
 
 use super::items::{self, Event};
 use super::text;
+use crate::ChannelRef;
 use crate::input::{Edge, Level, SignalReader};
 use crate::model::{Annotation, Kind, Style, Target, Text};
 use crate::run::{DecodeError, Sink};
@@ -59,10 +60,10 @@ impl Settings {
 #[derive(Debug, Clone, Copy)]
 pub struct Lines {
     /// The channel of the clock.
-    pub clk: u8,
+    pub clk: ChannelRef,
     /// The channel of the enable line.
     /// The channel of the enable line, if there is one. Without it the whole capture is one frame.
-    pub enable: Option<u8>,
+    pub enable: Option<ChannelRef>,
     /// MOSI is given.
     pub mosi: bool,
     /// MISO is given.

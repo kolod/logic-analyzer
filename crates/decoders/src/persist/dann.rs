@@ -1,4 +1,5 @@
-//! The `DANN` section: the results of the decoder instances (`contracts/deco-section.md`).
+//! The `DANN` section: the results of the decoder instances (`contracts/deco-section.md`, version 2
+//! in `specs/027-virtual-channels/contracts/deco-section-3.md`).
 //!
 //! Annotations are written sorted by start with the start as a delta, message keys through a string
 //! table (in order of first use, so that the same state gives the same bytes), and items ordered by
@@ -7,6 +8,7 @@
 
 use super::varint::{Invalid, Reader, Writer};
 use super::{Rejection, intern};
+use crate::ChannelRef;
 use crate::model::{
     Annotation, Bounds, Item, Kind, MAX_ARG_BYTES, MAX_ARGS, MAX_PAYLOAD_BYTES, MAX_TEXT_BYTES,
     Payload, Shape, Style, Target, Text,
@@ -15,7 +17,7 @@ use crate::store::DEFAULT_MAX_ANNOTATIONS;
 use crate::text::sanitize;
 
 /// The version of the payload this code reads and writes.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// The most strings of the table.
 const MAX_STRINGS: u64 = 4_096;
 /// The longest string of the table (a message key).
@@ -28,6 +30,9 @@ const MIN_ENTRY_BYTES: u64 = 7;
 pub struct Block {
     /// The instance (as in `DECO`).
     pub instance: u32,
+    /// The version of the decoder that made the results (a block of another version is a stale
+    /// cache entry, research R17).
+    pub decoder_version: u16,
     /// The setup version the results were made from.
     pub setup_version: u64,
     /// The position up to which the instance had decoded.
@@ -99,6 +104,7 @@ pub fn encode(blocks: &[Block]) -> Vec<u8> {
     for block in blocks {
         let mut b = Writer::new();
         b.varint(u64::from(block.instance));
+        b.varint(u64::from(block.decoder_version));
         b.varint(block.setup_version);
         b.varint(block.covered);
         b.u8(u8::from(block.incomplete));
@@ -117,10 +123,22 @@ pub fn encode(blocks: &[Block]) -> Vec<u8> {
             b.varint(start.saturating_sub(previous_start));
             previous_start = start;
             b.varint(length);
-            b.varint(match annotation.target {
-                Target::Lane => 0,
-                Target::Channel(c) => u64::from(c).saturating_add(1),
-            });
+            match annotation.target {
+                Target::Lane => b.u8(0),
+                Target::Channel(ChannelRef::Physical(index)) => {
+                    b.u8(1);
+                    b.varint(u64::from(index));
+                }
+                Target::Channel(ChannelRef::Virtual { instance, channel }) => {
+                    b.u8(2);
+                    b.varint(u64::from(instance));
+                    b.varint(u64::from(channel));
+                }
+                Target::Channel(ChannelRef::Constant(level)) => {
+                    b.u8(3);
+                    b.u8(u8::from(level));
+                }
+            }
             // Bits 0 to 2 the colour, 3 to 5 the shape, 6 the error flag, 7 "no colour" (the colour
             // of the signal), in which case the colour bits are zero.
             let colour = annotation.style.colour.map_or(0x80, |c| c & 7);
@@ -179,16 +197,19 @@ pub fn encode(blocks: &[Block]) -> Vec<u8> {
 ///
 /// # Errors
 ///
-/// [`Rejection::Newer`] when the version byte is above this one's; [`Rejection::Invalid`] naming the
-/// first rule of the contract that is broken.
+/// [`Rejection::Newer`] when the version byte is above this one's; [`Rejection::TooOld`] for
+/// version 1; [`Rejection::Invalid`] naming the first rule of the contract that is broken.
 pub fn decode(bytes: &[u8], context: &Context<'_>) -> Result<Vec<Block>, Rejection> {
     let mut reader = Reader::new(bytes);
     let version = reader.u8().map_err(Rejection::Invalid)?;
     if version > VERSION {
         return Err(Rejection::Newer);
     }
+    if version == 1 {
+        return Err(Rejection::TooOld);
+    }
     if version != VERSION {
-        return Err(Rejection::Invalid(Invalid("the version is not 1")));
+        return Err(Rejection::Invalid(Invalid("the version is not 2")));
     }
     read_blocks(&mut reader, context).map_err(Rejection::Invalid)
 }
@@ -220,6 +241,10 @@ fn read_blocks(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Blo
         if blocks.iter().any(|b| b.instance == instance) {
             return Err(Invalid("a block repeats an instance"));
         }
+        let decoder_version = u16::try_from(r.varint()?)
+            .ok()
+            .filter(|v| *v >= 1)
+            .ok_or(Invalid("a decoder version is outside 1..=65535"))?;
         let setup_version = r.varint()?;
         let covered = r.varint()?;
         let flags = r.u8()?;
@@ -248,7 +273,31 @@ fn read_blocks(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Blo
                 .checked_add(r.varint()?)
                 .ok_or(Invalid("a start overflows"))?;
             let length = r.varint()?;
-            let target = r.bounded(32)?;
+            let target = match r.u8()? {
+                0 => Target::Lane,
+                1 => Target::Channel(ChannelRef::Physical(
+                    u8::try_from(r.bounded(255)?).map_err(|_| Invalid("a channel"))?,
+                )),
+                2 => {
+                    let source = u32::try_from(r.varint()?)
+                        .map_err(|_| Invalid("an instance id is beyond 32 bits"))?;
+                    if !context.instances.contains(&source) || source == instance {
+                        return Err(Invalid("a target names an instance DECO does not define"));
+                    }
+                    let channel =
+                        u8::try_from(r.bounded(31)?).map_err(|_| Invalid("a virtual channel"))?;
+                    Target::Channel(ChannelRef::Virtual {
+                        instance: source,
+                        channel,
+                    })
+                }
+                3 => match r.u8()? {
+                    0 => Target::Channel(ChannelRef::Constant(false)),
+                    1 => Target::Channel(ChannelRef::Constant(true)),
+                    _ => return Err(Invalid("a constant level is neither 0 nor 1")),
+                },
+                _ => return Err(Invalid("a target kind is unknown")),
+            };
             let style = r.u8()?;
             if style & 0x80 != 0 && style & 7 != 0 {
                 return Err(Invalid("a reserved bit is set"));
@@ -307,12 +356,7 @@ fn read_blocks(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Blo
             };
             let annotation = Annotation {
                 kind,
-                target: match target {
-                    0 => Target::Lane,
-                    n => Target::Channel(
-                        u8::try_from(n.saturating_sub(1)).map_err(|_| Invalid("a channel"))?,
-                    ),
-                },
+                target,
                 style: Style {
                     colour: (style & 0x80 == 0).then_some(style & 7),
                     shape: shape_of((style >> 3) & 7)?,
@@ -373,6 +417,7 @@ fn read_blocks(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Blo
         }
         blocks.push(Block {
             instance,
+            decoder_version,
             setup_version,
             covered,
             incomplete: flags & 1 != 0,

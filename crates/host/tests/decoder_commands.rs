@@ -10,6 +10,7 @@
 
 mod common;
 
+use la_decoders::ChannelRef;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
@@ -60,7 +61,7 @@ fn with_decoder(dir: &TempDir) -> (Shell, u32) {
             Command::SetDecoderChannel {
                 id,
                 role: role.into(),
-                channel: Some(channel),
+                channel: Some(ChannelRef::Physical(channel)),
             },
         );
     }
@@ -72,8 +73,8 @@ fn with_decoder(dir: &TempDir) -> (Shell, u32) {
 fn a_decoder_needs_a_capture() {
     let dir = TempDir::new("deco-none");
     let mut shell = Shell::new(ShellConfig::for_tests(dir.path()));
-    // The built-in decoders: the sample decoder, I2C, SPI, UART and Modbus RTU.
-    assert_eq!(shell.state().decoders.catalogue.len(), 5);
+    // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU and PCF8574.
+    assert_eq!(shell.state().decoders.catalogue.len(), 6);
     assert!(shell.state().decoders.catalogue.iter().any(|c| c.id == ID));
     let outcome = shell.apply(Command::AddDecoder {
         decoder: ID.to_owned(),
@@ -137,7 +138,7 @@ fn an_added_decoder_waits_for_its_channels_and_then_decodes() {
         Command::SetDecoderChannel {
             id: instance.id,
             role: "clock".into(),
-            channel: Some(0),
+            channel: Some(ChannelRef::Physical(0)),
         },
     );
     assert_eq!(
@@ -149,7 +150,7 @@ fn an_added_decoder_waits_for_its_channels_and_then_decodes() {
         Command::SetDecoderChannel {
             id: instance.id,
             role: "data".into(),
-            channel: Some(1),
+            channel: Some(ChannelRef::Physical(1)),
         },
     );
     settle(&mut shell);
@@ -175,7 +176,7 @@ fn a_refused_setup_names_the_setting_and_changes_nothing() {
             Command::SetDecoderChannel {
                 id,
                 role: "data".into(),
-                channel: Some(200),
+                channel: Some(ChannelRef::Physical(200)),
             },
             "channels.data",
         ),

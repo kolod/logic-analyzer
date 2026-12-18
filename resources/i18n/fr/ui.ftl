@@ -56,6 +56,8 @@ view-no-capture = Aucune capture pour le moment. Choisissez un appareil et appuy
 view-empty = La capture ne contient aucun échantillon.
 view-cannot-draw = Les signaux ne peuvent pas être dessinés.
 channel-default = Canal { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = virt
 dialog-unsaved-title = Capture non enregistrée
 dialog-unsaved-body = La capture n'a pas été enregistrée. Que souhaitez-vous en faire ?
 dialog-save = Enregistrer
@@ -488,6 +490,17 @@ decoder-needs-inputs = Choisissez les décodeurs à lire pour lancer le décodag
 decoder-input-none = — aucun —
 decoder-channel-none = (aucun)
 decoder-channel-unavailable = { $name } (non enregistré)
+decoder-channel-group-constants = Constantes
+decoder-channel-group-physical = Canaux
+decoder-channel-group-instance = { $name } · { $prefix }
+channel-picker-unassigned = non attribué
+channel-picker-filter = Tapez pour filtrer
+channel-picker-pick = Choisir une piste dans la vue des signaux (Échap annule)
+decoder-bus-remove-line = Retirer la dernière ligne
+decoder-bus-fill-following = Remplir avec les canaux suivants
+decoder-bus-fill-names = Remplir par noms
+channel-picker-no-match = Aucun canal ne correspond
+channel-picker-used-by = utilisé par { $name }
 decoder-channels-unrecorded = Un canal de ce décodeur n'est pas enregistré, le décodeur ne s'exécute donc pas.
 decoder-annotations = Annotations : { $number }
 decoder-incomplete = Résultats incomplets
@@ -498,6 +511,8 @@ decoder-generator-rate = Environ un octet sur autant est interrompu
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Annuler
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Canaux
 settings-decoder-memory = Limite de mémoire des résultats des décodeurs
 settings-decoder-memory-note = Partagée par tous les décodeurs. S'applique au prochain passage.
 
@@ -511,6 +526,11 @@ dialog-remove-decoder-confirm = Tout supprimer
 ### Decoders: saving and opening
 notice-decoders-newer = Ce fichier contient des décodeurs d'une version plus récente de l'application. Ils sont conservés tels quels et ne sont pas affichés ; la capture s'ouvre normalement.
 notice-layout-newer = Ce fichier contient des hauteurs de signaux enregistrées par une version plus récente de l'application. Elles sont conservées telles quelles et non affichées ; la capture s'ouvre avec des hauteurs automatiques.
+notice-virtual-lanes-newer = Les canaux virtuels affichés dans ce fichier proviennent d'une version plus récente et ne sont pas affichés. Ils restent tels quels dans le fichier.
+notice-virtual-lanes-dropped = Canaux virtuels affichés dont le décodeur ou le canal manque dans ce fichier : { $text }. Ils ne sont pas affichés.
+notice-source-removed = { $text } a été supprimé : les décodeurs qui lisaient ses canaux ont maintenant ces rôles vides. Choisissez-leur d'autres canaux.
+notice-channel-names-cleared = Certains noms de canaux de ce fichier ne sont plus autorisés (un nom utilisé deux fois ou contenant un point), ces canaux affichent donc leur libellé par défaut : { $text }. Renommez-les si vous le souhaitez.
+notice-results-outdated = Les résultats enregistrés de ces décodeurs proviennent d'une version antérieure, ils sont donc décodés à nouveau : { $text }.
 settings-save-decoder-results = Enregistrer les résultats décodés avec la session
 settings-save-decoder-results-note = Le fichier est plus volumineux. Sans cela, les décodeurs se relancent à l'ouverture du fichier.
 
@@ -543,3 +563,16 @@ status-files-waiting = { $count ->
 }
 instance-unreachable-title = Logic Analyzer est déjà lancé
 instance-unreachable-body = Logic Analyzer est déjà en cours d'exécution mais ne répond pas : le fichier n'a pas pu y être ouvert. Passez à sa fenêtre, ou fermez-le (ou arrêtez-le dans le gestionnaire des tâches) et réessayez.
+decoder-pcf8574-name = Extenseur de ports I2C
+decoder-pcf8574-description = Lit les résultats d'un décodeur I2C et suit les huit broches P0 à P7 d'un PCF8574 ou PCF8574A : chaque octet écrit dans la puce les fixe, chaque octet lu les montre. Les broches sont des canaux virtuels que d'autres décodeurs peuvent lire.
+decoder-pcf8574-chip = Puce
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Broches d'adresse A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = lu 0x{ $value } · { $second }
+ann-pcf8574-read = L { $value }
+ann-pcf8574-nak-long = non acquitté
+ann-pcf8574-nak = NAK

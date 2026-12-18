@@ -51,6 +51,8 @@ fn plan(
         markers: Vec::new(),
         lanes: Vec::new(),
         overlays: Vec::new(),
+        virtual_lanes: Vec::new(),
+        picking: false,
         stats: PlanStats::default(),
     }
 }

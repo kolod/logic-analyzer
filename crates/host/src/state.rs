@@ -73,6 +73,23 @@ pub enum Unsaved {
     Running,
 }
 
+/// Whether a role waits for a lane to be clicked (pick mode, spec 027 US3). Not saved; a change of
+/// tab leaves it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum PickState {
+    /// No role waits.
+    #[default]
+    None,
+    /// The role `role` (a signal role or a bus line, `d3`) of instance `instance` takes the channel
+    /// of the next lane picked.
+    Picking {
+        /// The instance.
+        instance: u32,
+        /// The role.
+        role: String,
+    },
+}
+
 /// Which view the panel at the right edge shows (`docs/host-api.md`, 1.2).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SidePanel {
@@ -227,6 +244,8 @@ pub struct State {
     pub decoders: DecoderState,
     /// The view of the panel at the right edge.
     pub side_panel: SidePanel,
+    /// Whether a role waits for a lane to be clicked.
+    pub pick: PickState,
     /// The tabs, in order, the Capture tab first. The fields above that belong to one capture
     /// (`capture`, `presentation`, `markers`, `window`, `session_path`, `unsaved`, the decoder
     /// instances, ...) are those of the shown tab.

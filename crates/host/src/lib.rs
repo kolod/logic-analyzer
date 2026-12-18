@@ -13,6 +13,7 @@
 
 pub mod axis;
 pub mod capture;
+pub mod channels;
 mod closing;
 mod command;
 pub mod config;
@@ -40,19 +41,21 @@ mod state;
 pub mod status;
 pub mod tabs;
 pub mod view_section;
+pub mod vlan_section;
 pub mod window;
 
 pub use command::{
-    AnnotationTarget, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision, Guarded,
+    AnnotationTarget, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision, FillBy, Guarded,
     NEEDS_PATH, Outcome, PanStep, Tick, ZoomAnchor, ZoomDirection, ZoomFactor,
 };
 pub use devices::SignalProfile;
 pub use sessions::RecentFile;
 pub use shell::{Shell, ShellConfig};
 pub use state::{
-    Activity, EdgeDirection, OperationKind, OperationView, SidePanel, State, Unsaved, Versions,
+    Activity, EdgeDirection, OperationKind, OperationView, PickState, SidePanel, State, Unsaved,
+    Versions,
 };
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,
 /// events or their meaning changes this value together with the document.
-pub const HOST_API_VERSION: &str = "3.1";
+pub const HOST_API_VERSION: &str = "4.0";

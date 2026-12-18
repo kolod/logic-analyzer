@@ -16,6 +16,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::uart::ID;
 use la_decoders::decoders::uart::items::{BREAK, Event, FRAME};
 use la_decoders::model::{Kind, Text};
@@ -134,7 +135,7 @@ fn add(shell: &mut Shell, baud: i64) -> u32 {
         Command::SetDecoderChannel {
             id,
             role: "line".to_owned(),
-            channel: Some(LINE),
+            channel: Some(ChannelRef::Physical(LINE)),
         },
     );
     done(
@@ -211,7 +212,10 @@ fn the_uart_decoder_is_in_the_catalogue_and_reads_a_capture_of_a_line() {
         ["0x48", "0x69", "0x21", "0x0D"]
     );
     // A dot at the start of each frame and an arrow at each of the ten bits read of it (start, 8, stop).
-    assert_eq!(results.overlays[&LINE].len(), 4 * (1 + 10));
+    assert_eq!(
+        results.overlays[&ChannelRef::Physical(LINE)].len(),
+        4 * (1 + 10)
+    );
 
     // One lane named after the decoder, one row, hexagon blocks.
     let plan = shell.frame_plan(ViewSize {
@@ -248,7 +252,7 @@ fn a_setup_without_the_line_waits_and_bad_options_are_refused_and_the_choice_is_
         Command::SetDecoderChannel {
             id,
             role: "line".to_owned(),
-            channel: Some(LINE),
+            channel: Some(ChannelRef::Physical(LINE)),
         },
     );
     done(
@@ -415,7 +419,7 @@ fn two_decoders_on_two_lines_each_read_their_own_traffic() {
         Command::SetDecoderChannel {
             id: second,
             role: "line".to_owned(),
-            channel: Some(3),
+            channel: Some(ChannelRef::Physical(3)),
         },
     );
     done(

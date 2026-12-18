@@ -99,6 +99,8 @@ view-empty = The capture has no samples.
 view-cannot-draw = The signals cannot be drawn.
 # The default name of a channel; the argument is its number, counted from 0.
 channel-default = Channel { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = virt
 # Title of the question about a capture that is not saved.
 dialog-unsaved-title = Unsaved capture
 # Question about a capture that is not saved.
@@ -677,6 +679,17 @@ decoder-needs-inputs = Choose the decoders to read from to start decoding.
 decoder-input-none = — none —
 decoder-channel-none = (none)
 decoder-channel-unavailable = { $name } (not recorded)
+decoder-channel-group-constants = Constants
+decoder-channel-group-physical = Channels
+decoder-channel-group-instance = { $name } · { $prefix }
+channel-picker-unassigned = not assigned
+channel-picker-filter = Type to filter
+channel-picker-pick = Pick a lane in the signal view (Escape cancels)
+decoder-bus-remove-line = Remove the last line
+decoder-bus-fill-following = Fill with the following channels
+decoder-bus-fill-names = Fill by names
+channel-picker-no-match = No channel matches
+channel-picker-used-by = used by { $name }
 decoder-channels-unrecorded = A channel of this decoder is not recorded, so the decoder does not run.
 decoder-annotations = Annotations: { $number }
 decoder-incomplete = Incomplete results
@@ -687,6 +700,8 @@ decoder-generator-rate = About one byte in this many is cut short
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Cancel
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Channels
 settings-decoder-memory = Memory limit of decoder results
 settings-decoder-memory-note = Shared by all decoders. Applies to the next pass.
 
@@ -700,6 +715,11 @@ dialog-remove-decoder-confirm = Remove them all
 ### Decoders: saving and opening
 notice-decoders-newer = This file has decoders from a newer version of the application. They are kept as they are and not shown; the capture opens normally.
 notice-layout-newer = This file holds signal heights saved by a newer version of the application. They are kept as they are and not shown; the capture opens with automatic heights.
+notice-virtual-lanes-newer = The virtual channels shown in this file come from a newer version and were not shown. They stay in the file as they are.
+notice-virtual-lanes-dropped = Shown virtual channels whose decoder or channel is not in this file: { $text }. They are not shown.
+notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
+notice-channel-names-cleared = Some channel names of this file are no longer allowed (a name used twice, or one with a dot), so these channels show their default labels: { $text }. Rename them if you want.
+notice-results-outdated = The saved results of these decoders were made by an earlier version of them, so they are being decoded again: { $text }.
 settings-save-decoder-results = Save decoded results with the session
 settings-save-decoder-results-note = Makes the file larger. Without it the decoders run again when the file is opened.
 
@@ -756,3 +776,16 @@ status-files-waiting = { $count ->
 instance-unreachable-title = Logic Analyzer is already running
 # Body of that message box.
 instance-unreachable-body = Logic Analyzer is already running but does not answer, so the file could not be opened in it. Switch to its window, or close it (or end it in the task manager) and try again.
+decoder-pcf8574-name = I2C port expander
+decoder-pcf8574-description = Reads the results of an I2C decoder and follows the eight pins P0 to P7 of a PCF8574 or PCF8574A: each byte written to the chip sets them, each byte read shows them. The pins are virtual channels that other decoders can read.
+decoder-pcf8574-chip = Chip
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Address pins A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = read 0x{ $value } · { $second }
+ann-pcf8574-read = R { $value }
+ann-pcf8574-nak-long = not acknowledged
+ann-pcf8574-nak = NAK

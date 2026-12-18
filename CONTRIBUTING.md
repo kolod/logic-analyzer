@@ -228,6 +228,9 @@ is a worked example.
    seeds with deliberate errors, as `tests/round_trip.rs` does (constitution Principle XI).
 5. Register it in `Registry::builtin` (`crates/decoders/src/registry.rs`). Registration validates the
    descriptor; an invalid one is refused and logged.
+   **Raise its `version`** on any change of its interface (signals, buses, options and their meaning, item
+   kinds, virtual channels) or of its results for the same input, and update its row in
+   `crates/decoders/tests/version_guard.rs`; that test fails when the results change and the version does not.
 6. Run `cargo test -p la-decoders -p la-host -p la-i18n`; `error_sweep` and the parity check fail for
    a missing message.
 

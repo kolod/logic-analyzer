@@ -17,6 +17,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use common::{TempDir, finished_shell};
+use la_decoders::ChannelRef;
 use la_decoders::decoders::i2c::ID;
 use la_decoders::model::{Kind, Target, Text};
 use la_decoders::run::Results;
@@ -155,7 +156,7 @@ fn channels(shell: &mut Shell, id: u32, scl: Option<u8>, sda: Option<u8>) {
             Command::SetDecoderChannel {
                 id,
                 role: role.to_owned(),
-                channel,
+                channel: channel.map(ChannelRef::Physical),
             },
         );
     }
@@ -164,7 +165,7 @@ fn channels(shell: &mut Shell, id: u32, scl: Option<u8>, sda: Option<u8>) {
 fn keys(results: &Results, channel: Option<u8>) -> Vec<&'static str> {
     let snapshot = match channel {
         None => &results.lane,
-        Some(c) => match results.overlays.get(&c) {
+        Some(c) => match results.overlays.get(&ChannelRef::Physical(c)) {
             Some(s) => s,
             None => return Vec::new(),
         },
@@ -222,7 +223,7 @@ fn the_i2c_decoder_is_in_the_catalogue_and_reads_a_capture_of_a_bus() {
     assert_eq!(lane.iter().filter(|k| **k == "ann-i2c-stop").count(), 2);
     // Dots on SDA, arrows on SCL: 2 starts and 2 stops, and nine pulses for each of the 5 bytes.
     assert_eq!(keys(&results, Some(SDA)).len(), 4);
-    assert_eq!(results.overlays[&SCL].len(), 45);
+    assert_eq!(results.overlays[&ChannelRef::Physical(SCL)].len(), 45);
 
     // The frame plan has a lane named after the decoder and overlays on the two channels.
     let plan = shell.frame_plan(ViewSize {
@@ -447,7 +448,7 @@ fn ten_million_samples_decode_without_holding_the_interface() {
 /// counted twice.
 fn error_positions(shell: &Shell, id: u32) -> Vec<u64> {
     let results = shell.decoder_results(id).unwrap();
-    let mut list: Vec<u64> = results.overlays[&SCL]
+    let mut list: Vec<u64> = results.overlays[&ChannelRef::Physical(SCL)]
         .window(0, u64::MAX)
         .iter()
         .filter(|e| e.annotation.error)

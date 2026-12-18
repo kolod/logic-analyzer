@@ -18,6 +18,8 @@ pub const SETTINGS_WRITE: &str = "host.settings_write";
 pub const VIEW_INVALID: &str = "host.view_invalid";
 /// The `LAYT` section of an opened file is invalid; the capture opens with automatic heights.
 pub const LAYOUT_INVALID: &str = "host.layout_invalid";
+/// The `VLAN` section of an opened file is invalid; the capture opens without its virtual lanes.
+pub const VIRTUAL_LANES_INVALID: &str = "host.virtual_lanes_invalid";
 /// The frame plan could not be built; the view shows the "cannot draw" state.
 pub const RENDER_FAILED: &str = "host.render_failed";
 /// A command failed unexpectedly (a contained panic or an impossible state).
@@ -31,19 +33,41 @@ pub const TAB_UNLOAD_FAILED: &str = "host.tab_unload_failed";
 /// tab.
 pub const TABS_FILE_DAMAGED: &str = "host.tabs_file_damaged";
 
+/// A channel cannot take a name that another channel has, ignoring case, as its name or as its
+/// default label.
+pub const NAME_TAKEN: &str = "channel.name_taken";
+/// A channel name cannot hold a dot: the dot separates an instance from its channel in an
+/// identifier (`pcf8574_1.P0`).
+pub const NAME_HAS_DOT: &str = "channel.name_has_dot";
+
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 10] = [
+pub const ALL_CODES: [&str; 13] = [
     SETTINGS_UNREADABLE,
     SETTINGS_INVALID,
     SETTINGS_WRITE,
     VIEW_INVALID,
     LAYOUT_INVALID,
+    VIRTUAL_LANES_INVALID,
     RENDER_FAILED,
     INTERNAL,
     INVALID_COMMAND,
     TAB_UNLOAD_FAILED,
     TABS_FILE_DAMAGED,
+    NAME_TAKEN,
+    NAME_HAS_DOT,
 ];
+
+/// The name is already the name or the default label of another channel.
+#[must_use]
+pub fn name_taken(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, NAME_TAKEN, detail)
+}
+
+/// The name holds a dot.
+#[must_use]
+pub fn name_has_dot(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, NAME_HAS_DOT, detail)
+}
 
 /// A tab could not be written to its temporary file.
 #[must_use]
@@ -87,6 +111,12 @@ pub fn layout_invalid(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::Corrupt, LAYOUT_INVALID, detail)
 }
 
+/// The `VLAN` section of an opened file is invalid.
+#[must_use]
+pub fn virtual_lanes_invalid(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Corrupt, VIRTUAL_LANES_INVALID, detail)
+}
+
 /// The frame plan could not be built.
 #[must_use]
 pub fn render_failed(detail: impl Into<String>) -> Error {
@@ -112,7 +142,12 @@ mod tests {
     #[test]
     fn codes_are_stable_and_unique() {
         let mut codes = ALL_CODES.to_vec();
-        assert!(codes.iter().all(|c| c.starts_with("host.")));
+        // The host's own codes, and the rules of channel names (contracts/host-api-4.0.md).
+        assert!(
+            codes
+                .iter()
+                .all(|c| c.starts_with("host.") || c.starts_with("channel."))
+        );
         codes.sort_unstable();
         codes.dedup();
         assert_eq!(codes.len(), ALL_CODES.len());
@@ -128,6 +163,8 @@ mod tests {
         assert_eq!(settings_write("x").kind(), ErrorKind::Io);
         assert_eq!(view_invalid("x").code(), VIEW_INVALID);
         assert_eq!(layout_invalid("x").code(), LAYOUT_INVALID);
+        assert_eq!(name_taken("x").code(), NAME_TAKEN);
+        assert_eq!(name_has_dot("x").kind(), ErrorKind::InvalidInput);
         assert_eq!(render_failed("x").kind(), ErrorKind::Internal);
         assert_eq!(internal("x").code(), INTERNAL);
         assert_eq!(invalid_command("x").kind(), ErrorKind::InvalidInput);

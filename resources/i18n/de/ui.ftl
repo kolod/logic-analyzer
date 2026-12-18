@@ -56,6 +56,8 @@ view-no-capture = Noch keine Aufnahme. Wählen Sie ein Gerät und drücken Sie S
 view-empty = Die Aufnahme enthält keine Samples.
 view-cannot-draw = Die Signale können nicht gezeichnet werden.
 channel-default = Kanal { $number }
+# The short mark of the lane of a virtual channel that is too low for its identifier under the name.
+lane-virtual = virt
 dialog-unsaved-title = Nicht gespeicherte Aufnahme
 dialog-unsaved-body = Die Aufnahme wurde nicht gespeichert. Was möchten Sie damit tun?
 dialog-save = Speichern
@@ -488,6 +490,17 @@ decoder-needs-inputs = Wählen Sie die Dekoder, aus denen gelesen wird, um das D
 decoder-input-none = — keiner —
 decoder-channel-none = (keiner)
 decoder-channel-unavailable = { $name } (nicht aufgezeichnet)
+decoder-channel-group-constants = Konstanten
+decoder-channel-group-physical = Kanäle
+decoder-channel-group-instance = { $name } · { $prefix }
+channel-picker-unassigned = nicht zugewiesen
+channel-picker-filter = Zum Filtern tippen
+channel-picker-pick = Eine Spur in der Signalansicht wählen (Escape bricht ab)
+decoder-bus-remove-line = Letzte Leitung entfernen
+decoder-bus-fill-following = Mit den folgenden Kanälen füllen
+decoder-bus-fill-names = Nach Namen füllen
+channel-picker-no-match = Kein Kanal passt
+channel-picker-used-by = belegt durch { $name }
 decoder-channels-unrecorded = Ein Kanal dieses Dekoders wird nicht aufgezeichnet, daher läuft der Dekoder nicht.
 decoder-annotations = Annotationen: { $number }
 decoder-incomplete = Unvollständige Ergebnisse
@@ -498,6 +511,8 @@ decoder-generator-rate = Etwa jedes so viele Byte wird abgebrochen
 
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Abbrechen
+# The button in the header of a decoder that opens the list of the channels it publishes.
+decoder-virtual-channels = Kanäle
 settings-decoder-memory = Speicherlimit der Decoder-Ergebnisse
 settings-decoder-memory-note = Gilt für alle Decoder zusammen und für den nächsten Durchlauf.
 
@@ -511,6 +526,11 @@ dialog-remove-decoder-confirm = Alle entfernen
 ### Decoders: saving and opening
 notice-decoders-newer = Diese Datei enthält Decoder einer neueren Version der Anwendung. Sie bleiben unverändert erhalten und werden nicht angezeigt; die Aufnahme wird normal geöffnet.
 notice-layout-newer = Diese Datei enthält Signalhöhen, die von einer neueren Version der Anwendung gespeichert wurden. Sie bleiben unverändert erhalten und werden nicht angezeigt; die Aufnahme wird mit automatischen Höhen geöffnet.
+notice-virtual-lanes-newer = Die in dieser Datei gezeigten virtuellen Kanäle stammen aus einer neueren Version und werden nicht gezeigt. Sie bleiben unverändert in der Datei.
+notice-virtual-lanes-dropped = Gezeigte virtuelle Kanäle, deren Decoder oder Kanal in dieser Datei fehlt: { $text }. Sie werden nicht gezeigt.
+notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
+notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
+notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.
 settings-save-decoder-results = Decodierte Ergebnisse mit der Sitzung speichern
 settings-save-decoder-results-note = Die Datei wird größer. Ohne dies laufen die Decoder beim Öffnen der Datei erneut.
 
@@ -543,3 +563,16 @@ status-files-waiting = { $count ->
 }
 instance-unreachable-title = Logic Analyzer läuft bereits
 instance-unreachable-body = Logic Analyzer läuft bereits, antwortet aber nicht, daher konnte die Datei dort nicht geöffnet werden. Wechseln Sie zu seinem Fenster oder schließen Sie es (oder beenden Sie es im Task-Manager) und versuchen Sie es erneut.
+decoder-pcf8574-name = I2C-Port-Expander
+decoder-pcf8574-description = Liest die Ergebnisse eines I2C-Decoders und verfolgt die acht Pins P0 bis P7 eines PCF8574 oder PCF8574A: Jedes an den Baustein geschriebene Byte setzt sie, jedes gelesene Byte zeigt sie. Die Pins sind virtuelle Kanäle, die andere Decoder lesen können.
+decoder-pcf8574-chip = Baustein
+decoder-pcf8574-chip-pcf8574 = PCF8574 (0x20–0x27)
+decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
+decoder-pcf8574-address = Adresspins A2 A1 A0
+ann-pcf8574-write-full = 0x{ $value } · { $second }
+ann-pcf8574-write = 0x{ $value }
+ann-pcf8574-write-bare = { $value }
+ann-pcf8574-read-long = gelesen 0x{ $value } · { $second }
+ann-pcf8574-read = L { $value }
+ann-pcf8574-nak-long = nicht bestätigt
+ann-pcf8574-nak = NAK
