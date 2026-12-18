@@ -565,7 +565,7 @@ and the bus can be filled by following channels or by names.
 - [X] T082 Run `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and
   `cargo test --workspace` locally (`--exclude la-app` plus the la-app binary tests on Windows) and on Cubie through
   the pre-push hook. Run `cargo bench -p la-storage --bench viewport` and compare with the baseline (SC-004).
-- [ ] T083 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
+- [X] T083 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
   `specs/027-virtual-channels/quickstart.md`.
 - [X] T084 Write `crates/decoders/tests/version_guard.rs` (FR-039, research R17): a table of `(decoder id, version,
   fingerprint)` for every built-in decoder (i2c, spi, uart, modbus, pcf8574), where the fingerprint is a stable hash

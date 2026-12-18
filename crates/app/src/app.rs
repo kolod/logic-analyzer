@@ -3095,20 +3095,52 @@ impl App {
         );
         let mut block = column![header].spacing(3);
         if menu_open {
-            // Its virtual channels with check marks: a checked one is shown as a lane.
-            let mut list = column![].spacing(2);
-            for (channel, label, shown) in virtual_channels {
-                list = list.push(
-                    checkbox(shown)
-                        .label(label)
-                        .size(14)
-                        .text_size(12)
-                        .on_toggle(move |shown| {
-                            Message::Run(Command::ShowVirtualChannel { id, channel, shown })
-                        }),
-                );
+            // Its virtual channels as buttons like those of the channels to record: a filled one
+            // is shown as a lane.
+            let variant = self.variant;
+            let mut rows = column![].spacing(CHANNEL_GAP);
+            for chunk in virtual_channels.chunks(8) {
+                let mut line = row![].spacing(CHANNEL_GAP);
+                for entry in chunk {
+                    let (channel, on, colour) = (entry.channel, entry.shown, entry.colour);
+                    let press = button(
+                        container(text(entry.name.clone()).size(12))
+                            .center_x(Fill)
+                            .center_y(Fill),
+                    )
+                    .width(Fill)
+                    .height(CHANNEL_BUTTON)
+                    .padding(0)
+                    .style(move |theme: &Theme, status| {
+                        crate::theme::channel_button_style(variant, colour, on, theme, status)
+                    })
+                    .on_press(Message::Run(Command::ShowVirtualChannel {
+                        id,
+                        channel,
+                        shown: !on,
+                    }));
+                    let identifier = self.shell.channel_identifier(ChannelRef::Virtual {
+                        instance: id,
+                        channel,
+                    });
+                    line = line.push(
+                        tooltip(
+                            press,
+                            container(text(identifier).size(12))
+                                .padding(4)
+                                .style(container::bordered_box),
+                            tooltip::Position::Bottom,
+                        )
+                        .style(|_: &Theme| container::Style::default()),
+                    );
+                }
+                // A short last row keeps the widths of the full ones.
+                for _ in chunk.len()..8 {
+                    line = line.push(Space::new().width(Fill));
+                }
+                rows = rows.push(line.width(Fill));
             }
-            block = block.push(container(list).padding(iced::Padding {
+            block = block.push(container(rows).padding(iced::Padding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 4.0,
@@ -4828,7 +4860,7 @@ mod tests {
     }
 
     #[test]
-    fn checking_a_pin_in_the_decoder_menu_shows_its_lane_under_the_expander_and_unchecking_removes_it()
+    fn pressing_a_pin_in_the_decoder_menu_shows_its_lane_under_the_expander_and_pressing_it_again_removes_it()
      {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-virtual-menu");
@@ -4884,7 +4916,7 @@ mod tests {
         for message in messages {
             let _ = app.update(message);
         }
-        // The list of its pins: checking P0 shows its lane right under the expander's lane.
+        // The buttons of its pins: pressing P0 shows its lane right under the expander's lane.
         let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
         let _ = ui.click("P0");
         let messages: Vec<Message> = ui.into_messages().collect();
@@ -4905,8 +4937,8 @@ mod tests {
             .position(|n| *n == format!("D{expander}"))
             .map(|at| names.get(at + 1));
         assert_eq!(under, Some(Some(&"pcf8574_1.P0".to_owned())), "{names:?}");
-        // Checked now; unchecking removes the lane.
-        assert!(app.shell.virtual_channels(expander)[0].2);
+        // Filled now; pressing it again removes the lane.
+        assert!(app.shell.virtual_channels(expander)[0].shown);
         let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
         let _ = ui.click("P0");
         let messages: Vec<Message> = ui.into_messages().collect();

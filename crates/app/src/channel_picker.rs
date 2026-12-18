@@ -197,8 +197,9 @@ pub fn view(picker: Picker<'_>) -> Element<'_, Message> {
     .padding(4)
     .width(Fill)
     .style(container::bordered_box);
+    // No width of its own: the list is as wide as the closed picker (a `Fill` would make it as
+    // wide as the window).
     let drop_down = iced_aw::DropDown::new(underlay, overlay, open)
-        .width(Fill)
         .alignment(iced_aw::drop_down::Alignment::Bottom)
         .on_dismiss(Message::PickerClose);
     let pick = tooltip(

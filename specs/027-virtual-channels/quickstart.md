@@ -42,7 +42,7 @@ What the test suites cover:
 5. **Expected**:
    - the expander's lane shows blocks `0x…` with their bits;
    - every eighth block is a read, drawn in the second colour.
-6. Open the expander's menu (the button in its header in the decoders panel) and check P0, P1 and P2.
+6. Open the expander's menu (the button in its header in the decoders panel) and press P0, P1 and P2.
 7. **Expected**:
    - three lanes appear right under the expander's lane, named P0, P1 and P2, with the virtual mark;
    - they are drawn as not known before the first block;
@@ -57,8 +57,7 @@ What the test suites cover:
 
 1. In scenario 1's session, add an **SPI** decoder.
 2. Open the picker of its clock role.
-3. **Expected**, in this order:
-   - "none" (the clock is required, so no "none" row);
+3. **Expected**, in this order (the clock is required, so there is no "none" row):
    - the group "Constants" with `0` and `1`;
    - the physical channels;
    - a group named after the expander, with `pcf8574_1.P0` … `pcf8574_1.P7`.
@@ -115,3 +114,15 @@ bus decoder of `la_decoders::testing` (feature `test-support`) and runs these st
 8. **Expected**: D0 to D6 remain.
 9. Save and reopen the session.
 10. **Expected**: the same seven lines, in order.
+
+## Results of the manual scenarios (T083)
+
+Scenarios 1 to 3 were run by hand on Windows and on Debian (2026-12-18): every expected result held. The
+remarks raised were fixed in the same pull request:
+
+- the buttons of the virtual channels in the expander's menu were check boxes; they are now buttons like those
+  of the channels to record, in the colour of each channel;
+- the open channel picker was as wide as the window; it is now as wide as the closed picker;
+- a virtual channel had a colour in the picker only once its lane was shown; it now has the colour its lane
+  gets, or keeps, in the menu and in the picker;
+- step 3 of scenario 2 listed a "none" row and said there was none.

@@ -130,6 +130,19 @@ pub struct CatalogueBus {
     pub max: u8,
 }
 
+/// A virtual channel of an instance, for the decoder's menu (`Shell::virtual_channels`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VirtualChannel {
+    /// Its index among the channels the decoder declares.
+    pub channel: u8,
+    /// The name the decoder declares (`P0`).
+    pub name: String,
+    /// Whether its lane is shown.
+    pub shown: bool,
+    /// The colour of its lane, or the colour its lane gets when it is shown.
+    pub colour: crate::presentation::Colour,
+}
+
 /// Where an instance is in its life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceState {
@@ -1840,10 +1853,10 @@ impl Shell {
         }
     }
 
-    /// The virtual channels of an instance, for the decoder's menu: index, name, and whether its
-    /// lane is shown. Empty for an instance that does not exist or publishes none.
+    /// The virtual channels of an instance, for the decoder's menu: index, name, whether its lane
+    /// is shown and its colour. Empty for an instance that does not exist or publishes none.
     #[must_use]
-    pub fn virtual_channels(&self, instance: u32) -> Vec<(u8, String, bool)> {
+    pub fn virtual_channels(&self, instance: u32) -> Vec<VirtualChannel> {
         let Some(descriptor) = self
             .state
             .decoders
@@ -1858,12 +1871,14 @@ impl Shell {
             .enumerate()
             .filter_map(|(n, declared)| {
                 let channel = u8::try_from(n).ok()?;
-                let shown = self
-                    .state
-                    .presentation
-                    .virtual_lane(ChannelRef::Virtual { instance, channel })
-                    .is_some_and(|l| l.visible);
-                Some((channel, declared.name.to_owned(), shown))
+                let reference = ChannelRef::Virtual { instance, channel };
+                let lane = self.state.presentation.virtual_lane(reference);
+                Some(VirtualChannel {
+                    channel,
+                    name: declared.name.to_owned(),
+                    shown: lane.is_some_and(|l| l.visible),
+                    colour: crate::presentation::virtual_colour(lane, reference),
+                })
             })
             .collect()
     }

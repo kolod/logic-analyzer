@@ -38,7 +38,8 @@ pub struct ChannelChoice {
     pub identifier: String,
     /// The short name, e.g. `P0`.
     pub name: String,
-    /// The colour of its lane, if the channel has one.
+    /// The colour of its lane: a physical channel's, or a virtual channel's (the one its lane gets
+    /// when it is shown, if it has none); `None` for the constants and "none".
     pub colour: Option<Colour>,
     /// The label of another role of the same instance that already reads this channel.
     pub used_by: Option<String>,
@@ -192,8 +193,11 @@ impl Shell {
                     channel,
                 };
                 let mut choice = row(reference, ChoiceGroup::Instance(source.id), &label);
-                // A shown virtual channel has the colour of its lane.
-                choice.colour = state.presentation.virtual_lane(reference).map(|l| l.colour);
+                // The colour of its lane, or the one its lane gets when it is shown.
+                choice.colour = Some(crate::presentation::virtual_colour(
+                    state.presentation.virtual_lane(reference),
+                    reference,
+                ));
                 choices.push(choice);
             }
         }

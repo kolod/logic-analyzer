@@ -78,6 +78,13 @@ pub fn virtual_lane_colour(channel: ChannelRef) -> Colour {
     }
 }
 
+/// The colour of virtual channel `channel`: the colour of its lane `lane` when it has one, shown
+/// or hidden, otherwise the colour its lane gets when it is shown.
+#[must_use]
+pub fn virtual_colour(lane: Option<&VirtualLane>, channel: ChannelRef) -> Colour {
+    lane.map_or_else(|| virtual_lane_colour(channel), |l| l.colour)
+}
+
 /// A change of how a virtual lane is shown (`Command::EditVirtualLane`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaneEdit {

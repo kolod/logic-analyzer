@@ -202,6 +202,11 @@ fn every_kind_of_channel_has_an_identifier_and_a_name() {
         );
     }
     let pin = virt(expander, 7);
+    // A pin without a lane already has the colour its lane will get.
+    assert_eq!(
+        find(&choices, pin).colour,
+        Some(la_host::presentation::virtual_lane_colour(pin))
+    );
     assert_eq!(shell.channel_identifier(pin), "pcf8574_1.P7");
     assert_eq!(shell.channel_name(pin), "P7");
     assert_eq!(shell.channel_identifier(ChannelRef::Physical(2)), "SCK");
@@ -385,8 +390,22 @@ fn a_shown_channel_goes_under_its_instance_after_its_lower_shown_channels() {
     // The decoder menu lists every pin with its check mark.
     let menu = shell.virtual_channels(expander);
     assert_eq!(menu.len(), 8);
-    assert_eq!(menu[4], (4, "P4".to_owned(), true));
-    assert_eq!(menu[6], (6, "P6".to_owned(), false));
+    let entry = |m: &la_host::decoders::VirtualChannel| (m.channel, m.name.clone(), m.shown);
+    assert_eq!(entry(&menu[4]), (4, "P4".to_owned(), true));
+    assert_eq!(entry(&menu[6]), (6, "P6".to_owned(), false));
+    // Shown or not, each pin has the colour of its lane, or the one its lane will get.
+    let colour = |channel| {
+        shell
+            .state()
+            .presentation
+            .virtual_lane(virt(expander, channel))
+            .map(|l| l.colour)
+    };
+    assert_eq!(Some(menu[4].colour), colour(4));
+    assert_eq!(
+        menu[6].colour,
+        la_host::presentation::virtual_lane_colour(virt(expander, 6))
+    );
     assert!(shell.virtual_channels(i2c).is_empty());
 }
 
@@ -490,7 +509,9 @@ fn a_virtual_lane_is_renamed_recoloured_resized_hidden_and_moved_like_a_channel(
     // Hidden: out of the plan, kept in the list and in its place.
     edit(&mut shell, LaneEdit::Visible(false));
     assert!(lane_of(&shell.frame_plan(SIZE), p0).is_none());
-    assert!(!shell.virtual_channels(expander)[0].2);
+    let menu = shell.virtual_channels(expander);
+    // A hidden lane keeps the colour the user gave it, in the menu too.
+    assert_eq!((menu[0].shown, menu[0].colour), (false, Colour::Palette(9)));
     assert_eq!(shell.state().presentation.virtual_lanes.len(), 1);
     done(
         &mut shell,

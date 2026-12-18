@@ -290,8 +290,9 @@ user's name for it or its decoder's name, which follows a rename while the ident
 segments built with `DerivedSnapshot::viewport` at the same cost as a channel, and the overlays drawn on
 it. What the instance has not published yet, a not-known range and a gap of the capture are `Gap`
 segments. `FramePlan::order()` lists them as `LaneSlot::Virtual(n)`, and `MoveLane` moves them like any
-lane. `Shell::virtual_channels(instance)` lists an instance's virtual channels with whether each is
-shown (the decoder's menu). Removing an instance removes its virtual lanes.
+lane. `Shell::virtual_channels(instance)` lists an instance's virtual channels (`decoders::VirtualChannel`:
+index, name, whether it is shown, and the colour of its lane, or the colour its lane gets when it is
+shown) for the decoder's menu; the picker's rows of virtual channels carry the same colour. Removing an instance removes its virtual lanes.
 
 ### `ScrollToEdge`, exactly
 
