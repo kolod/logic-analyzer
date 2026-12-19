@@ -39,6 +39,28 @@ Out of scope:
 - buses whose lines are not named by the rule (a bus of channels picked freely, with bit numbers given by hand);
 - triggering on the value of a bus.
 
+## Clarifications
+
+### Session 2026-12-19
+
+- Q: What does "Make a bus" on one lane, with no selection, take? → A: The longest unbroken run of channels with the
+  clicked channel's prefix that holds it (`D3` among `D0` to `D7` takes all eight); a part of a run is made from a
+  selection.
+- Q: What happens when a line of a bus is renamed so that it no longer follows the rule (`D3` → `CLK`)? → A: The
+  rename is refused with a message that says to ungroup the bus first; a rename that keeps the rule (`D3` → `d3`) is
+  accepted.
+- Q: Can a bus exist without some of its lines (a chip that uses only part of the width, or a channel not recorded),
+  and what is a missing bit in the value? → A: Yes. A bus may have missing lines, from the start (made from a
+  selection with a gap) or later (a physical line not recorded by the next capture). A line's bit is its number
+  minus the lowest number of the bus, and a missing bit counts as 0. The header names the missing lines. A virtual
+  channel's data stays while its decoder exists, so unchecking its lane does not take it out of a bus; while it is in
+  a bus, unchecking it in the decoder's menu is refused with a message that says to ungroup the bus first.
+- Q: In which pickers of a bus role are buses offered? → A: Only in the picker of the first line of the role; a bus
+  chosen there fills the role from line 0. The pickers of the other lines offer no buses.
+- Q: Is a bus shown in two modes switched in its menu, or always as a value with its lines unfolded under it? → A: Two
+  modes, switched in the menu of the bus: as lines (a header with no waveform, its lines under it, foldable) or as a
+  value (one lane in place of the lines).
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Read a parallel bus as a value (Priority: P1)
@@ -103,6 +125,8 @@ Without a selection, only whole runs of names could form a bus.
    that holds it.
 5. **Given** a bus, **When** the user chooses **Ungroup** in its menu, **Then** the bus is gone. Its channels are
    separate lanes again, in the place and order they had in the bus, and with their own colours, heights and names.
+6. **Given** `A0` to `A12` and `A14` selected (a chip that does not use A13), **When** the user makes a bus, **Then**
+   the bus `A[14:0]` is made with A13 missing. Its value has bit 13 at 0, and its header names A13 as missing.
 
 ---
 
@@ -122,7 +146,8 @@ the picker of line 0, and check that lines 0 to 7 are the bus's channels in orde
 1. **Given** a bus, **When** the user opens the picker of the first line of a bus role, **Then** a group **Buses**
    lists each bus that has no channel the role cannot take, with its name and its number of lines.
 2. **Given** that picker, **When** the user chooses a bus, **Then** the lines of the role are its channels, bit 0
-   first, and the lines of the role after the bus's width are cleared.
+   first, and the lines of the role after the bus's width are cleared. A missing line of the bus gives its line of
+   the role the constant `0`.
 3. **Given** a bus wider than the role's maximum, **When** the user chooses it, **Then** the first lines up to the
    maximum are assigned, and a message says how many lines were left out.
 4. **Given** pick mode for the first line of a bus role, **When** the user clicks the lane of a bus, **Then** the bus
@@ -155,8 +180,10 @@ their order with what was saved.
    was closed, **Then** the buses come along as they were.
 3. **Given** a session saved before this feature, **When** it is opened, **Then** it opens as before, with no buses.
 4. **Given** a saved bus with a line that is a virtual channel, **When** its decoder is gone from the file or no
-   longer publishes the channel, **Then** that line leaves the bus. If the bus is left with fewer than two lines, or
-   with a gap in the numbers, it is ungrouped. One message names the buses changed.
+   longer publishes the channel, **Then** that line leaves the bus. If the bus is left with fewer than two lines, it
+   is ungrouped. One message names the buses changed.
+5. **Given** a saved bus with a physical line, **When** the file's capture did not record that channel, **Then** the
+   line stays in the bus as missing, and counts as 0 in the value. One message names it.
 
 ---
 
@@ -205,14 +232,14 @@ measured time matches the edges of the lines.
 ### Edge Cases
 
 - **The rule of names.** These are refused, with a message that names the channel and the reason:
-  - a gap in the numbers (`D0`, `D1`, `D3`);
   - a repeated number (`D1` and `D01`);
   - two prefixes (`D0`, `D1`, `A2`);
   - a name with no number at its end (`CLK`);
   - a channel already in another bus;
-  - a single channel.
+  - a single channel;
+  - a span wider than 32 bits (`D0` and `D40`).
 
-  The prefix is compared as names are, ignoring case.
+  The prefix is compared as names are, ignoring case. A gap in the numbers is allowed: the lines in it are missing.
 - **Default names.** A channel with its default name (`Channel 3`) follows the rule like any other, and its prefix
   is the default label in the current language.
 - **Two buses of one prefix.** When `D0` to `D3` and `D4` to `D7` are made into two buses, the second cannot be named
@@ -224,6 +251,8 @@ measured time matches the edges of the lines.
   message that says to ungroup the bus first.
 - **Bit 0 is not always 0.** For `A8` to `A15`, A8 is bit 0 of the value, and the value runs from `0x00` to `0xFF`. The
   header of the bus says which lines it holds (`A[15:8]`), so the value is read correctly.
+- **Missing lines.** A missing line has no lane and counts as 0 in the value. The header names the missing lines
+  (`A[14:0]`, without A13). The width of the bus is from its lowest to its highest number, missing lines included.
 - **Digits.** As many hex digits as the width needs:
   - `0x3` for 2 lines;
   - `0xF` for 4;
@@ -232,14 +261,17 @@ measured time matches the edges of the lines.
   - `0x003F` for 16;
   - eight digits for 32.
 - **Partly known values.** A value where any line is not known, before its first state, in a gap of the capture or
-  in a stretch a decoder has not reached yet, is drawn as not known. A known value is never shown there.
+  in a stretch a decoder has not reached yet, is drawn as not known. A known value is never shown there. A missing
+  line is not "not known": it counts as 0.
 - **Moving.** Dragging the header of a bus moves the whole bus. A single line cannot be moved out of its bus or
   inside it, because the order of the lines is that of their numbers.
-- **Hiding a line.** A line of a bus is not hidden on its own. Hiding the bus hides all its lines.
-- **Width of 32 lines.** A bus may hold up to 32 lines, the widest bus of the supported devices. A longer run is
+- **Hiding a line.** A line of a bus is not hidden on its own. Hiding the bus hides all its lines. A virtual channel
+  in a bus cannot be unchecked in its decoder's menu; the message says to ungroup the bus first.
+- **Width of 32 bits.** A bus may span up to 32 bits, the widest bus of the supported devices. A wider span is
   refused, and the message says the limit.
-- **Channels not recorded.** A channel that is off in the Capture view has no lane, so it is not offered for a bus.
-  When the next capture leaves out a line of a bus, that line leaves the bus, as in story 4.
+- **Channels not recorded.** A channel that is off in the Capture view has no lane, so it is not offered for a new
+  bus. When the next capture leaves out a line of a bus, that line stays in the bus as missing, and comes back when a
+  capture records it again.
 - **Decoders and buses.** Making, showing or ungrouping a bus never starts decoding again. Decoders read channels,
   and a bus is only a way to see and choose them.
 
@@ -251,18 +283,19 @@ measured time matches the edges of the lines.
 
 - **FR-001**: A user MUST be able to make a bus from channels whose names follow the rule:
   - the same prefix, ignoring case, followed by a decimal number;
-  - the numbers consecutive, with no gap and no repeat;
-  - at least 2 and at most 32 channels;
+  - no number repeated;
+  - at least 2 channels, spanning at most 32 bits from the lowest number to the highest;
   - none already in a bus.
 
-  The channel with the lowest number is bit 0.
+  The channel with the lowest number is bit 0, and a line's bit is its number minus the lowest number. Numbers left
+  out between the lowest and the highest are missing lines.
 - **FR-002**: The rule MUST be checked on the identifiers of the channels:
   - the name of a physical channel, its default label included;
   - `{decoder}_{n}.{channel}` for a virtual one.
 
   Physical and virtual channels, or the channels of two decoders, never share a prefix.
 - **FR-003**: When the rule is broken, no bus MUST be made. The message MUST name the first channel that breaks it
-  and the reason: gap, repeat, other prefix, no number, already in a bus, too many, or too few.
+  and the reason: repeat, other prefix, no number, already in a bus, too wide, or too few.
 - **FR-004**: "Make a bus" MUST be offered in the context menu of a channel lane in the legend:
   - with no selection, it takes the longest unbroken run of the clicked channel's prefix that holds it;
   - with a selection that holds the clicked lane, it takes exactly the selected channels.
@@ -297,7 +330,7 @@ measured time matches the edges of the lines.
 
 - **FR-010**: A bus MUST have a header row in the legend with:
   - its name;
-  - its lines in short form (`D[7:0]`);
+  - its lines in short form (`D[7:0]`), and the missing lines, if any;
   - a fold control;
   - a menu: Show as a value or Show as lines, Ungroup, Rename.
 
@@ -308,9 +341,10 @@ measured time matches the edges of the lines.
   - a segment for each stretch in which no line changes, with the crossed shape at each change;
   - inside the segment, its value in hexadecimal with the prefix `0x` and as many digits as the width needs (FR-013),
     when the text fits.
-- **FR-013**: The number of hex digits MUST be the number of lines divided by 4, rounded up.
-- **FR-014**: A stretch where any line is not known (before its first state, in a gap of the capture, beyond what a
-  decoder has published) MUST be drawn as not known, never as a value.
+- **FR-013**: The number of hex digits MUST be the width of the bus (from its lowest to its highest number) divided by
+  4, rounded up.
+- **FR-014**: A stretch where any present line is not known (before its first state, in a gap of the capture, beyond
+  what a decoder has published) MUST be drawn as not known, never as a value. A missing line MUST count as 0.
 - **FR-015**: Where several changes of the bus fall in one pixel, the lane MUST be drawn as activity, as a channel's
   is. A value MUST never be drawn where the bus held more than one.
 - **FR-016**: Drawing a bus lane MUST cost no more than drawing its lines one by one. The cost MUST be bounded by the
@@ -329,8 +363,8 @@ measured time matches the edges of the lines.
 - **FR-021**: The picker of the first line of a bus role MUST list a group **Buses**, after the physical channels and
   before the groups of the decoders. It shows each bus with its name and number of lines, and leaves out the buses
   with a line the picker would not offer (a channel that would close a cycle).
-- **FR-022**: Choosing a bus there MUST assign its lines to the role, bit 0 to line 0, and clear the lines after its
-  width. A bus wider than the role's maximum MUST fill up to the maximum, with a message that says how many lines
+- **FR-022**: Choosing a bus there MUST assign its lines to the role, bit 0 to line 0, give a missing line the
+  constant `0`, and clear the lines after its width. A bus wider than the role's maximum MUST fill up to the maximum, with a message that says how many lines
   were left out.
 - **FR-023**: In pick mode for the first line of a bus role, a click on a bus lane (its header or its value lane) MUST
   fill the role from the bus. In pick mode for any other role, a click on a bus shown as a value MUST assign nothing,
@@ -347,14 +381,19 @@ measured time matches the edges of the lines.
   - its colour, height, place and whether it is hidden.
 
   The format MUST leave room for more ways of showing (binary, decimal) without a change of version.
-- **FR-026**: On open, a line that is not in the capture MUST leave its bus. A virtual channel's line leaves when its
-  decoder is gone, the decoder no longer publishes that channel, or the lane is no longer shown. A bus left with fewer
-  than two lines, or with a gap, MUST be ungrouped. One message MUST name the buses changed or ungrouped.
-- **FR-027**: The same MUST hold while the program runs:
-  - a decoder removed, or a virtual lane unchecked, takes its lines out of their buses;
-  - a capture that no longer records a line takes it out.
+- **FR-026**: On open:
+  - a virtual line MUST leave its bus when its decoder is gone or no longer publishes that channel;
+  - a physical line the capture did not record MUST stay in its bus as missing.
 
-  A bus left with fewer than two lines or with a gap is ungrouped, with one message.
+  A bus left with fewer than two lines MUST be ungrouped. One message MUST name the buses changed, ungrouped, or
+  with missing lines.
+- **FR-027**: The same MUST hold while the program runs:
+  - a decoder removed takes its lines out of their buses;
+  - a capture that does not record a physical line leaves it in its bus as missing, and a later capture that records
+    it brings it back;
+  - unchecking a virtual channel that is in a bus MUST be refused, with a message that says to ungroup the bus first.
+
+  A bus left with fewer than two lines is ungrouped, with one message.
 - **FR-028**: A capture copied to a tab of its own, and a tab restored after the program was closed, MUST keep its
   buses.
 - **FR-029**: A session saved before this feature MUST open with no buses and no message about them. A session file
@@ -371,17 +410,19 @@ measured time matches the edges of the lines.
 
 ### Key Entities
 
-- **Bus**: a named group of 2 to 32 channels of one capture that follow the rule of names. Its attributes:
+- **Bus**: a named group of at least 2 channels of one capture that follow the rule of names, spanning at most 32
+  bits. Its attributes:
   - the name, given or default;
-  - the lines, in the order of their numbers, bit 0 first;
+  - the lines, in the order of their numbers, bit 0 first, with the numbers in between that are missing;
   - the way of showing (lines or value) and whether it is folded;
   - colour, height, visibility and place among the lanes.
 
   A channel belongs to at most one bus.
-- **Line of a bus**: a channel, physical or a shown virtual channel, with its number in the rule and its bit in the
-  value (the number minus the lowest number).
-- **Bus value**: over time, the integer whose bit k is the level of line k. It is not known where any line is not
-  known. It changes at every change of any line.
+- **Line of a bus**: a channel, physical or virtual, with its number in the rule and its bit in the value (the number
+  minus the lowest number). A line is missing when no channel has its number, or when its physical channel was not
+  recorded.
+- **Bus value**: over time, the integer whose bit k is the level of the line of bit k, or 0 for a missing line. It is
+  not known where any present line is not known. It changes at every change of any line.
 - **Lane selection**: the lanes chosen in the legend, used by "Make a bus". It is not saved.
 
 ## Success Criteria *(mandatory)*
@@ -396,8 +437,7 @@ measured time matches the edges of the lines.
   capture. The time to draw a frame stays under the limit of the rendering benchmarks.
 - **SC-004**: Saving and reopening a session restores every bus with its name, lines, place and way of showing in
   100% of the test sessions. A session saved before this feature opens unchanged.
-- **SC-005**: Every name refused by the rule (gap, repeat, other prefix, no number, already in a bus, too many, too
-  few) gives a message that names the channel and the reason, in all six languages.
+- **SC-005**: Every name refused by the rule (repeat, other prefix, no number, already in a bus, too wide, too few) gives a message that names the channel and the reason, in all six languages.
 - **SC-006**: Choosing a bus in the picker fills a bus role with the same channels, in the same order, as choosing
   them line by line, in 100% of the test cases.
 

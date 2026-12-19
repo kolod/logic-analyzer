@@ -33,6 +33,6 @@
 
 - The roadmap's two "to check first" points are settled as assumptions: markers snap to any change of the bus
   value (an edge of one of its lines), and the session leaves room for binary and decimal (FR-025).
-- Choices made without asking, worth confirming in `/speckit-clarify`: "Make a bus" on one lane takes the longest
-  unbroken run; a second bus of the same prefix is named `{prefix}[{high}:{low}]`; a rename of a line that would
-  break its bus is refused; buses are offered only in the picker of the first line of a bus role.
+- Clarified on 2026-12-19 (five questions, see the spec's Clarifications): "Make a bus" on one lane, renaming a
+  line, missing lines counted as 0, buses only in the picker of a role's first line, two ways of showing. Still
+  open, small enough for the plan: the name of a second bus of the same prefix (`{prefix}[{high}:{low}]`).
