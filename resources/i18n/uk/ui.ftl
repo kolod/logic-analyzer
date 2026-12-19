@@ -512,7 +512,6 @@ decoder-generator-rate = Приблизно кожен такий за раху�
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Скасувати
 # The button in the header of a decoder that opens the list of the channels it publishes.
-decoder-virtual-channels = Канали
 settings-decoder-memory = Обмеження пам'яті для результатів декодерів
 settings-decoder-memory-note = Спільне для всіх декодерів. Діє з наступного проходу.
 

@@ -206,8 +206,6 @@ pub enum Message {
     /// A decoder instance was renamed in the panel.
     /// The properties of a decoder are folded or unfolded.
     DecoderToggled(u32),
-    /// The list of the virtual channels of a decoder instance is opened or closed.
-    VirtualChannelsMenu(u32),
     /// Opens the channel picker of a role of an instance, or closes it when it is open.
     PickerOpen(u32, String),
     /// Closes the open channel picker (Escape, or a click outside it).
@@ -559,8 +557,6 @@ pub struct App {
     cache: canvas::Cache,
     cache_key: (u64, Variant, la_i18n::Language, bool),
     open_menu: Option<usize>,
-    /// The decoder instance whose list of virtual channels is open in its block.
-    virtual_menu: Option<u32>,
     /// The channel picker that is open: the instance and the role.
     picker: Option<(u32, String)>,
     /// The text of the open picker's filter.
@@ -839,7 +835,6 @@ impl App {
             cache: canvas::Cache::new(),
             cache_key: (0, variant, la_i18n::Language::En, false),
             open_menu: None,
-            virtual_menu: None,
             picker: None,
             picker_filter: String::new(),
             open_submenu: None,
@@ -2064,14 +2059,6 @@ impl App {
                 if !self.folded_decoders.remove(&id) {
                     self.folded_decoders.insert(id);
                 }
-                Task::none()
-            }
-            Message::VirtualChannelsMenu(id) => {
-                self.virtual_menu = if self.virtual_menu == Some(id) {
-                    None
-                } else {
-                    Some(id)
-                };
                 Task::none()
             }
             Message::PickerOpen(id, role) => {
@@ -3302,7 +3289,7 @@ impl App {
             InstanceState::Cancelled => "decoder-state-cancelled",
             InstanceState::Failed => "decoder-state-failed",
         };
-        // The decoder menu: only for an instance that publishes channels.
+        // The virtual channels the instance publishes, if any.
         let virtual_channels = self.shell.virtual_channels(id);
         let mut header = row![
             button(icons::icon(
@@ -3320,19 +3307,8 @@ impl App {
         ]
         .spacing(4)
         .align_y(iced::Alignment::Center);
-        let menu_open = self.virtual_menu == Some(id) && !virtual_channels.is_empty();
-        if !virtual_channels.is_empty() {
-            header = header.push(
-                button(text(self.t("decoder-virtual-channels")).size(12))
-                    .style(if menu_open {
-                        button::secondary
-                    } else {
-                        button::text
-                    })
-                    .padding([2, 6])
-                    .on_press(Message::VirtualChannelsMenu(id)),
-            );
-        }
+        // The buttons of its virtual channels take one or two short rows: always there, unfolded.
+        let show_virtual = !folded && !virtual_channels.is_empty();
         header = header.push(
             button(icons::icon(Icon::Trash, false))
                 .style(button::text)
@@ -3340,7 +3316,7 @@ impl App {
                 .on_press(Message::Run(Command::RemoveDecoder(id))),
         );
         let mut block = column![header].spacing(3);
-        if menu_open {
+        if show_virtual {
             // Its virtual channels as buttons like those of the channels to record: a filled one
             // is shown as a lane.
             let variant = self.variant;
@@ -3386,11 +3362,10 @@ impl App {
                 }
                 rows = rows.push(line.width(Fill));
             }
+            // Flush with the status line under it.
             block = block.push(container(rows).padding(iced::Padding {
-                top: 0.0,
-                right: 0.0,
                 bottom: 4.0,
-                left: 24.0,
+                ..iced::Padding::ZERO
             }));
         }
         let mut status = self.t(state_key);
@@ -5203,22 +5178,9 @@ mod tests {
             assert!(Instant::now() < deadline, "the decoders did not finish");
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Only the expander publishes channels: one menu button, in its block.
-        let label = app.t("decoder-virtual-channels");
+        // Only the expander publishes channels, and its block shows their buttons with no menu
+        // to open: pressing P0 shows its lane right under the expander's lane.
         let size = iced::Size::new(1180.0, 720.0);
-        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
-        let _ = ui.click(label.as_str());
-        let messages: Vec<Message> = ui.into_messages().collect();
-        assert!(
-            messages
-                .iter()
-                .any(|m| matches!(m, Message::VirtualChannelsMenu(id) if *id == expander)),
-            "{messages:?}"
-        );
-        for message in messages {
-            let _ = app.update(message);
-        }
-        // The buttons of its pins: pressing P0 shows its lane right under the expander's lane.
         let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
         let _ = ui.click("P0");
         let messages: Vec<Message> = ui.into_messages().collect();
@@ -5255,10 +5217,17 @@ mod tests {
             let _ = app.update(message);
         }
         assert!(!lane_names(&app).iter().any(|n| n.contains(".P0")));
-        // A decoder that publishes nothing has no menu button.
+        // Folded, its block hides them; the decoders left publish nothing, so no buttons at all.
+        let _ = app.update(Message::DecoderToggled(expander));
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(ui.find("P0").is_err());
+        }
+        let _ = app.update(Message::DecoderToggled(expander));
         let _ = app.update(Message::Run(Command::RemoveDecoder(expander)));
         let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
-        assert!(ui.find(label.as_str()).is_err());
+        assert!(ui.find("P0").is_err());
     }
 
     fn app_with_capture(name: &str) -> App {

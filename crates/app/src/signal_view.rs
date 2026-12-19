@@ -258,20 +258,41 @@ fn fit(text: &str, max_chars: usize) -> String {
 }
 
 /// About how wide a character of the names is, in logical pixels, at [`TEXT_SIZE`].
-const NAME_CHAR_WIDTH: f32 = 7.0;
+pub(crate) const NAME_CHAR_WIDTH: f32 = 6.5;
 /// About how wide a character of the small numbers is, at [`NUMBER_SIZE`].
-const NUMBER_CHAR_WIDTH: f32 = 5.5;
+const NUMBER_CHAR_WIDTH: f32 = 5.2;
+/// The space kept free at the right edge of the legend, and between two texts on one line.
+pub(crate) const LABEL_GAP: f32 = 6.0;
 
-/// How many characters fit where `base` fit in a legend of the default width, in a legend
-/// `gutter` wide: one more for each `char_width` pixels it is wider, fewer when narrower.
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
-fn label_chars(base: usize, gutter: f32, char_width: f32) -> usize {
-    let extra = ((gutter - GUTTER) / char_width).floor();
-    (base as f32 + extra).max(1.0) as usize
+/// How many characters of `char_width` fit in `room` pixels (at least one).
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn label_chars(room: f32, char_width: f32) -> usize {
+    (room / char_width).floor().max(1.0) as usize
+}
+
+/// The width of `text` at `char_width` pixels a character.
+#[allow(clippy::cast_precision_loss)]
+fn text_width(text: &str, char_width: f32) -> f32 {
+    text.chars().count() as f32 * char_width
+}
+
+/// A name and a small text that share one line of `room` pixels: both whole when they fit;
+/// otherwise the name keeps what it needs up to the room left by the small text (and at least
+/// most of the line), and the small text gets the rest, or nothing when not two characters fit.
+fn share_line(name: &str, small: &str, room: f32) -> (String, String) {
+    let name_width = text_width(name, NAME_CHAR_WIDTH);
+    let small_width = text_width(small, NUMBER_CHAR_WIDTH) + LABEL_GAP;
+    if name_width + small_width <= room {
+        return (name.to_owned(), small.to_owned());
+    }
+    let name_room = (room - small_width).max(room * 0.6).min(name_width);
+    let small_room = room - name_room - LABEL_GAP;
+    let small = if small_room < 2.0 * NUMBER_CHAR_WIDTH {
+        String::new()
+    } else {
+        fit(small, label_chars(small_room, NUMBER_CHAR_WIDTH))
+    };
+    (fit(name, label_chars(name_room, NAME_CHAR_WIDTH)), small)
 }
 
 /// The next colour of the palette for a click on the colour bar (a custom colour goes to the first).
@@ -938,11 +959,17 @@ impl SignalView<'_> {
             });
             left += FOLD_WIDTH;
         }
+        let room = self.gutter - left - LABEL_GAP;
+        let (name, short) = if two_lines {
+            (
+                fit(&bus.name, label_chars(room, NAME_CHAR_WIDTH)),
+                fit(&bus.short, label_chars(room, NUMBER_CHAR_WIDTH)),
+            )
+        } else {
+            share_line(&bus.name, &bus.short, room)
+        };
         frame.fill_text(Text {
-            content: fit(
-                &bus.name,
-                label_chars(if two_lines { 11 } else { 6 }, self.gutter, NAME_CHAR_WIDTH),
-            ),
+            content: name,
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -963,7 +990,7 @@ impl SignalView<'_> {
             )
         };
         frame.fill_text(Text {
-            content: fit(&bus.short, label_chars(12, self.gutter, NUMBER_CHAR_WIDTH)),
+            content: short,
             position: Point::new(x, y),
             color: Color { a: 0.75, ..colour },
             size: Pixels(NUMBER_SIZE),
@@ -2155,19 +2182,22 @@ impl SignalView<'_> {
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
         let number = if two_lines || signal.marks.is_some() {
-            fit(
-                &signal.number,
-                label_chars(16, self.gutter, NUMBER_CHAR_WIDTH),
-            )
+            signal.number.clone()
         } else {
             // One line: the identifier does not fit beside the name, so only the mark.
             message(self.localizer, "lane-virtual")
         };
+        let room = self.gutter - left - LABEL_GAP;
+        let (name, number) = if two_lines {
+            (
+                fit(&signal.name, label_chars(room, NAME_CHAR_WIDTH)),
+                fit(&number, label_chars(room, NUMBER_CHAR_WIDTH)),
+            )
+        } else {
+            share_line(&signal.name, &number, room)
+        };
         frame.fill_text(Text {
-            content: fit(
-                &signal.name,
-                label_chars(if two_lines { 13 } else { 9 }, self.gutter, NAME_CHAR_WIDTH),
-            ),
+            content: name,
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -2401,7 +2431,10 @@ impl SignalView<'_> {
             },
         );
         frame.fill_text(Text {
-            content: fit(&decoder.name, label_chars(14, self.gutter, NAME_CHAR_WIDTH)),
+            content: fit(
+                &decoder.name,
+                label_chars(self.gutter - 8.0 - LABEL_GAP, NAME_CHAR_WIDTH + 0.5),
+            ),
             position: Point::new(8.0, top + lane.height / 2.0),
             color: palette.text,
             size: Pixels(TEXT_SIZE + 1.0),
@@ -3217,10 +3250,17 @@ mod tests {
 
     #[test]
     fn a_wider_legend_shows_more_of_a_name() {
-        assert_eq!(label_chars(13, GUTTER, NAME_CHAR_WIDTH), 13);
-        assert_eq!(label_chars(13, GUTTER + 70.0, NAME_CHAR_WIDTH), 23);
-        assert_eq!(label_chars(13, GUTTER - 30.0, NAME_CHAR_WIDTH), 8);
-        assert_eq!(label_chars(2, 0.0, NAME_CHAR_WIDTH), 1);
+        // A bus header: the name and its short form under it, from the fold arrow on.
+        let room = |gutter: f32| gutter - (BAR_WIDTH + 6.0 + FOLD_WIDTH) - LABEL_GAP;
+        let short = "pcf8574_3.P[7:4]";
+        let at = |gutter: f32| fit(short, label_chars(room(gutter), NUMBER_CHAR_WIDTH));
+        assert_eq!(at(GUTTER), "pcf8574_3.P[7:\u{2026}");
+        assert_eq!(
+            at(GUTTER + 20.0),
+            short,
+            "about the width it takes, not more"
+        );
+        assert_eq!(label_chars(0.0, NAME_CHAR_WIDTH), 1);
     }
 
     #[test]

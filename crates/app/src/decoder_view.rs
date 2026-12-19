@@ -231,6 +231,8 @@ fn left_of(cell: &Cell, gutter: f32, scale: f32) -> f32 {
     }
 }
 
+use crate::signal_view::{LABEL_GAP, NAME_CHAR_WIDTH, label_chars};
+
 fn fit(text: &str, max_chars: usize) -> String {
     if text.chars().count() <= max_chars {
         return text.to_owned();
@@ -451,7 +453,14 @@ pub fn draw_lanes(
             look.variant.annotation(GREY_INDEX),
         );
         frame.fill_text(Text {
-            content: fit(&decoder.name, 14),
+            // Cut to the legend, which the user may have widened.
+            content: fit(
+                &decoder.name,
+                label_chars(
+                    look.gutter - (LANE_BAR_WIDTH + 6.0) - LABEL_GAP,
+                    NAME_CHAR_WIDTH,
+                ),
+            ),
             position: Point::new(LANE_BAR_WIDTH + 6.0, top + lane / 2.0),
             color: label_colour,
             size: Pixels(TEXT_SIZE + 1.0),
