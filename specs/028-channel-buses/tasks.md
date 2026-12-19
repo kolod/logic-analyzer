@@ -100,7 +100,6 @@ drawing belong to US1, and the section to US4.
     order, even when another lane was moved between them;
   - folded, only `LaneSlot::Bus`;
   - as a value, only `LaneSlot::Bus`;
-  - hidden, nothing;
   - a bus with its bit 0 missing (channel flag off) sits at its next present line;
   - two buses, decoder lanes and virtual lanes keep their places.
 - [ ] T007 Add `buses: Vec<Bus>` and `next_bus_id: u32` to `Presentation` in `crates/host/src/presentation.rs`:
@@ -180,7 +179,7 @@ value with crossed changes.
   - a second run of the same prefix is named `D[7:4]`;
   - every refusal of the rule comes back as the command's refusal, with the channel;
   - `SetBusMode` and `FoldBus` change the order as in T006;
-  - `EditBus` colour, height and visible;
+  - `EditBus` colour and height (`Visible` is ignored);
   - `ResetPresentation` removes the buses;
   - `MoveLane` from a bus position moves the bus, and from a line position is refused with `bus.line_moved`;
   - `Shell::lane_menu` on a channel lane offers "Make a bus", disabled with the reason when the run is `TooFew`, and
@@ -263,7 +262,9 @@ that the four lanes are separate and in place.
     - `A0`–`A12` with `A14` gives width 15, bit 13 missing, and the value with bit 13 at 0;
     - refusals name the channel;
   - **`lane_menu`**: "Make a bus" uses the selection when the clicked lane is in it, else the run;
-  - **`UngroupBus`**: the lines stay in place and order, with their own names, colours and heights.
+  - **`UngroupBus`**: the lines stay in place and order, with their own names, colours and heights;
+  - **a physical line not recorded at run time** (its channel switched off, then a capture): it stays in the bus as
+    missing, its bit counts 0, and the next capture that records it brings it back (FR-027).
 - [ ] T021 [P] [US2] Add tests to `crates/host/tests/buses.rs` for renames:
   - `RenameChannel` of a line to `CLK` is refused with `bus.line_rename`, and the name stays;
   - `D3` to `d3` passes;
@@ -326,9 +327,11 @@ cannot come back are dropped with one notice.
     - a channel twice;
     - a name with a dot or over 256 bytes;
   - **a seeded random-input test** in the style of `crates/session/tests/fuzz.rs`;
-  - **canonical form**: an accepted payload re-encodes to the same bytes.
+  - **canonical form**: an accepted payload re-encodes to the same bytes;
+  - **a damaged section**: a file with it opens with no buses, `session.section_ignored` and the capture intact
+    (FR-029).
 - [ ] T028 [P] [US4] Add session tests to `crates/host/tests/buses.rs`:
-  - **save and open**: names, lines, places, modes, folded, colour, height and visible come back;
+  - **save and open**: names, lines, places, modes, folded, colour and height come back;
   - **tab copy and restored tab**: the buses come along;
   - **dropped virtual line**: a virtual line whose instance is gone from `DECO` is dropped, and a bus left with one
     line is dropped, with one `notice-buses-changed`;

@@ -21,7 +21,7 @@ What the test suites cover:
 |---|---|---|
 | the rule of names: every refusal, missing lines, the run of one lane, default labels, virtual identifiers | `crates/host/tests/bus_rule.rs` | FR-001 to FR-004, FR-008, SC-005 |
 | bus segments against a brute-force model: random levels, gaps, not known, lines changing together, missing lines | `crates/host/tests/bus_segments.rs` | FR-012 to FR-016, SC-001 |
-| order: a bus at its bit 0's place, lines after it, folded, hidden, moved, ungrouped in place | `crates/host/tests/bus_order.rs` | FR-006, FR-007, FR-011, FR-018 |
+| order: a bus at its bit 0's place, lines after it, folded, moved, ungrouped in place | `crates/host/tests/bus_order.rs` | FR-006, FR-007, FR-011, FR-018 |
 | commands: make, ungroup, rename, renames of lines, unchecking a virtual line, removing a decoder, selection | `crates/host/tests/buses.rs` | FR-005, FR-009, FR-027, Q2, Q3 |
 | picker and pick mode: the Buses group only on line 0, `AssignBus` with a missing line and a wider bus | `crates/host/tests/buses.rs` | FR-021 to FR-024, SC-006 |
 | markers and the jump to the next change on a bus | `crates/host/tests/buses.rs` | FR-019, FR-020 |
@@ -32,7 +32,8 @@ What the test suites cover:
 ## Manual scenario 1: a port as a value (US1, US2, US6)
 
 1. Start the application, choose the virtual device, rename channels 0 to 7 to `D0` … `D7`, and capture 100 ms.
-2. Right-click the name `D3` and choose **Make a bus**.
+2. Right-click the name `D3` and choose **Make a bus**. Time steps 2 to 4: from the right click to the value lane it
+   takes under 15 seconds without reading documentation (SC-002).
 3. **Expected**:
    - the eight lanes are together under a header `D`, with `D[7:0]` beside it;
    - `D0` is at the top.

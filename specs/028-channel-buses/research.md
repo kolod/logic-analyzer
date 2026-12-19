@@ -22,7 +22,7 @@ The decisions below were taken against `main` at a4271cf (027 merged). They rest
 - a name (empty: the default, FR-008);
 - the number of its bit 0 (`low`, the lowest number of the rule) and its lines as `(bit, ChannelRef)`, with
   `bit = number - low`. A bit with no line is a missing line;
-- the way of showing (`BusMode::Lines` or `BusMode::Value`), `folded`, `visible`, its colour (`None`: the colour of
+- the way of showing (`BusMode::Lines` or `BusMode::Value`), `folded`, its colour (`None`: the colour of
   its bit 0) and its height.
 
 The lines refer to channels by `ChannelRef`, as setups and virtual lanes do. A rename of a physical channel does not
@@ -72,12 +72,12 @@ rule (FR-002).
 **Decision**: the place of a bus is derived from its lines; it is not a slot of its own. `FramePlan::order()` first
 orders the lanes as today. A second step then groups the buses:
 
-1. for each visible bus, the lane of its lowest-numbered present line gives the place;
+1. for each bus, the lane of its lowest-numbered present line gives the place;
 2. its line lanes are taken out of the order;
 3. a `LaneSlot::Bus(n)` (the header, or the value lane) is put at that place;
 4. as lines and unfolded, its line lanes come right after it, in bit order.
 
-A hidden bus takes its lines out and puts nothing in.
+A bus is not hidden (FR-018): to hide its lines, the user ungroups it.
 
 - **Making a bus** moves its lines together after its bit 0 through the existing order operations: the channel order
   for physical lines, the slots for virtual ones. Ungrouping therefore leaves them where they were (FR-006, FR-007).
@@ -197,7 +197,7 @@ New:
 - `UngroupBus(u32)`.
 - `RenameBus { bus, name }`.
 - `SetBusMode { bus, mode }` and `FoldBus { bus, folded }`.
-- `EditBus { bus, edit: LaneEdit }`: colour, visible and height. `Rename` goes through `RenameBus`.
+- `EditBus { bus, edit: LaneEdit }`: colour and height; `Visible` is ignored, because a bus is not hidden. `Rename` goes through `RenameBus`.
 - `SelectLane { lane, how }` and `ClearLaneSelection`.
 - `AssignBus { id, prefix, bus }`: fills the bus role `prefix` of instance `id` from the bus, bit 0 to line 0, with a
   missing line as `ChannelRef::Constant(false)`. The lines after the bus are cleared. A bus wider than the role's `max`

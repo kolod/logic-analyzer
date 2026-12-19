@@ -13,9 +13,9 @@ version            u8          = 1
 bus_count          varint      1..=64
 repeat bus_count times, in the order of Presentation::buses:
     name           string      0..=256 bytes, sanitized form; empty = the default name
-    flags          u8          bit 0 visible; bit 1 folded; bit 2 custom colour; bits 3..7 must be 0
+    flags          u8          bit 0 folded; bit 1 custom colour; bits 2..7 must be 0
     mode           u8          0 lines, 1 hexadecimal; 2..=255 a later mode (read as hexadecimal, kept)
-    colour         only when flag bit 2 is 1: see "Colour" below
+    colour         only when flag bit 1 is 1: see "Colour" below
     height         varint      0 automatic, or MIN_HEIGHT..=MAX_HEIGHT
     low            varint      the number of bit 0 (< 2^32)
     width          u8          1..=32
@@ -28,7 +28,7 @@ repeat bus_count times, in the order of Presentation::buses:
         vchannel   varint      (virtual only) < 32
 ```
 
-**Colour**: written only when flag bit 2 is set. It is a tag byte, 0 for a palette colour (followed by `u8 index`,
+**Colour**: written only when flag bit 1 is set. It is a tag byte, 0 for a palette colour (followed by `u8 index`,
 less than `PALETTE_SIZE`) or 1 for RGB (followed by `u8 r, u8 g, u8 b`). Any other tag is malformed.
 
 **Uniqueness**: a channel appears in at most one bus of the payload.

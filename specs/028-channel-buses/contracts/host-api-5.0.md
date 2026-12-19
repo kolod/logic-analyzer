@@ -8,12 +8,12 @@ is updated in the same merge.
 
 | Command | Effect | Refusals |
 |---|---|---|
-| `MakeBus { from }` | `BusFrom::Run(channel)`: the longest unbroken run of the channel's prefix that holds it; `BusFrom::Selection`: the selected lanes. Makes a bus shown as lines, unfolded, visible, colour of bit 0. Moves its lines together after its bit 0. Clears the selection. | `bus.repeat`, `bus.other_prefix`, `bus.no_number`, `bus.in_bus`, `bus.too_wide`, `bus.too_few`, each naming the channel |
+| `MakeBus { from }` | `BusFrom::Run(channel)`: the longest unbroken run of the channel's prefix that holds it; `BusFrom::Selection`: the selected lanes. Makes a bus shown as lines, unfolded, colour of bit 0. Moves its lines together after its bit 0. Clears the selection. | `bus.repeat`, `bus.other_prefix`, `bus.no_number`, `bus.in_bus`, `bus.too_wide`, `bus.too_few`, each naming the channel |
 | `UngroupBus(bus)` | removes the bus. Its lines stay where they are, as separate lanes. | none (an unknown id is ignored) |
 | `RenameBus { bus, name }` | sanitized; empty gives the default | `bus.name_has_dot`, `bus.name_taken` |
 | `SetBusMode { bus, mode }` | `Lines` or `Hex` | none |
 | `FoldBus { bus, folded }` | folds or unfolds its lines (as lines) | none |
-| `EditBus { bus, edit }` | `LaneEdit::Colour`, `Visible` or `Height` (`Rename` is `RenameBus`) | none |
+| `EditBus { bus, edit }` | `LaneEdit::Colour` or `Height` (`Rename` is `RenameBus`; `Visible` is ignored, a bus is not hidden) | none |
 | `SelectLane { lane, how }` | `Replace`, `Toggle` or `Range` (data-model.md) | ignored for a lane that is not a channel or shown virtual lane |
 | `ClearLaneSelection` | empties the selection | none |
 | `AssignBus { id, prefix, bus }` | fills the bus role from line 0. A missing line gives `Constant(false)`, and the lines after the bus are cleared. A wider bus fills up to `max`, with the notice `bus-lines-left-out`. | as `SetDecoderChannel` (027 bus rules); ignored for a role that is not a bus |
@@ -42,7 +42,7 @@ is updated in the same merge.
 ## Invariants
 
 - A channel is in at most one bus. A bus has 2 to 32 lines, and spans at most 32 bits.
-- `FramePlan::order()` lists a visible bus once, at the place of its lowest-numbered present line. As lines and
+- `FramePlan::order()` lists each bus once, at the place of its lowest-numbered present line. As lines and
   unfolded, its line lanes follow it in bit order. Otherwise no line lane of it is listed.
 - No bus command changes a setup or starts decoding (FR-024). `AssignBus` and `PickLane` change a setup only through
   the same path as `SetDecoderChannel`.

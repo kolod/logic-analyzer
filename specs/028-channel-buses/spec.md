@@ -269,7 +269,8 @@ measured time matches the edges of the lines.
   line is not "not known": it counts as 0.
 - **Moving.** Dragging the header of a bus moves the whole bus. A single line cannot be moved out of its bus or
   inside it, because the order of the lines is that of their numbers.
-- **Hiding a line.** A line of a bus is not hidden on its own. Hiding the bus hides all its lines. A virtual channel
+- **Hiding.** A bus is not hidden, and neither is a line of it on its own: to hide the lines, ungroup the bus first.
+  Folding a bus shown as lines leaves only its header. A virtual channel
   in a bus cannot be unchecked in its decoder's menu; the message says to ungroup the bus first.
 - **Width of 32 bits.** A bus may span up to 32 bits, the widest bus of the supported devices. A wider span is
   refused, and the message says the limit.
@@ -320,8 +321,12 @@ measured time matches the edges of the lines.
 **Names**
 
 - **FR-008**: A new bus MUST be named after its prefix:
-  - with a trailing space or underscore removed (`Channel ` → `Channel`);
-  - when that clashes with a channel or another bus, `{prefix}[{high}:{low}]`.
+  - with a trailing space, underscore or hyphen removed (`Channel ` → `Channel`);
+  - when that clashes with a channel or another bus, `{prefix}[{high}:{low}]`, and then that name followed by ` 2`,
+    ` 3` … until it is free.
+
+  A default name is derived each time it is shown. When it clashes later, for instance after a change of language,
+  the next free form of this list is shown.
 
   The user MUST be able to rename a bus from its header. Bus names MUST follow the rules of channel names: no dot,
   unique among channels and buses ignoring case, and an empty name gives the default back. A name the program gives
@@ -354,8 +359,9 @@ measured time matches the edges of the lines.
 - **FR-016**: Drawing a bus lane MUST cost no more than drawing its lines one by one. The cost MUST be bounded by the
   number of lines and the width of the view, never by the number of samples (Principle VIII).
 - **FR-017**: The choice between value and lines, and the folding, MUST be kept per bus.
-- **FR-018**: A bus as a whole MUST be moved by dragging its header, hidden and shown, recoloured and resized like a
-  lane. Its colour MUST default to the colour of its bit 0. A line MUST NOT be moved on its own while it is in a bus.
+- **FR-018**: A bus as a whole MUST be moved by dragging its header, and recoloured and resized like a lane. A bus
+  is not hidden (ungroup it to hide its lines). Its colour MUST default to the colour of its bit 0. A line MUST NOT
+  be moved on its own while it is in a bus.
 
 **Markers and navigation**
 
@@ -382,7 +388,7 @@ measured time matches the edges of the lines.
   - its name, or none for the default;
   - its lines by their saved identity, as the assignments of decoders store them;
   - its way of showing and whether it is folded;
-  - its colour, height, place and whether it is hidden.
+  - its colour, height and place.
 
   The format MUST leave room for more ways of showing (binary, decimal) without a change of version.
 - **FR-026**: On open:
@@ -401,7 +407,7 @@ measured time matches the edges of the lines.
 - **FR-028**: A capture copied to a tab of its own, and a tab restored after the program was closed, MUST keep its
   buses.
 - **FR-029**: A session saved before this feature MUST open with no buses and no message about them. A session file
-  with a damaged bus entry MUST open with that bus left out and the capture intact.
+  with a damaged bus section MUST open with no buses, a warning, and the capture intact.
 
 **Interface**
 
@@ -421,7 +427,7 @@ measured time matches the edges of the lines.
   - the name, given or default;
   - the lines, in the order of their numbers, bit 0 first, with the numbers in between that are missing;
   - the way of showing (lines or value) and whether it is folded;
-  - colour, height, visibility and place among the lanes.
+  - colour, height and place among the lanes.
 
   A channel belongs to at most one bus.
 - **Line of a bus**: a channel, physical or virtual, with its number in the rule and its bit in the value (the number

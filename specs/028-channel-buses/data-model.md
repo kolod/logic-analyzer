@@ -14,7 +14,6 @@ command is checked: no panic, no indexing on external data.
 | `width` | `u8` | 1 to 32: `high - low + 1`; the bits with no line are missing |
 | `mode` | `BusMode` | `Lines`, `Hex`, or `Other(u8)` (a mode of a later version: drawn as `Hex`, written back as it was) |
 | `folded` | `bool` | only meaningful as `Lines` |
-| `visible` | `bool` | a hidden bus shows nothing, not even its lines |
 | `colour` | `Option<Colour>` | `None`: the colour of its bit 0 |
 | `height` | `u16` | 0 automatic, or `MIN_HEIGHT..=MAX_HEIGHT` |
 
@@ -139,6 +138,5 @@ This list is only filled for the first line of a bus role.
 (none) --MakeBus--> Lines(unfolded)
 Lines <--SetBusMode--> Hex
 Lines(unfolded) <--FoldBus--> Lines(folded)
-any --EditBus(Visible false)--> hidden --EditBus(Visible true)--> as it was
 any --UngroupBus / fewer than two lines--> (none), the lines are separate lanes again in place
 ```
