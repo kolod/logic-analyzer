@@ -7,7 +7,6 @@
 
 use la_decoders::ChannelRef;
 
-use crate::channels::name_key;
 use crate::plan::{BusLinePlan, BusPlan, BusSegment, FramePlan, LaneSlot, Segment};
 use crate::presentation::Colour;
 
@@ -193,7 +192,7 @@ pub fn split_number(identifier: &str) -> Option<(&str, u32)> {
     digits.parse::<u32>().ok().map(|number| (prefix, number))
 }
 
-/// The rule of names (research R2): every channel's identifier is the same prefix, ignoring case,
+/// The rule of names (research R2): every channel's identifier is the same prefix, case included,
 /// followed by a number; no number twice; at least two channels; at most [`MAX_BUS_BITS`] bits from
 /// the lowest number to the highest; none in a bus (`in_bus`). The first channel that breaks it, in
 /// the order given, is the one refused.
@@ -209,7 +208,7 @@ pub fn bus_rule(
         channel: Some(channel),
         reason,
     };
-    let mut prefix: Option<(String, String)> = None;
+    let mut prefix: Option<String> = None;
     let mut numbered: Vec<(u32, ChannelRef)> = Vec::new();
     let mut low = u32::MAX;
     let mut high = 0_u32;
@@ -218,8 +217,8 @@ pub fn bus_rule(
             return Err(refuse(*channel, BusRefusalReason::NoNumber));
         };
         match &prefix {
-            None => prefix = Some((stem.to_owned(), name_key(stem))),
-            Some((_, key)) if *key != name_key(stem) => {
+            None => prefix = Some(stem.to_owned()),
+            Some(first) if first != stem => {
                 return Err(refuse(*channel, BusRefusalReason::OtherPrefix));
             }
             Some(_) => {}
@@ -237,7 +236,7 @@ pub fn bus_rule(
         }
         numbered.push((number, *channel));
     }
-    let (Some((prefix, _)), true) = (prefix, numbered.len() >= 2) else {
+    let (Some(prefix), true) = (prefix, numbered.len() >= 2) else {
         return Err(BusRefusal {
             channel: channels.first().map(|(c, _)| *c),
             reason: BusRefusalReason::TooFew,
@@ -264,7 +263,7 @@ pub fn bus_rule(
 }
 
 /// The longest unbroken run of channels in `shown` (channel and identifier) that holds `clicked`:
-/// the same prefix, ignoring case, and the numbers next to each other, leaving out a channel that
+/// the same prefix, case included, and the numbers next to each other, leaving out a channel that
 /// is in a bus, at most [`MAX_BUS_BITS`] of them. In increasing number. A clicked channel with no
 /// number, in a bus or not in `shown` is alone, so that the rule says why.
 #[must_use]
@@ -283,11 +282,10 @@ pub fn run_of(
     if in_bus(clicked) {
         return alone;
     }
-    let key = name_key(stem);
+    let key = stem;
     let find = |n: u32| {
         shown.iter().find(|(channel, identifier)| {
-            !in_bus(*channel)
-                && split_number(identifier).is_some_and(|(s, m)| m == n && name_key(s) == key)
+            !in_bus(*channel) && split_number(identifier).is_some_and(|(s, m)| m == n && s == key)
         })
     };
     let mut low = number;
@@ -795,12 +793,11 @@ impl crate::shell::Shell {
         channel: u8,
         shown: &str,
     ) -> Result<Option<(u32, BusLines)>, la_core::Error> {
-        let key = name_key(shown);
         let presentation = &state.presentation;
         if presentation
             .buses
             .iter()
-            .any(|b| !b.name.is_empty() && name_key(&b.name) == key)
+            .any(|b| !b.name.is_empty() && b.name == shown)
         {
             return Err(crate::error::bus_refused(
                 crate::error::BUS_NAME_TAKEN,
@@ -838,7 +835,7 @@ impl crate::shell::Shell {
     }
 
     /// `Command::RenameBus` (research R5): sanitized; empty gives the default name back; refused
-    /// for a name with a dot, or one that a channel or another bus has (ignoring case).
+    /// for a name with a dot, or one that a channel or another bus has (case included).
     pub(crate) fn rename_bus(
         &self,
         state: &mut crate::state::State,
@@ -860,7 +857,6 @@ impl crate::shell::Shell {
             )));
         }
         if !name.is_empty() {
-            let key = name_key(&name);
             let channels = state
                 .presentation
                 .channels
@@ -877,7 +873,7 @@ impl crate::shell::Shell {
                         .filter(|b| b.id != id)
                         .map(|b| b.name.clone()),
                 )
-                .any(|other| name_key(&other) == key);
+                .any(|other| other == name);
             if taken {
                 return Err(Reject::Failed(crate::error::bus_refused(
                     crate::error::BUS_NAME_TAKEN,
@@ -1028,7 +1024,7 @@ impl crate::shell::Shell {
             .channels
             .iter()
             .filter(|s| !s.name.is_empty())
-            .map(|s| name_key(&s.name))
+            .map(|s| s.name.clone())
             .collect();
         let unnamed: Vec<u8> = presentation
             .channels
@@ -1041,8 +1037,7 @@ impl crate::shell::Shell {
                 .and_then(|(_, number)| u8::try_from(number).ok())
                 .filter(|index| unnamed.contains(index))
                 .is_some_and(|index| {
-                    name_key(&self.channel_identifier_in(state, ChannelRef::Physical(index)))
-                        == name_key(name)
+                    self.channel_identifier_in(state, ChannelRef::Physical(index)) == name
                 })
         };
         taken.extend(
@@ -1050,7 +1045,7 @@ impl crate::shell::Shell {
                 .buses
                 .iter()
                 .filter(|b| !b.name.is_empty())
-                .map(|b| name_key(&b.name)),
+                .map(|b| b.name.clone()),
         );
         let mut names = Vec::with_capacity(presentation.buses.len());
         for bus in &presentation.buses {
@@ -1065,9 +1060,9 @@ impl crate::shell::Shell {
                 .and_then(|i| split_number(&i).map(|(prefix, _)| prefix.to_owned()))
                 .unwrap_or_default();
             let name = default_bus_name(&prefix, bus.low, bus.width, |n| {
-                taken.contains(&name_key(n)) || a_default_label(n)
+                taken.iter().any(|t| t == n) || a_default_label(n)
             });
-            taken.push(name_key(&name));
+            taken.push(name.clone());
             names.push(name);
         }
         names

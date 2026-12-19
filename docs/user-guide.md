@@ -118,17 +118,24 @@ The legend is the strip at the left of the signals, one row for each channel:
   signal is on. A very low row shows the number at its right edge instead.
 - **Click the name** to select the lane (see [Buses](#buses) for what a selection is for); **click it
   again** once it is selected to rename the channel in place: Enter accepts, Escape cancels. Ctrl+click
-  and Shift+click never rename. An empty name gives back the default one. Names are yours and are never translated. Two channels cannot have the
-  same name (`CLK` and `clk` are the same name, and so is the default label of another channel, such
-  as `Channel 2`), and a name cannot contain a dot, because the dot separates a decoder from its
-  channel in names such as `pcf8574_1.P0`. A refused name says why, and the old one stays. `0` and `1`
-  are allowed: they are still channels, not the constant levels. The name of a bus is taken too, and a
-  line of a bus keeps a name that fits its bus (see [Buses](#buses)).
+  and Shift+click never rename. An empty name gives back the default one. Names are yours and are
+  never translated. Two channels cannot have the same name (`CLK` and `clk` are the same name, and so
+  is the default label of another channel, such as `Channel 2`), and a name cannot contain a dot,
+  because the dot separates a decoder from its channel in names such as `pcf8574_1.P0`. A refused name
+  says why, and the old one stays. `0` and `1` are allowed: they are still channels, not the constant
+  levels. The name of a bus is taken too, and a line of a bus keeps a name that fits its bus (see
+  [Buses](#buses)).
+- **Renaming several channels**: while a name is edited, **Tab** accepts it and goes on to the next
+  channel down (**Shift+Tab**: up), scrolling it into view. When the name you typed ends with a number,
+  the next one is offered with the next number (`D0`, Tab, `D1` is offered; Tab again takes it). A click
+  on another channel's name also accepts the name and edits that one.
 - **Drag the name** up or down to move the channel; a line shows where it will land. Release outside
   the legend to cancel. A line of a bus moves only with its bus.
 - **Drag the border** below a row to make the signal taller or shorter (24 to 240 pixels);
   **double-click** the border to give the height back to the program.
 - The mouse wheel over the legend scrolls it when the signals do not fit.
+- **Drag the right edge of the legend** to make it wider for long names (80 to 480 pixels);
+  **double-click** the edge for the default width. The width is kept for the next start.
 - **The lane of a decoder** (the row with its name, for example I2C) is a row like the others: drag its
   name to put it anywhere among the signals (under SDA and SCL, say), drag its border to make it taller
   or shorter, double-click the border for the height it needs. It has no colour bar and no name to edit.
@@ -145,14 +152,14 @@ A **bus** groups channels that carry one value, such as the eight data lines `D0
 port. It has one header row in the legend, and it can be shown as its lines or as one lane with its value
 in hexadecimal.
 
-**The rule of names.** The lines of a bus are found by their names: the same beginning (the prefix,
-ignoring case) followed by a number, such as `D0`, `D1`, `D2` or `DB4` to `DB7`. The line with the lowest
-number is bit 0, and the bit of each line is its number minus that one. A bus needs at least two lines,
-its numbers span at most 32, no number may appear twice, and a channel is in one bus at most. The default
-labels (`Channel 0`, `Channel 1`…) follow the rule too. A shown virtual channel can be a line: its name
-for the rule is `pcf8574_1.P4`, so the pins of one decoder make a bus, but they never share a bus with
-recorded channels or with another decoder's pins. When the rule is not met, no bus is made, and the
-message names the channel and says why.
+**The rule of names.** The lines of a bus are found by their names: the same beginning (the prefix, case
+included) followed by a number, such as `D0`, `D1`, `D2` or `DB4` to `DB7`; `d0` and `D1` have different
+prefixes. The line with the lowest number is bit 0, and the bit of each line is its number minus that
+one. A bus needs at least two lines, its numbers span at most 32, no number may appear twice, and a
+channel is in one bus at most. The default labels (`Channel 0`, `Channel 1`…) follow the rule too. A
+shown virtual channel can be a line: its name for the rule is `pcf8574_1.P4`, so the pins of one decoder
+make a bus, but they never share a bus with recorded channels or with another decoder's pins. When the
+rule is not met, no bus is made, and the message names the channel and says why.
 
 **Missing lines.** A number left out between the lowest and the highest is a **missing line**: it counts
 as 0 in the value, and the header lists it. A recorded channel that the next capture does not record stays
@@ -174,8 +181,8 @@ the default labels, in the language shown), or `D[7:0]` when that name is taken.
 **The header** shows the name, the lines in short form (`D[7:0]`) and the missing lines, if any.
 
 - Click the **arrow** to fold the lines away or bring them back.
-- Click the **name** to rename the bus. The rules of channel names apply: no dot, and no name used by a
-  channel or another bus. An empty name gives back the default.
+- Click the **name** to rename the bus. No dot, and no name used by a channel or another bus; here the
+  case counts, so a bus `data` can sit next to a channel `DATA`. An empty name gives back the default.
 - Click the **coloured bar** for the next colour, drag the **border** below it for the height, and **drag
   the name** to move the whole bus. A bus is never hidden: ungroup it to hide its lines.
 - **Right-click** it for **Show as a value** or **Show as lines**, **Fold** or
@@ -190,8 +197,8 @@ that changed, and the arrows at its ends jump to the next or the previous change
 **Ungroup** removes the bus. Its channels stay where they are, as separate lanes, each with its own name,
 colour and height.
 
-**Renaming a line.** A line of a bus can be renamed only to a name that keeps it in its bus, such as `d3`
-for `D3`; for any other name, ungroup the bus first.
+**Renaming a line.** A line of a bus can be renamed only to a name that keeps it in its bus, with the same
+prefix and number; for any other name, `d3` for `D3` included, ungroup the bus first.
 
 **Virtual lines.** A virtual channel that is a line of a bus stays shown: its button in the decoder's block
 cannot be released, and it cannot be hidden, until the bus is ungrouped. Removing its decoder takes its

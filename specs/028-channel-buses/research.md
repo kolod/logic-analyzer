@@ -133,12 +133,13 @@ next to 16 separate lanes (SC-003).
 - **Default name**: the prefix, with a trailing space, `_` or `-` removed. When that clashes (name key) with a channel
   or another bus, the name is `{prefix}[{high}:{low}]`, and then ` 2`, ` 3` … until it is free.
 - **User names**: `RenameBus` takes a user name, which follows `RenameChannel`'s rules (sanitized, no dot, unique among
-  channels and buses by name key; empty gives the default).
+  channels and buses by name key; empty gives the default). Since the manual run (2026-12-19) a bus name is compared
+  with its case.
 - **Renaming a channel**:
   - `RenameChannel` also refuses a channel name equal to a bus name (`bus.name_taken`);
   - for a line of a bus, it runs the rule (R2) on the bus with the new name and refuses with `bus.line_rename` when it
     fails. The message says to ungroup the bus first (clarification Q2);
-  - a change of case only passes.
+  - a change of case only passed at first; since the manual run (2026-12-19) the case counts, so it is refused.
 - **Default labels**: they follow the language. A bus whose name is the default shows the new prefix after a change of
   language, because the name is derived when it is drawn.
 

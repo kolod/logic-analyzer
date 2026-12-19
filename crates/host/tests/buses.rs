@@ -834,7 +834,10 @@ fn renames_keep_bus_and_channel_names_apart_and_lines_inside_the_rule() {
     assert_eq!(style(&shell, 4).name, "D3");
     assert!(matches!(rename(&mut shell, 4, "E3"), Outcome::Failed(_)));
     assert!(matches!(rename(&mut shell, 4, "D2"), Outcome::Failed(_)));
-    assert!(matches!(rename(&mut shell, 4, "d3"), Outcome::Done(_)));
+    // The prefix keeps its case: `d3` is not a line of `D`.
+    assert!(matches!(rename(&mut shell, 4, "d3"), Outcome::Failed(_)));
+    assert_eq!(last_notice(&shell).0, "bus.line_rename");
+    assert_eq!(style(&shell, 4).name, "D3");
     assert_eq!(shell.frame_plan(SIZE).buses[0].missing.len(), 0);
 
     // Bus names.
@@ -850,12 +853,16 @@ fn renames_keep_bus_and_channel_names_apart_and_lines_inside_the_rule() {
         rename_bus(&mut shell, "Data"),
         Outcome::Ignored(_)
     ));
-    // A channel cannot take it, ignoring case.
-    assert!(matches!(rename(&mut shell, 1, "DATA"), Outcome::Failed(_)));
+    // A channel cannot take it; the case counts.
+    assert!(matches!(rename(&mut shell, 1, "Data"), Outcome::Failed(_)));
     assert_eq!(last_notice(&shell).0, "bus.name_taken");
     assert_eq!(style(&shell, 1).name, "A");
-    // It cannot take a channel's name, nor a dot.
-    assert!(matches!(rename_bus(&mut shell, "b"), Outcome::Failed(_)));
+    assert!(matches!(rename(&mut shell, 1, "DATA"), Outcome::Done(_)));
+    assert!(matches!(rename(&mut shell, 1, "A"), Outcome::Done(_)));
+    // It cannot take a channel's name, nor a dot; `b` is not `B`.
+    assert!(matches!(rename_bus(&mut shell, "b"), Outcome::Done(_)));
+    assert!(matches!(rename_bus(&mut shell, "Data"), Outcome::Done(_)));
+    assert!(matches!(rename_bus(&mut shell, "B"), Outcome::Failed(_)));
     assert_eq!(last_notice(&shell).0, "bus.name_taken");
     assert!(matches!(
         rename_bus(&mut shell, "Data.x"),

@@ -37,6 +37,11 @@ pub enum Message {
     Key(keyboard::Event),
     /// The signal area has this width in logical pixels.
     AreaResized(f32),
+    /// The right edge of the legend strip is being dragged: the strip would be this wide.
+    LegendDrag(f32),
+    /// The drag of the right edge of the legend strip ended (or a double click asked for the
+    /// default): the strip is this wide, and the width is saved.
+    LegendDragEnd(f32),
     /// An icon of the strip at the right edge was clicked: this is the view that results.
     SidePanel(la_host::SidePanel),
     /// The user clicked the name of a channel or of a virtual channel (the channel and the top of
@@ -58,6 +63,12 @@ pub enum Message {
     ChannelNameAccept,
     /// The editor is cancelled (Escape).
     ChannelNameCancel,
+    /// Tab in the editor: the name is accepted and the editor goes on to this channel (the top of
+    /// its lane), offering the name with the next number when the accepted one ends with a number.
+    ChannelNameNext(ChannelRef, f32),
+    /// A press on the name of another channel while editing: the name is accepted and the editor
+    /// goes on to this channel (the top of its lane), with its own name.
+    ChannelNameSwitch(ChannelRef, f32),
     /// Run a host command.
     Run(Command),
     /// A menu title was clicked.
@@ -610,6 +621,8 @@ pub struct App {
     remember_choice: bool,
     /// The splitter of the panel is being dragged.
     splitter: Option<SplitterDrag>,
+    /// The width of the legend strip while its edge is being dragged.
+    legend_drag: Option<f32>,
     about_open: bool,
     memory_text: String,
     decoder_memory_text: String,
@@ -624,6 +637,18 @@ enum NameOf {
     Channel(ChannelRef),
     /// A bus, by id.
     Bus(u32),
+}
+
+/// `name` with its trailing number one higher, its digits as many as before at least (`D7` gives
+/// `D8`, `D09` gives `D10`, `A99` gives `A100`); `None` when it does not end with a number.
+fn next_numbered(name: &str) -> Option<String> {
+    let stem = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    let digits = name.get(stem.len()..)?;
+    if digits.is_empty() {
+        return None;
+    }
+    let next = digits.parse::<u64>().ok()?.checked_add(1)?;
+    Some(format!("{stem}{next:0width$}", width = digits.len()))
 }
 
 /// The in-place editor of a channel or bus name.
@@ -851,6 +876,7 @@ impl App {
             settings_open: false,
             remember_choice: false,
             splitter: None,
+            legend_drag: None,
             about_open: false,
             memory_text: String::new(),
             decoder_memory_text: String::new(),
@@ -1739,6 +1765,22 @@ impl App {
                 self.editing = None;
                 Task::none()
             }
+            Message::ChannelNameNext(next, top) => {
+                let typed = self.editing.as_ref().map(|edit| edit.text.clone());
+                let accepted = self.update(Message::ChannelNameAccept);
+                let opened = self.update(Message::EditChannelName(next, top));
+                if let (Some(suggested), Some(edit)) =
+                    (typed.as_deref().and_then(next_numbered), &mut self.editing)
+                {
+                    edit.text = suggested;
+                }
+                Task::batch([accepted, opened])
+            }
+            Message::ChannelNameSwitch(next, top) => {
+                let accepted = self.update(Message::ChannelNameAccept);
+                let opened = self.update(Message::EditChannelName(next, top));
+                Task::batch([accepted, opened])
+            }
             Message::Key(_) | Message::Noop => Task::none(),
             Message::ShowLog => {
                 self.open_menu = None;
@@ -1949,6 +1991,18 @@ impl App {
             }
             Message::ChannelVisible(channel, visible) => {
                 self.run(Command::SetChannelVisible { channel, visible })
+            }
+            Message::LegendDrag(width) => {
+                let (low, high) = la_host::settings::LEGEND_WIDTH_RANGE;
+                self.legend_drag = Some(width.clamp(low as f32, high as f32));
+                // The labels are cut to the width of the legend, in the cached layer.
+                self.cache.clear();
+                Task::none()
+            }
+            Message::LegendDragEnd(width) => {
+                self.legend_drag = None;
+                self.cache.clear();
+                self.run(Command::SetLegendWidth(width.max(0.0).round() as u32))
             }
             Message::AreaResized(width) => {
                 let pixels = width.max(1.0) as u32;
@@ -2738,6 +2792,19 @@ impl App {
             .enabled_when
             .is_enabled(self.shell.state())
             .then_some(table_index);
+    }
+
+    /// The width of the legend strip: the one being dragged, else the saved one, else the default.
+    fn legend_width(&self) -> f32 {
+        let (low, high) = la_host::settings::LEGEND_WIDTH_RANGE;
+        self.legend_drag.unwrap_or_else(|| {
+            self.shell
+                .state()
+                .settings
+                .legend_width
+                .unwrap_or(la_host::settings::DEFAULT_LEGEND_WIDTH)
+                .clamp(low, high) as f32
+        })
     }
 
     /// The width of the panel: the one being dragged, else the saved one, else the default.
@@ -4237,12 +4304,17 @@ impl App {
             variant: self.variant,
             localizer: self.shell.localizer(),
             editing: self.editing.is_some(),
+            renaming: match self.editing.as_ref().map(|edit| edit.channel) {
+                Some(NameOf::Channel(channel)) => Some(channel),
+                _ => None,
+            },
             placement: self.shell.state().placement,
             preview: self.placement_preview,
             drag_end: self.shell.state().drag,
             joining: self.marker_joining,
             sample_marks: self.shell.state().settings.show_sample_marks,
             selected: &self.shell.state().lane_selection.lanes,
+            gutter: self.legend_width(),
         })
         .width(Fill)
         .height(Fill);
@@ -4268,7 +4340,7 @@ impl App {
                     .id(NAME_EDITOR)
                     .size(13)
                     .padding(2)
-                    .width(crate::lane_layout::GUTTER - 14.0)
+                    .width(self.legend_width() - 14.0)
                     .on_input(Message::ChannelNameInput)
                     .on_submit(Message::ChannelNameAccept);
                 stack![
@@ -6525,6 +6597,81 @@ mod tests {
             .map(|c| c.index)
             .collect();
         assert_eq!(again, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_next_number_keeps_the_digits() {
+        assert_eq!(next_numbered("D7").as_deref(), Some("D8"));
+        assert_eq!(next_numbered("D09").as_deref(), Some("D10"));
+        assert_eq!(next_numbered("A99").as_deref(), Some("A100"));
+        assert_eq!(
+            next_numbered("pcf8574_1.P4").as_deref(),
+            Some("pcf8574_1.P5")
+        );
+        assert_eq!(next_numbered("7").as_deref(), Some("8"));
+        assert_eq!(next_numbered("CLK"), None);
+        assert_eq!(next_numbered(""), None);
+    }
+
+    #[test]
+    fn tab_accepts_the_name_and_offers_the_next_number_on_the_next_channel() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("legend-tab");
+        let name = |app: &App, index: u8| {
+            app.shell
+                .state()
+                .presentation
+                .channels
+                .iter()
+                .find(|c| c.index == index)
+                .unwrap()
+                .name
+                .clone()
+        };
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(0), 40.0));
+        let _ = app.update(Message::ChannelNameInput("D0".to_owned()));
+        let _ = app.update(Message::ChannelNameNext(ChannelRef::Physical(1), 100.0));
+        assert_eq!(name(&app, 0), "D0");
+        let edit = app.editing.as_ref().unwrap();
+        assert_eq!(edit.channel, NameOf::Channel(ChannelRef::Physical(1)));
+        assert_eq!(edit.text, "D1");
+        // Tab again takes the offer as it is.
+        let _ = app.update(Message::ChannelNameNext(ChannelRef::Physical(2), 160.0));
+        assert_eq!(name(&app, 1), "D1");
+        assert_eq!(app.editing.as_ref().unwrap().text, "D2");
+        // A name with no number offers the channel's own.
+        let _ = app.update(Message::ChannelNameInput("CLK".to_owned()));
+        let _ = app.update(Message::ChannelNameNext(ChannelRef::Physical(3), 220.0));
+        assert_eq!(name(&app, 2), "CLK");
+        assert_eq!(app.editing.as_ref().unwrap().text, "");
+        // Escape leaves the offer out.
+        let _ = app.update(Message::ChannelNameCancel);
+        assert!(app.editing.is_none());
+        assert_eq!(name(&app, 3), "");
+        // A press on another name accepts and edits that one, with its own name.
+        let _ = app.update(Message::EditChannelName(ChannelRef::Physical(3), 220.0));
+        let _ = app.update(Message::ChannelNameInput("SDA".to_owned()));
+        let _ = app.update(Message::ChannelNameSwitch(ChannelRef::Physical(0), 40.0));
+        assert_eq!(name(&app, 3), "SDA");
+        assert_eq!(app.editing.as_ref().unwrap().text, "D0");
+    }
+
+    #[test]
+    fn the_legend_follows_its_edge_and_keeps_the_width_it_was_left_at() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("legend-width");
+        let default = la_host::settings::DEFAULT_LEGEND_WIDTH as f32;
+        assert!((crate::lane_layout::GUTTER - default).abs() < f32::EPSILON);
+        assert!((app.legend_width() - default).abs() < f32::EPSILON);
+        let _ = app.update(Message::LegendDrag(200.0));
+        assert!((app.legend_width() - 200.0).abs() < f32::EPSILON);
+        assert_eq!(app.shell.state().settings.legend_width, None);
+        let _ = app.update(Message::LegendDrag(10_000.0));
+        let (_, widest) = la_host::settings::LEGEND_WIDTH_RANGE;
+        assert!((app.legend_width() - widest as f32).abs() < f32::EPSILON);
+        let _ = app.update(Message::LegendDragEnd(210.0));
+        assert_eq!(app.shell.state().settings.legend_width, Some(210));
+        assert!((app.legend_width() - 210.0).abs() < f32::EPSILON);
     }
 
     #[test]

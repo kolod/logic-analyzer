@@ -47,8 +47,8 @@ Out of scope:
   clicked channel's prefix that holds it (`D3` among `D0` to `D7` takes all eight); a part of a run is made from a
   selection.
 - Q: What happens when a line of a bus is renamed so that it no longer follows the rule (`D3` → `CLK`)? → A: The
-  rename is refused with a message that says to ungroup the bus first; a rename that keeps the rule (`D3` → `d3`) is
-  accepted.
+  rename is refused with a message that says to ungroup the bus first; a rename that keeps the rule (`D3` → `D03`) is
+  accepted. (Since the feedback below, `D3` → `d3` breaks the rule.)
 - Q: Can a bus exist without some of its lines (a chip that uses only part of the width, or a channel not recorded),
   and what is a missing bit in the value? → A: Yes. A bus may have missing lines, from the start (made from a
   selection with a gap) or later (a physical line not recorded by the next capture). A line's bit is its number
@@ -62,6 +62,15 @@ Out of scope:
   value (one lane in place of the lines).
 - Agreed with the plan (2026-12-19): FR-031 narrowed to the lane menu and the picker, because the legend is operated
   with the mouse (research R13); a plain click on a name selects, and a second click renames (research R7, FR-032).
+
+### Feedback from the manual run (2026-12-19)
+
+- The names of buses, and the prefix of the rule, are case-sensitive: `d0` and `D1` are of two prefixes, and a bus
+  `data` may sit next to a channel or bus `DATA`. Channel names among themselves still ignore case (FR-001, FR-008,
+  FR-009).
+- Long names did not fit the legend: its right edge is dragged to widen it, and the width is kept (FR-033).
+- Renaming one channel after another took four clicks each: Tab goes on to the next channel, offering the next
+  number, and a click on another name while editing edits that one (FR-034).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -243,13 +252,13 @@ measured time matches the edges of the lines.
   - a single channel;
   - a span wider than 32 bits (`D0` and `D40`).
 
-  The prefix is compared as names are, ignoring case. A gap in the numbers is allowed: the lines in it are missing.
+  The prefix is compared with its case. A gap in the numbers is allowed: the lines in it are missing.
 - **Default names.** A channel with its default name (`Channel 3`) follows the rule like any other, and its prefix
   is the default label in the current language.
 - **Two buses of one prefix.** When `D0` to `D3` and `D4` to `D7` are made into two buses, the second cannot be named
   `D`. It is named `D[7:4]`, and later ones with the same clash get the same form.
 - **Renaming a bus.** A bus is renamed from its header in the legend, like a channel. The name follows the rules of
-  channel names (no dot, no clash with a channel or another bus, ignoring case), and an empty name gives the default
+  channel names (no dot, no clash with a channel or another bus, case included), and an empty name gives the default
   back. A channel cannot be renamed to the name of a bus.
 - **Renaming a line.** A line of a bus cannot be renamed in a way that breaks the rule. The rename is refused with a
   message that says to ungroup the bus first.
@@ -287,7 +296,7 @@ measured time matches the edges of the lines.
 **Making and undoing a bus**
 
 - **FR-001**: A user MUST be able to make a bus from channels whose names follow the rule:
-  - the same prefix, ignoring case, followed by a decimal number;
+  - the same prefix, case included, followed by a decimal number;
   - no number repeated;
   - at least 2 channels, spanning at most 32 bits from the lowest number to the highest;
   - none already in a bus.
@@ -329,11 +338,11 @@ measured time matches the edges of the lines.
   the next free form of this list is shown.
 
   The user MUST be able to rename a bus from its header. Bus names MUST follow the rules of channel names: no dot,
-  unique among channels and buses ignoring case, and an empty name gives the default back. A name the program gives
+  unique among channels and buses with the case counted, and an empty name gives the default back. A name the program gives
   may hold a dot, because the prefix of a virtual channel does (`pcf8574_1.P`).
 - **FR-009**: A rename of a channel to the name of a bus MUST be refused. A rename of a line of a bus that would break
   the rule for that bus MUST be refused, with a message that says to ungroup the bus first. A rename that keeps the
-  rule (the same prefix and number, other case) MUST be accepted.
+  rule (the same prefix, case included, and number) MUST be accepted.
 
 **Showing a bus**
 
@@ -419,6 +428,12 @@ measured time matches the edges of the lines.
   possible from the keyboard through the channel picker.
 - **FR-032**: A plain click on a channel's name MUST select its lane. A second click on the name of a lane that is
   already selected MUST start the rename in place. Ctrl+click and Shift+click MUST never start a rename.
+- **FR-033**: The right edge of the legend MUST be dragged to set its width, from 80 to 480 pixels; a double-click
+  on it MUST give the default (112). The width MUST be kept in the settings.
+- **FR-034**: While a channel name is edited, Tab MUST accept it and edit the next channel lane down (Shift+Tab: up),
+  scrolled into view; with none, Tab only accepts. When the accepted name ends with a number, the next one MUST be
+  offered with that number plus one, keeping its digits (`D07` → `D08`). A click on another channel's name while
+  editing MUST accept and edit that one; any other click accepts.
 
 ### Key Entities
 

@@ -79,6 +79,9 @@ pub struct SignalView<'a> {
     pub localizer: &'a Localizer,
     /// A channel name is being edited: a press anywhere in the view accepts it.
     pub editing: bool,
+    /// The channel (physical or virtual) whose name is being edited, if one is: Tab goes on to the
+    /// next lane, and a press on another name goes on to that one.
+    pub renaming: Option<ChannelRef>,
     /// The marker being placed with the mouse, if any.
     pub placement: Option<Placement>,
     /// What the pointer means to that placement; `None` while it is not over the signal area.
@@ -92,6 +95,9 @@ pub struct SignalView<'a> {
     pub sample_marks: bool,
     /// The lanes selected to make a bus of (`specs/028-channel-buses`), by channel.
     pub selected: &'a BTreeSet<ChannelRef>,
+    /// The width of the legend strip, in logical pixels ([`GUTTER`] until the user drags its
+    /// edge).
+    pub gutter: f32,
 }
 
 /// A press in the legend strip that has not been released yet.
@@ -116,7 +122,12 @@ enum Drag {
         start_height: f32,
         start_y: f32,
     },
+    /// The right edge of the legend strip is being dragged: the strip gets wider or narrower.
+    Legend { start_width: f32, start_x: f32 },
 }
+
+/// How far from the right edge of the legend strip a press grabs it, either way.
+const LEGEND_EDGE: f32 = 4.0;
 
 /// The room around the text of the time under the pointer.
 const HOVER_PAD_X: f32 = 5.0;
@@ -161,12 +172,12 @@ fn hover_label_size(content: &str) -> Size {
 /// Where the box with the time goes: below and to the right of the crosshair; below and to the left
 /// when there is no room on the right; above when there is no room below. It never covers the
 /// time axis or the legend.
-fn hover_label_rect(pointer: Point, size: Size, label: Size) -> Rectangle {
+fn hover_label_rect(pointer: Point, size: Size, label: Size, left: f32) -> Rectangle {
     let right_fits = pointer.x + HOVER_OFFSET + label.width <= size.width - 2.0;
     let x = if right_fits {
         pointer.x + HOVER_OFFSET
     } else {
-        (pointer.x - HOVER_OFFSET - label.width).max(GUTTER)
+        (pointer.x - HOVER_OFFSET - label.width).max(left)
     };
     let below_fits = pointer.y + HOVER_OFFSET + label.height <= size.height - 2.0;
     let y = if below_fits {
@@ -219,6 +230,8 @@ pub struct ViewState {
     drag: Option<Drag>,
     /// The last press on a border, for the double click.
     last_border: Option<(Instant, usize)>,
+    /// The last press on the right edge of the legend strip, for the double click.
+    last_legend_edge: Option<Instant>,
     /// How far each channel lane is moved aside, right now, while a lane is carried: the lanes
     /// between the old slot and the new one make room (see [`Layout::shifts`]).
     shifts: Vec<f32>,
@@ -242,6 +255,23 @@ fn fit(text: &str, max_chars: usize) -> String {
     }
     let kept: String = text.chars().take(max_chars.saturating_sub(1)).collect();
     format!("{kept}\u{2026}")
+}
+
+/// About how wide a character of the names is, in logical pixels, at [`TEXT_SIZE`].
+const NAME_CHAR_WIDTH: f32 = 7.0;
+/// About how wide a character of the small numbers is, at [`NUMBER_SIZE`].
+const NUMBER_CHAR_WIDTH: f32 = 5.5;
+
+/// How many characters fit where `base` fit in a legend of the default width, in a legend
+/// `gutter` wide: one more for each `char_width` pixels it is wider, fewer when narrower.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn label_chars(base: usize, gutter: f32, char_width: f32) -> usize {
+    let extra = ((gutter - GUTTER) / char_width).floor();
+    (base as f32 + extra).max(1.0) as usize
 }
 
 /// The next colour of the palette for a click on the colour bar (a custom colour goes to the first).
@@ -429,7 +459,7 @@ impl SignalView<'_> {
     }
 
     fn layout(&self, height: f32, scroll: f32) -> Layout {
-        Layout::new(&self.specs(), height, scroll)
+        Layout::new(&self.specs(), height, scroll).with_gutter(self.gutter)
     }
 
     /// The button that scrolls to an edge under the pointer: what it follows, the side and where
@@ -442,7 +472,8 @@ impl SignalView<'_> {
         width: f32,
         layout: &Layout,
     ) -> Option<(EdgeTarget, EdgeDirection, Rectangle)> {
-        if self.plan.state != FrameState::Ok || position.x < GUTTER || position.y < AXIS_HEIGHT {
+        if self.plan.state != FrameState::Ok || position.x < self.gutter || position.y < AXIS_HEIGHT
+        {
             return None;
         }
         let index = (0..layout.count()).find(|i| {
@@ -464,8 +495,8 @@ impl SignalView<'_> {
         let top = lane.top + (lane.height - EDGE_BUTTON) / 2.0;
         let (direction, left) = if edge_after && position.x >= width - EDGE_ZONE {
             (EdgeDirection::Next, width - EDGE_ZONE)
-        } else if edge_before && position.x <= GUTTER + EDGE_ZONE {
-            (EdgeDirection::Previous, GUTTER + EDGE_MARGIN)
+        } else if edge_before && position.x <= self.gutter + EDGE_ZONE {
+            (EdgeDirection::Previous, self.gutter + EDGE_MARGIN)
         } else {
             return None;
         };
@@ -491,7 +522,7 @@ impl SignalView<'_> {
     /// The lane whose waveform area the pointer is in; `None` over the ruler, the legend, between
     /// lanes or outside the lanes.
     fn slot_under(&self, position: Point, layout: &Layout) -> Option<LaneSlot> {
-        if position.x < GUTTER || position.y < AXIS_HEIGHT {
+        if position.x < self.gutter || position.y < AXIS_HEIGHT {
             return None;
         }
         let lane = (0..layout.count()).find(|i| {
@@ -527,9 +558,9 @@ impl SignalView<'_> {
     /// The pointer as the host takes it: pixels of the plan from the left of the signal area, and
     /// the lane it is over.
     fn host_pointer(&self, position: Point, width: f32, layout: &Layout) -> Pointer {
-        let scale = (width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
+        let scale = (width - self.gutter).max(1.0) / self.plan.pixels.max(1) as f32;
         Pointer {
-            x: (position.x - GUTTER).max(0.0) / scale,
+            x: (position.x - self.gutter).max(0.0) / scale,
             lane: self.lane_under(position, layout),
             bus: self.bus_under(position, layout),
         }
@@ -545,15 +576,15 @@ impl SignalView<'_> {
         for marker in self.plan.markers.iter().rev() {
             match marker.shape {
                 PlanShape::Point { x } => {
-                    if near(GUTTER + x as f32 * scale, End::Point) {
+                    if near(self.gutter + x as f32 * scale, End::Point) {
                         return Some((marker.id, End::Point));
                     }
                 }
                 PlanShape::Interval { start_x, end_x } => {
-                    if near(GUTTER + end_x as f32 * scale, End::End) {
+                    if near(self.gutter + end_x as f32 * scale, End::End) {
                         return Some((marker.id, End::End));
                     }
-                    if near(GUTTER + start_x as f32 * scale, End::Start) {
+                    if near(self.gutter + start_x as f32 * scale, End::Start) {
                         return Some((marker.id, End::Start));
                     }
                 }
@@ -568,18 +599,18 @@ impl SignalView<'_> {
         for marker in &self.plan.markers {
             match marker.shape {
                 PlanShape::Point { x } => rectangles.push(marker_marks::mark_bounds(
-                    GUTTER + x as f32 * scale,
+                    self.gutter + x as f32 * scale,
                     AXIS_HEIGHT,
                     End::Point,
                 )),
                 PlanShape::Interval { start_x, end_x } => {
                     rectangles.push(marker_marks::mark_bounds(
-                        GUTTER + start_x as f32 * scale,
+                        self.gutter + start_x as f32 * scale,
                         AXIS_HEIGHT,
                         End::Start,
                     ));
                     rectangles.push(marker_marks::mark_bounds(
-                        GUTTER + end_x as f32 * scale,
+                        self.gutter + end_x as f32 * scale,
                         AXIS_HEIGHT,
                         End::End,
                     ));
@@ -591,8 +622,8 @@ impl SignalView<'_> {
 
     /// The fixed markers: a solid line and a mark for each end, with the number in the mark.
     fn draw_markers(&self, frame: &mut Frame, size: Size) {
-        let scale = (size.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
-        let inside = |x: f32| x > GUTTER - 40.0 && x < size.width + 40.0;
+        let scale = (size.width - self.gutter).max(1.0) / self.plan.pixels.max(1) as f32;
+        let inside = |x: f32| x > self.gutter - 40.0 && x < size.width + 40.0;
         for marker in &self.plan.markers {
             let mut colour = self.variant.marker(marker.colour);
             // While the other half of a pair is chosen, what cannot be chosen is shaded.
@@ -602,10 +633,10 @@ impl SignalView<'_> {
                 colour.a = marker_marks::SHADED_ALPHA;
             }
             let ends: Vec<(f32, End)> = match marker.shape {
-                PlanShape::Point { x } => vec![(GUTTER + x as f32 * scale, End::Point)],
+                PlanShape::Point { x } => vec![(self.gutter + x as f32 * scale, End::Point)],
                 PlanShape::Interval { start_x, end_x } => vec![
-                    (GUTTER + start_x as f32 * scale, End::Start),
-                    (GUTTER + end_x as f32 * scale, End::End),
+                    (self.gutter + start_x as f32 * scale, End::Start),
+                    (self.gutter + end_x as f32 * scale, End::End),
                 ],
             };
             for (x, end) in ends {
@@ -651,7 +682,7 @@ impl SignalView<'_> {
             }
             FrameState::Ok | FrameState::Empty => {}
         }
-        let area_width = (size.width - GUTTER).max(1.0);
+        let area_width = (size.width - self.gutter).max(1.0);
         let scale = area_width / plan.pixels.max(1) as f32;
         let layout = self.layout(size.height, scroll);
         let (lane_of_channel, lane_of_decoder) = self.lane_maps();
@@ -683,7 +714,7 @@ impl SignalView<'_> {
 
         // The vertical grid of the time axis.
         for tick in &plan.axis.ticks {
-            let x = GUTTER + tick.x as f32 * scale;
+            let x = self.gutter + tick.x as f32 * scale;
             frame.stroke(
                 &Path::line(Point::new(x, AXIS_HEIGHT), Point::new(x, size.height)),
                 Stroke::default().with_color(hairline).with_width(1.0),
@@ -701,6 +732,7 @@ impl SignalView<'_> {
             variant: self.variant,
             localizer: self.localizer,
             theme,
+            gutter: self.gutter,
         };
         // Lanes of the signals: the channels and the virtual channels, drawn alike; what is not
         // known of a virtual channel is a gap of its segments.
@@ -732,6 +764,7 @@ impl SignalView<'_> {
             frame.stroke(
                 &waveform(
                     signal.segments,
+                    self.gutter,
                     scale,
                     top + WAVE_MARGIN,
                     top + lane - WAVE_MARGIN,
@@ -745,6 +778,7 @@ impl SignalView<'_> {
                     .marks
                     .and_then(|n| marks.get(n))
                     .map_or(&[], Vec::as_slice),
+                self.gutter,
                 scale,
                 top + WAVE_MARGIN,
                 top + lane - WAVE_MARGIN,
@@ -788,7 +822,7 @@ impl SignalView<'_> {
         if plan.state == FrameState::Empty {
             frame.fill_text(Text {
                 content: message(self.localizer, "view-empty"),
-                position: Point::new(GUTTER + area_width / 2.0, AXIS_HEIGHT + AUTO_MAX / 2.0),
+                position: Point::new(self.gutter + area_width / 2.0, AXIS_HEIGHT + AUTO_MAX / 2.0),
                 color: text_colour,
                 size: Pixels(TEXT_SIZE + 1.0),
                 align_x: iced::alignment::Horizontal::Center.into(),
@@ -805,7 +839,7 @@ impl SignalView<'_> {
         );
         let marks = self.mark_rectangles(scale);
         for tick in &plan.axis.ticks {
-            let x = GUTTER + tick.x as f32 * scale;
+            let x = self.gutter + tick.x as f32 * scale;
             let depth = if tick.major { 10.0 } else { 6.0 };
             frame.stroke(
                 &Path::line(
@@ -848,7 +882,7 @@ impl SignalView<'_> {
             let travel = (visible - thumb).max(0.0);
             let y = AXIS_HEIGHT + travel * (layout.offset() / layout.max_offset());
             frame.fill_rectangle(
-                Point::new(GUTTER - 4.0, AXIS_HEIGHT),
+                Point::new(self.gutter - 4.0, AXIS_HEIGHT),
                 Size::new(3.0, visible),
                 Color {
                     a: 0.15,
@@ -856,7 +890,7 @@ impl SignalView<'_> {
                 },
             );
             frame.fill_rectangle(
-                Point::new(GUTTER - 4.0, y),
+                Point::new(self.gutter - 4.0, y),
                 Size::new(3.0, thumb),
                 Color {
                     a: 0.55,
@@ -905,7 +939,10 @@ impl SignalView<'_> {
             left += FOLD_WIDTH;
         }
         frame.fill_text(Text {
-            content: fit(&bus.name, if two_lines { 11 } else { 6 }),
+            content: fit(
+                &bus.name,
+                label_chars(if two_lines { 11 } else { 6 }, self.gutter, NAME_CHAR_WIDTH),
+            ),
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -920,13 +957,13 @@ impl SignalView<'_> {
             )
         } else {
             (
-                GUTTER - 6.0,
+                self.gutter - 6.0,
                 top + lane / 2.0,
                 iced::alignment::Horizontal::Right,
             )
         };
         frame.fill_text(Text {
-            content: fit(&bus.short, 12),
+            content: fit(&bus.short, label_chars(12, self.gutter, NUMBER_CHAR_WIDTH)),
             position: Point::new(x, y),
             color: Color { a: 0.75, ..colour },
             size: Pixels(NUMBER_SIZE),
@@ -951,7 +988,7 @@ impl SignalView<'_> {
             };
             frame.fill_text(Text {
                 content: fit(&content, 80),
-                position: Point::new(GUTTER + 6.0, y),
+                position: Point::new(self.gutter + 6.0, y),
                 color: Color { a: 0.75, ..colour },
                 size: Pixels(NUMBER_SIZE),
                 align_y,
@@ -1005,10 +1042,10 @@ impl SignalView<'_> {
             colour,
             digits: usize::from(bus.width).div_ceil(4).max(1),
         };
-        let x_of = |column: u32| GUTTER + column as f32 * scale;
+        let x_of = |column: u32| self.gutter + column as f32 * scale;
         // The stretch being drawn: where it starts, whether it starts at a change, its value.
         let mut open: Option<(f32, bool, Option<u32>)> = None;
-        let mut end = GUTTER;
+        let mut end = self.gutter;
         for segment in &bus.segments {
             match *segment {
                 BusSegment::Value { from, to, value } => {
@@ -1019,7 +1056,7 @@ impl SignalView<'_> {
                     end = x_of(to);
                 }
                 BusSegment::Change { x, .. } => {
-                    let x = GUTTER + x as f32 * scale;
+                    let x = self.gutter + x as f32 * scale;
                     if let Some((start, crossed, value)) = open.take() {
                         shape.draw(frame, (start, crossed), (x, true), value);
                     }
@@ -1058,7 +1095,7 @@ impl SignalView<'_> {
             let Some((kind, from, to)) = run.take() else {
                 return;
             };
-            let x = GUTTER + from as f32 * scale;
+            let x = self.gutter + from as f32 * scale;
             let width = (to.saturating_sub(from) as f32 * scale).max(1.0);
             let (y, height) = band_extent(kind, top, lane);
             match kind {
@@ -1252,13 +1289,19 @@ fn physical_label(channel: u8) -> String {
 
 /// The circles of the sample marks of one channel: centred on the line at the level of the sample,
 /// three times as wide as the line.
-fn mark_circles(marks: &[SampleMark], scale: f32, y_high: f32, y_low: f32) -> Vec<(Point, f32)> {
+fn mark_circles(
+    marks: &[SampleMark],
+    left: f32,
+    scale: f32,
+    y_high: f32,
+    y_low: f32,
+) -> Vec<(Point, f32)> {
     marks
         .iter()
         .map(|mark| {
             let y = if mark.high { y_high } else { y_low };
             (
-                Point::new(GUTTER + mark.column as f32 * scale, y),
+                Point::new(left + mark.column as f32 * scale, y),
                 DOT_DIAMETER / 2.0,
             )
         })
@@ -1267,37 +1310,34 @@ fn mark_circles(marks: &[SampleMark], scale: f32, y_high: f32, y_low: f32) -> Ve
 
 /// The path of a waveform: levels as horizontal lines, single transitions as vertical lines at
 /// their exact position. The pen is lifted over dense columns, gaps and the part past the end.
-fn waveform(segments: &[Segment], scale: f32, y_high: f32, y_low: f32) -> Path {
+fn waveform(segments: &[Segment], left: f32, scale: f32, y_high: f32, y_low: f32) -> Path {
     let y = |high: bool| if high { y_high } else { y_low };
     Path::new(|builder| {
         let mut level: Option<bool> = None;
         for segment in segments {
             match *segment {
                 Segment::Level { from, to, high } => {
-                    let start = Point::new(GUTTER + from as f32 * scale, y(high));
+                    let start = Point::new(left + from as f32 * scale, y(high));
                     if level.is_none() {
                         builder.move_to(start);
                     } else if level != Some(high) {
                         builder.line_to(start);
                     }
-                    builder.line_to(Point::new(GUTTER + to as f32 * scale, y(high)));
+                    builder.line_to(Point::new(left + to as f32 * scale, y(high)));
                     level = Some(high);
                 }
                 Segment::Edge { column, x, rising } => {
                     let before = !rising;
-                    let column_start = Point::new(GUTTER + column as f32 * scale, y(before));
+                    let column_start = Point::new(left + column as f32 * scale, y(before));
                     if level.is_none() {
                         builder.move_to(column_start);
                     } else if level != Some(before) {
                         builder.line_to(column_start);
                     }
-                    let edge_x = GUTTER + x as f32 * scale;
+                    let edge_x = left + x as f32 * scale;
                     builder.line_to(Point::new(edge_x, y(before)));
                     builder.line_to(Point::new(edge_x, y(rising)));
-                    builder.line_to(Point::new(
-                        GUTTER + (column as f32 + 1.0) * scale,
-                        y(rising),
-                    ));
+                    builder.line_to(Point::new(left + (column as f32 + 1.0) * scale, y(rising)));
                     level = Some(rising);
                 }
                 Segment::Dense { .. } | Segment::Gap { .. } | Segment::Beyond { .. } => {
@@ -1322,7 +1362,7 @@ impl canvas::Program<Message> for SignalView<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> Option<canvas::Action<Message>> {
-        let width = (bounds.width - GUTTER).max(1.0);
+        let width = (bounds.width - self.gutter).max(1.0);
         if (width - state.reported_width).abs() >= 1.0 {
             state.reported_width = width;
             return Some(canvas::Action::publish(Message::AreaResized(width)));
@@ -1357,6 +1397,38 @@ impl canvas::Program<Message> for SignalView<'_> {
                 state.modifiers = *modifiers;
                 None
             }
+            // Tab while a name is edited: it is accepted and the editor goes on to the next
+            // channel lane down (Shift+Tab: up), scrolled into view. Ctrl+Tab is the next tab.
+            canvas::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
+                modifiers,
+                ..
+            }) if self.renaming.is_some() && !modifiers.command() => {
+                let current = self.renaming?;
+                let count = self.order().len();
+                let at = (0..count)
+                    .find(|l| self.signal_at(*l).is_some_and(|s| s.channel == current))?;
+                let next = if modifiers.shift() {
+                    (0..at).rev().find(|l| self.signal_at(*l).is_some())
+                } else {
+                    (at.saturating_add(1)..count).find(|l| self.signal_at(*l).is_some())
+                };
+                let Some(next) = next else {
+                    return Some(canvas::Action::publish(Message::ChannelNameAccept).and_capture());
+                };
+                let lane = self.layout(bounds.height, state.scroll).lane(next)?;
+                if lane.bottom() > bounds.height {
+                    state.scroll += lane.bottom() - bounds.height;
+                } else if lane.top < AXIS_HEIGHT {
+                    state.scroll -= AXIS_HEIGHT - lane.top;
+                }
+                let layout = self.layout(bounds.height, state.scroll);
+                state.scroll = layout.offset();
+                let lane = layout.lane(next)?;
+                let top = name_centre(lane.top, lane.height) - EDITOR_HALF;
+                let channel = self.signal_at(next)?.channel;
+                Some(canvas::Action::publish(Message::ChannelNameNext(channel, top)).and_capture())
+            }
             canvas::Event::Mouse(mouse::Event::WheelScrolled { delta }) => {
                 let position = cursor.position_in(bounds)?;
                 let lines = match delta {
@@ -1366,7 +1438,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                 if lines == 0.0 {
                     return None;
                 }
-                if position.x < GUTTER {
+                if position.x < self.gutter {
                     // Over the legend the wheel scrolls the lanes.
                     let layout = self.layout(bounds.height, state.scroll);
                     let wanted =
@@ -1396,7 +1468,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                             numerator,
                             denominator,
                         },
-                        anchor: ZoomAnchor::Column((position.x - GUTTER).max(0.0) as u32),
+                        anchor: ZoomAnchor::Column((position.x - self.gutter).max(0.0) as u32),
                     }
                 };
                 Some(canvas::Action::publish(Message::Run(command)).and_capture())
@@ -1411,7 +1483,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                             .and_capture(),
                     );
                 }
-                if position.x < GUTTER && !self.editing && !self.plan.picking {
+                if position.x < self.gutter && !self.editing && !self.plan.picking {
                     let layout = self.layout(bounds.height, state.scroll);
                     let slot = layout
                         .lane_at(position.y)
@@ -1424,17 +1496,35 @@ impl canvas::Program<Message> for SignalView<'_> {
                         );
                     }
                 }
-                let scale = (bounds.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
+                let scale = (bounds.width - self.gutter).max(1.0) / self.plan.pixels.max(1) as f32;
                 let (id, _) = self.marker_hit(position, scale)?;
                 Some(canvas::Action::publish(Message::MarkerContext(id)).and_capture())
             }
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 let position = cursor.position_in(bounds)?;
-                if self.editing {
-                    // A click anywhere accepts the name being edited and does nothing else.
-                    return Some(canvas::Action::publish(Message::ChannelNameAccept).and_capture());
-                }
                 let layout = self.layout(bounds.height, state.scroll);
+                if self.editing {
+                    // A click on the name of another channel lane accepts the name being edited
+                    // and edits that one; a click anywhere else only accepts it.
+                    let other = layout
+                        .zone_at(position.x, position.y)
+                        .filter(|hit| hit.zone == Zone::Name)
+                        .and_then(|hit| {
+                            let signal = self.signal_at(hit.lane)?;
+                            let lane = layout.lane(hit.lane)?;
+                            (Some(signal.channel) != self.renaming).then(|| {
+                                (
+                                    signal.channel,
+                                    name_centre(lane.top, lane.height) - EDITOR_HALF,
+                                )
+                            })
+                        });
+                    let message = match other {
+                        Some((channel, top)) => Message::ChannelNameSwitch(channel, top),
+                        None => Message::ChannelNameAccept,
+                    };
+                    return Some(canvas::Action::publish(message).and_capture());
+                }
                 if self.plan.picking {
                     // Pick mode: the lane under the pointer gives its channel; outside the lanes
                     // the mode ends.
@@ -1444,7 +1534,27 @@ impl canvas::Program<Message> for SignalView<'_> {
                         .map_or(Command::CancelChannelPick, Command::PickLane);
                     return Some(canvas::Action::publish(Message::Run(command)).and_capture());
                 }
-                if position.x < GUTTER {
+                // The right edge of the legend strip: a drag sets its width, a double click gives
+                // the default back.
+                if (position.x - self.gutter).abs() <= LEGEND_EDGE {
+                    let now = Instant::now();
+                    let double = state
+                        .last_legend_edge
+                        .is_some_and(|at| now.saturating_duration_since(at) < DOUBLE_CLICK);
+                    state.last_legend_edge = Some(now);
+                    if double {
+                        state.last_legend_edge = None;
+                        return Some(
+                            canvas::Action::publish(Message::LegendDragEnd(GUTTER)).and_capture(),
+                        );
+                    }
+                    state.drag = Some(Drag::Legend {
+                        start_width: self.gutter,
+                        start_x: position.x,
+                    });
+                    return Some(canvas::Action::capture());
+                }
+                if position.x < self.gutter {
                     let LegendHit { lane, zone } = layout.zone_at(position.x, position.y)?;
                     if zone == Zone::Border {
                         let now = Instant::now();
@@ -1513,7 +1623,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                         .and_capture(),
                     );
                 }
-                let scale = (bounds.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
+                let scale = (bounds.width - self.gutter).max(1.0) / self.plan.pixels.max(1) as f32;
                 // While a marker is being placed a click fixes it (and does nothing else).
                 if self.placement.is_some() {
                     let pointer = self.host_pointer(position, bounds.width, &layout);
@@ -1552,6 +1662,15 @@ impl canvas::Program<Message> for SignalView<'_> {
             {
                 let position = cursor.position_in(bounds)?;
                 match state.drag {
+                    Some(Drag::Legend {
+                        start_width,
+                        start_x,
+                    }) => Some(
+                        canvas::Action::publish(Message::LegendDrag(
+                            start_width + position.x - start_x,
+                        ))
+                        .and_capture(),
+                    ),
                     Some(Drag::Resize {
                         lane,
                         start_height,
@@ -1603,7 +1722,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                 // While a marker is being placed the application resolves the pointer (the snapping
                 // and the position are the host's) and hands the answer back in `preview`.
                 if self.placement.is_some() {
-                    let position = cursor.position_in(bounds).filter(|p| p.x >= GUTTER);
+                    let position = cursor.position_in(bounds).filter(|p| p.x >= self.gutter);
                     let layout = self.layout(bounds.height, state.scroll);
                     let pointer = position.map(|p| self.host_pointer(p, bounds.width, &layout));
                     return Some(canvas::Action::publish(Message::PlacementPointer(
@@ -1685,7 +1804,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                 match (drag, press) {
                     (Some(Drag::Lane { from, y }), _) => {
                         // Released outside the strip: cancelled.
-                        let inside = position.is_some_and(|p| p.x < GUTTER);
+                        let inside = position.is_some_and(|p| p.x < self.gutter);
                         let mut to = layout.move_target(from, y);
                         // A bus carries its line lanes: the host counts the target once they are
                         // all taken out, and a target among them is no move.
@@ -1706,6 +1825,9 @@ impl canvas::Program<Message> for SignalView<'_> {
                         Some(canvas::Action::request_redraw().and_capture())
                     }
                     (Some(Drag::Resize { .. }), _) => Some(canvas::Action::capture()),
+                    (Some(Drag::Legend { .. }), _) => Some(
+                        canvas::Action::publish(Message::LegendDragEnd(self.gutter)).and_capture(),
+                    ),
                     (None, Some(press)) => {
                         // The header of a bus: the colour bar steps its colour, the arrow folds it.
                         if let Some(bus) = self.bus_at(press.lane) {
@@ -1899,6 +2021,9 @@ impl canvas::Program<Message> for SignalView<'_> {
         if matches!(state.drag, Some(Drag::Resize { .. })) {
             return mouse::Interaction::ResizingVertically;
         }
+        if matches!(state.drag, Some(Drag::Legend { .. })) {
+            return mouse::Interaction::ResizingHorizontally;
+        }
         // The view is being moved sideways with the mouse: a hand, until the button is released.
         if state.panning {
             return mouse::Interaction::Grabbing;
@@ -1914,7 +2039,10 @@ impl canvas::Program<Message> for SignalView<'_> {
                 mouse::Interaction::default()
             };
         }
-        if position.x < GUTTER {
+        if !self.editing && (position.x - self.gutter).abs() <= LEGEND_EDGE {
+            return mouse::Interaction::ResizingHorizontally;
+        }
+        if position.x < self.gutter {
             return match layout.zone_at(position.x, position.y).map(|h| h.zone) {
                 Some(Zone::Border) => mouse::Interaction::ResizingVertically,
                 Some(Zone::Bar | Zone::Name) => mouse::Interaction::Pointer,
@@ -2020,20 +2148,26 @@ impl SignalView<'_> {
         if self.selected.contains(&signal.channel) {
             frame.fill_rectangle(
                 Point::new(BAR_WIDTH, top),
-                Size::new(GUTTER - BAR_WIDTH, height),
+                Size::new(self.gutter - BAR_WIDTH, height),
                 Color { a: 0.18, ..colour },
             );
         }
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
         let number = if two_lines || signal.marks.is_some() {
-            fit(&signal.number, 16)
+            fit(
+                &signal.number,
+                label_chars(16, self.gutter, NUMBER_CHAR_WIDTH),
+            )
         } else {
             // One line: the identifier does not fit beside the name, so only the mark.
             message(self.localizer, "lane-virtual")
         };
         frame.fill_text(Text {
-            content: fit(&signal.name, if two_lines { 13 } else { 9 }),
+            content: fit(
+                &signal.name,
+                label_chars(if two_lines { 13 } else { 9 }, self.gutter, NAME_CHAR_WIDTH),
+            ),
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -2048,7 +2182,7 @@ impl SignalView<'_> {
             )
         } else {
             (
-                GUTTER - 6.0,
+                self.gutter - 6.0,
                 top + height / 2.0,
                 iced::alignment::Horizontal::Right,
             )
@@ -2110,7 +2244,7 @@ impl SignalView<'_> {
             return;
         };
         let plan = self.plan;
-        let scale = (size.width - GUTTER).max(1.0) / plan.pixels.max(1) as f32;
+        let scale = (size.width - self.gutter).max(1.0) / plan.pixels.max(1) as f32;
         let layout = self.layout(size.height, scroll);
         let lane = self
             .lane_showing(snapped.channel)
@@ -2119,7 +2253,7 @@ impl SignalView<'_> {
             return;
         };
         let offset = snapped.position as f64 - plan.window.start as f64;
-        let x = GUTTER
+        let x = self.gutter
             + (offset * plan.pixels.max(1) as f64 / plan.window.length.max(1) as f64) as f32
                 * scale;
         let stroke = Stroke::default().with_color(colour).with_width(2.0);
@@ -2142,10 +2276,10 @@ impl SignalView<'_> {
         };
         let plan = self.plan;
         let colour = self.variant.marker(placement.colour);
-        let scale = (size.width - GUTTER).max(1.0) / plan.pixels.max(1) as f32;
+        let scale = (size.width - self.gutter).max(1.0) / plan.pixels.max(1) as f32;
         let x_of = |sample: u64| {
             let offset = sample as f64 - plan.window.start as f64;
-            GUTTER
+            self.gutter
                 + (offset * plan.pixels.max(1) as f64 / plan.window.length.max(1) as f64) as f32
                     * scale
         };
@@ -2211,11 +2345,12 @@ impl SignalView<'_> {
                 ..palette.background
             },
         );
-        let scale = (size.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
+        let scale = (size.width - self.gutter).max(1.0) / self.plan.pixels.max(1) as f32;
         self.draw_bands(frame, signal.segments, top, lane.height, scale, colour);
         frame.stroke(
             &waveform(
                 signal.segments,
+                self.gutter,
                 scale,
                 top + WAVE_MARGIN,
                 top + lane.height - WAVE_MARGIN,
@@ -2225,7 +2360,7 @@ impl SignalView<'_> {
         // The legend part on top of the signal, as in the lane at rest.
         frame.fill_rectangle(
             Point::new(0.0, top),
-            Size::new(GUTTER, lane.height),
+            Size::new(self.gutter, lane.height),
             Color {
                 a: 0.96,
                 ..palette.background
@@ -2266,7 +2401,7 @@ impl SignalView<'_> {
             },
         );
         frame.fill_text(Text {
-            content: fit(&decoder.name, 14),
+            content: fit(&decoder.name, label_chars(14, self.gutter, NAME_CHAR_WIDTH)),
             position: Point::new(8.0, top + lane.height / 2.0),
             color: palette.text,
             size: Pixels(TEXT_SIZE + 1.0),
@@ -2390,11 +2525,11 @@ impl SignalView<'_> {
         scroll: f32,
     ) {
         let plan = self.plan;
-        if plan.state != FrameState::Ok || position.x < GUTTER || plan.pixels == 0 {
+        if plan.state != FrameState::Ok || position.x < self.gutter || plan.pixels == 0 {
             return;
         }
-        let area_width = (size.width - GUTTER).max(1.0);
-        let fraction = f64::from((position.x - GUTTER) / area_width).clamp(0.0, 1.0);
+        let area_width = (size.width - self.gutter).max(1.0);
+        let fraction = f64::from((position.x - self.gutter) / area_width).clamp(0.0, 1.0);
         let sample = plan.window.start as f64 + fraction * plan.window.length as f64;
         let seconds = sample / plan.sample_rate_hz.max(1) as f64;
         let colour = theme.palette().text;
@@ -2409,7 +2544,7 @@ impl SignalView<'_> {
         );
         // The box is attached to the pointer, not to a corner where it would merge with the axis.
         let content = self.hover_content(size, position, scroll, seconds);
-        let label = hover_label_rect(position, size, hover_label_size(&content));
+        let label = hover_label_rect(position, size, hover_label_size(&content), self.gutter);
         let palette = theme.palette();
         frame.fill_rectangle(
             label.position(),
@@ -2458,13 +2593,14 @@ impl SignalView<'_> {
         let plan = self.plan;
         let layout = self.layout(size.height, scroll);
         let (lane_top, lane_height) = self.decoder_lane_functions(&layout);
-        let scale = (size.width - GUTTER).max(1.0) / plan.pixels.max(1) as f32;
+        let scale = (size.width - self.gutter).max(1.0) / plan.pixels.max(1) as f32;
         decoder_view::hit_test(
             plan,
             position,
             plan.channels.len(),
             &lane_top,
             &lane_height,
+            self.gutter,
             scale,
         )
     }
@@ -2497,12 +2633,14 @@ mod tests {
             variant: Variant::Dark,
             localizer: &localizer,
             editing: false,
+            renaming: None,
             placement: None,
             preview: None,
             drag_end: None,
             joining: None,
             sample_marks: false,
             selected: &NO_SELECTION,
+            gutter: GUTTER,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         // The width is reported first, as the view does on its first event.
@@ -2578,7 +2716,7 @@ mod tests {
     fn the_time_is_below_and_to_the_right_of_the_crosshair_when_there_is_room() {
         let size = Size::new(900.0, 500.0);
         let label = Size::new(80.0, HOVER_LABEL_HEIGHT);
-        let place = hover_label_rect(Point::new(300.0, 200.0), size, label);
+        let place = hover_label_rect(Point::new(300.0, 200.0), size, label, GUTTER);
         assert_eq!(place.x, 300.0 + HOVER_OFFSET);
         assert_eq!(place.y, 200.0 + HOVER_OFFSET);
         assert_eq!(place.size(), label);
@@ -2588,7 +2726,7 @@ mod tests {
     fn the_time_goes_to_the_left_when_the_right_side_is_too_narrow() {
         let size = Size::new(900.0, 500.0);
         let label = Size::new(80.0, HOVER_LABEL_HEIGHT);
-        let place = hover_label_rect(Point::new(880.0, 200.0), size, label);
+        let place = hover_label_rect(Point::new(880.0, 200.0), size, label, GUTTER);
         assert_eq!(place.x, 880.0 - HOVER_OFFSET - 80.0);
         assert!(place.x + place.width <= 880.0, "left of the crosshair");
         assert_eq!(place.y, 200.0 + HOVER_OFFSET, "still below");
@@ -2598,10 +2736,10 @@ mod tests {
     fn the_time_goes_above_near_the_bottom_and_never_over_the_axis_or_outside_the_view() {
         let size = Size::new(900.0, 500.0);
         let label = Size::new(80.0, HOVER_LABEL_HEIGHT);
-        let low = hover_label_rect(Point::new(300.0, 495.0), size, label);
+        let low = hover_label_rect(Point::new(300.0, 495.0), size, label, GUTTER);
         assert!(low.y + low.height <= 495.0, "above the crosshair: {low:?}");
         // At the top the pointer is in the axis: the box stays under it.
-        let top = hover_label_rect(Point::new(300.0, 5.0), size, label);
+        let top = hover_label_rect(Point::new(300.0, 5.0), size, label, GUTTER);
         assert!(top.y >= AXIS_HEIGHT, "{top:?}");
         // At the corners the box stays inside the view and clear of the legend.
         for point in [
@@ -2610,7 +2748,7 @@ mod tests {
             Point::new(size.width, 5.0),
             Point::new(GUTTER + 1.0, size.height),
         ] {
-            let r = hover_label_rect(point, size, label);
+            let r = hover_label_rect(point, size, label, GUTTER);
             assert!(r.x >= GUTTER, "{point:?}: {r:?}");
             assert!(r.x + r.width <= size.width + 0.5, "{point:?}: {r:?}");
             assert!(r.y >= AXIS_HEIGHT, "{point:?}: {r:?}");
@@ -2635,12 +2773,14 @@ mod tests {
             variant: Variant::Dark,
             localizer: &localizer,
             editing: false,
+            renaming: None,
             placement: None,
             preview: None,
             drag_end: None,
             joining: None,
             sample_marks: false,
             selected: &NO_SELECTION,
+            gutter: GUTTER,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         let at = mouse::Cursor::Available(Point::new(400.0, 200.0));
@@ -2806,6 +2946,26 @@ mod tests {
         state: &mut ViewState,
         events: &[(canvas::Event, Point)],
     ) -> Vec<Message> {
+        drive_with(plan, selected, None, state, events)
+    }
+
+    /// As [`drive`], with the name of `renaming` being edited.
+    fn drive_renaming(
+        plan: &FramePlan,
+        renaming: ChannelRef,
+        state: &mut ViewState,
+        events: &[(canvas::Event, Point)],
+    ) -> Vec<Message> {
+        drive_with(plan, &NO_SELECTION, Some(renaming), state, events)
+    }
+
+    fn drive_with(
+        plan: &FramePlan,
+        selected: &BTreeSet<ChannelRef>,
+        renaming: Option<ChannelRef>,
+        state: &mut ViewState,
+        events: &[(canvas::Event, Point)],
+    ) -> Vec<Message> {
         let cache = Cache::new();
         let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
         let view = SignalView {
@@ -2813,13 +2973,15 @@ mod tests {
             cache: &cache,
             variant: Variant::Dark,
             localizer: &localizer,
-            editing: false,
+            editing: renaming.is_some(),
+            renaming,
             placement: None,
             preview: None,
             drag_end: None,
             joining: None,
             sample_marks: false,
             selected,
+            gutter: GUTTER,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         state.reported_width = bounds.width - GUTTER;
@@ -2845,6 +3007,105 @@ mod tests {
             canvas::Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)),
             at,
         )
+    }
+
+    fn tab(shift: bool) -> (canvas::Event, Point) {
+        let key = iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab);
+        let modifiers = if shift {
+            iced::keyboard::Modifiers::SHIFT
+        } else {
+            iced::keyboard::Modifiers::empty()
+        };
+        (
+            canvas::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+                key: key.clone(),
+                modified_key: key,
+                physical_key: iced::keyboard::key::Physical::Code(iced::keyboard::key::Code::Tab),
+                location: iced::keyboard::Location::Standard,
+                modifiers,
+                text: None,
+                repeat: false,
+            }),
+            Point::new(500.0, 60.0),
+        )
+    }
+
+    #[test]
+    fn tab_goes_on_to_the_next_channel_lane_and_shift_tab_back() {
+        let (plan, _shell) = plan_with_channels();
+        let first = ChannelRef::Physical(plan.channels[0].channel);
+        let second = ChannelRef::Physical(plan.channels[1].channel);
+        let published = drive_renaming(&plan, first, &mut ViewState::default(), &[tab(false)]);
+        assert!(
+            matches!(published.as_slice(), [Message::ChannelNameNext(c, top)] if *c == second && (*top - (130.0 - EDITOR_HALF)).abs() < 0.01),
+            "{published:?}"
+        );
+        let published = drive_renaming(&plan, second, &mut ViewState::default(), &[tab(true)]);
+        assert!(
+            matches!(published.as_slice(), [Message::ChannelNameNext(c, _)] if *c == first),
+            "{published:?}"
+        );
+        // Shift+Tab on the first lane, and Tab on the last, only accept the name.
+        let published = drive_renaming(&plan, first, &mut ViewState::default(), &[tab(true)]);
+        assert!(
+            matches!(published.as_slice(), [Message::ChannelNameAccept]),
+            "{published:?}"
+        );
+        let last = ChannelRef::Physical(plan.channels.last().unwrap().channel);
+        let published = drive_renaming(&plan, last, &mut ViewState::default(), &[tab(false)]);
+        assert!(
+            matches!(published.as_slice(), [Message::ChannelNameAccept]),
+            "{published:?}"
+        );
+        // Not while no channel name is edited.
+        assert!(drive(&plan, &mut ViewState::default(), &[tab(false)]).is_empty());
+    }
+
+    #[test]
+    fn while_editing_a_press_on_another_name_edits_that_one() {
+        let (plan, _shell) = plan_with_channels();
+        let first = ChannelRef::Physical(plan.channels[0].channel);
+        let second = ChannelRef::Physical(plan.channels[1].channel);
+        let name = Point::new(60.0, 130.0);
+        let published = drive_renaming(&plan, first, &mut ViewState::default(), &[press(name)]);
+        assert!(
+            matches!(published.as_slice(), [Message::ChannelNameSwitch(c, _)] if *c == second),
+            "{published:?}"
+        );
+        // Its own name, or the waveforms, only accept.
+        for at in [Point::new(60.0, 60.0), Point::new(500.0, 130.0)] {
+            let published = drive_renaming(&plan, first, &mut ViewState::default(), &[press(at)]);
+            assert!(
+                matches!(published.as_slice(), [Message::ChannelNameAccept]),
+                "{published:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_edge_of_the_legend_is_dragged_and_a_double_click_gives_the_default() {
+        let (plan, _shell) = plan_with_channels();
+        let mut state = ViewState::default();
+        let edge = Point::new(GUTTER + 2.0, 60.0);
+        let wider = Point::new(GUTTER + 82.0, 70.0);
+        let published = drive(
+            &plan,
+            &mut state,
+            &[press(edge), moved(wider), release(wider)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::LegendDrag(w), Message::LegendDragEnd(_)] if (*w - (GUTTER + 80.0)).abs() < 0.01),
+            "{published:?}"
+        );
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(edge), release(edge), press(edge)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::LegendDragEnd(_), Message::LegendDragEnd(w)] if (*w - GUTTER).abs() < f32::EPSILON),
+            "{published:?}"
+        );
     }
 
     fn moved(at: Point) -> (canvas::Event, Point) {
@@ -2918,12 +3179,14 @@ mod tests {
             variant: Variant::Dark,
             localizer,
             editing: false,
+            renaming: None,
             placement: None,
             preview: None,
             drag_end: None,
             joining: None,
             sample_marks: false,
             selected: &NO_SELECTION,
+            gutter: GUTTER,
         }
     }
 
@@ -2939,7 +3202,7 @@ mod tests {
                 high: false,
             },
         ];
-        let circles = mark_circles(&marks, 2.0, 5.0, 25.0);
+        let circles = mark_circles(&marks, GUTTER, 2.0, 5.0, 25.0);
         assert_eq!(
             circles,
             vec![
@@ -2949,7 +3212,15 @@ mod tests {
         );
         // The diameter is three times the width of the line.
         assert!((circles[0].1 * 2.0 - 3.0 * SIGNAL_WIDTH).abs() < 1e-6);
-        assert!(mark_circles(&[], 2.0, 5.0, 25.0).is_empty());
+        assert!(mark_circles(&[], GUTTER, 2.0, 5.0, 25.0).is_empty());
+    }
+
+    #[test]
+    fn a_wider_legend_shows_more_of_a_name() {
+        assert_eq!(label_chars(13, GUTTER, NAME_CHAR_WIDTH), 13);
+        assert_eq!(label_chars(13, GUTTER + 70.0, NAME_CHAR_WIDTH), 23);
+        assert_eq!(label_chars(13, GUTTER - 30.0, NAME_CHAR_WIDTH), 8);
+        assert_eq!(label_chars(2, 0.0, NAME_CHAR_WIDTH), 1);
     }
 
     #[test]

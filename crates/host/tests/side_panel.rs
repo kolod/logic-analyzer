@@ -123,6 +123,28 @@ fn the_width_of_the_panel_is_kept_within_its_range_and_saved() {
 }
 
 #[test]
+fn the_width_of_the_legend_is_kept_within_its_range_and_saved() {
+    use la_host::settings::{DEFAULT_LEGEND_WIDTH, LEGEND_WIDTH_RANGE};
+    let dir = TempDir::new("legend-width");
+    let mut shell = start(&dir);
+    assert_eq!(shell.state().settings.legend_width, None);
+    assert!((LEGEND_WIDTH_RANGE.0..=LEGEND_WIDTH_RANGE.1).contains(&DEFAULT_LEGEND_WIDTH));
+    for (asked, kept) in [
+        (200, 200),
+        (0, LEGEND_WIDTH_RANGE.0),
+        (LEGEND_WIDTH_RANGE.1 + 1, LEGEND_WIDTH_RANGE.1),
+    ] {
+        let outcome = shell.apply(Command::SetLegendWidth(asked));
+        assert!(matches!(outcome, Outcome::Done(_)), "{outcome:?}");
+        assert_eq!(shell.state().settings.legend_width, Some(kept), "{asked}");
+        assert_eq!(stored(&dir).legend_width, Some(kept));
+    }
+    shell.apply(Command::SetLegendWidth(150));
+    drop(shell);
+    assert_eq!(start(&dir).state().settings.legend_width, Some(150));
+}
+
+#[test]
 fn a_width_in_the_settings_file_that_is_out_of_range_is_cut_to_it() {
     use la_host::settings::PANEL_WIDTH_RANGE;
     let dir = TempDir::new("panel-width-file");

@@ -17,7 +17,6 @@ use la_host::decoders::{AnnotationRef, annotation_text, annotation_text_fallback
 use la_host::plan::FramePlan;
 use la_i18n::Localizer;
 
-use crate::signal_view::GUTTER;
 use crate::theme::Variant;
 
 const TEXT_SIZE: f32 = 12.0;
@@ -62,6 +61,8 @@ pub struct Look<'a> {
     pub localizer: &'a Localizer,
     /// The theme (for the danger colour).
     pub theme: &'a Theme,
+    /// The width of the legend strip: where the waveforms begin.
+    pub gutter: f32,
 }
 
 /// The colour of an annotation: the danger colour for an error; the decoder's colour when it names
@@ -223,10 +224,10 @@ pub fn contrast_text(fill: Color) -> Color {
     }
 }
 
-fn left_of(cell: &Cell, scale: f32) -> f32 {
+fn left_of(cell: &Cell, gutter: f32, scale: f32) -> f32 {
     match cell {
-        Cell::Span(span) => GUTTER + span.x0 as f32 * scale,
-        Cell::Mark(mark) => GUTTER + mark.x as f32 * scale,
+        Cell::Span(span) => gutter + span.x0 as f32 * scale,
+        Cell::Mark(mark) => gutter + mark.x as f32 * scale,
     }
 }
 
@@ -263,10 +264,10 @@ fn draw_span(
         right_limit,
         ..
     } = placement;
-    let x0 = GUTTER + cell.x0 as f32 * scale;
+    let x0 = look.gutter + cell.x0 as f32 * scale;
     // A span never reaches into the cell after it in its row: the later cell wins, this one is
     // shortened.
-    let x1 = GUTTER + cell.x1 as f32 * scale;
+    let x1 = look.gutter + cell.x1 as f32 * scale;
     let x1 = right_limit.map_or(x1, |limit| x1.min(limit.max(x0)));
     let width = (x1 - x0).max(1.0);
     let colour = colour_of(cell.style, cell.error, signal, look);
@@ -366,8 +367,8 @@ fn draw_block(
         outline,
         ..
     } = placement;
-    let x0 = GUTTER + cell.x0 as f32 * scale;
-    let x1 = GUTTER + cell.x1 as f32 * scale;
+    let x0 = look.gutter + cell.x0 as f32 * scale;
+    let x1 = look.gutter + cell.x1 as f32 * scale;
     let x1 = right_limit.map_or(x1, |limit| x1.min(limit.max(x0)));
     let width = (x1 - x0).max(1.0);
     let text_colour = look.theme.palette().text;
@@ -408,7 +409,7 @@ fn draw_mark(
     signal: Option<Color>,
     look: &Look<'_>,
 ) {
-    let x = GUTTER + cell.x as f32 * scale;
+    let x = look.gutter + cell.x as f32 * scale;
     // The arrow of an edge is always in the colour of its signal (unless it reports an error).
     let colour = if cell.edge.is_some() && !cell.error {
         signal.unwrap_or_else(|| colour_of(cell.style, false, None, look))
@@ -419,7 +420,7 @@ fn draw_mark(
 }
 
 fn draw_dense(frame: &mut Frame, cell: &DenseCell, y: f32, scale: f32, look: &Look<'_>) {
-    let x = GUTTER + cell.column as f32 * scale;
+    let x = look.gutter + cell.column as f32 * scale;
     let width = scale.max(2.0);
     let colour = if cell.errors > 0 {
         look.theme.palette().danger
@@ -478,7 +479,7 @@ pub fn draw_lanes(
                 }
                 let right_limit = row
                     .get(at.saturating_add(1))
-                    .map(|next| left_of(next, scale));
+                    .map(|next| left_of(next, look.gutter, scale));
                 match cell {
                     Cell::Span(span) if span.style.shape.band().is_some() => draw_block(
                         frame,
@@ -522,8 +523,8 @@ pub fn draw_lanes(
             let dashes = [4.0_f32, 3.0];
             frame.stroke(
                 &Path::line(
-                    Point::new(GUTTER, top + lane - 1.0),
-                    Point::new(GUTTER + plan.pixels as f32 * scale, top + lane - 1.0),
+                    Point::new(look.gutter, top + lane - 1.0),
+                    Point::new(look.gutter + plan.pixels as f32 * scale, top + lane - 1.0),
                 ),
                 Stroke {
                     line_dash: iced::widget::canvas::LineDash {
@@ -632,6 +633,7 @@ pub struct Hit {
 }
 
 /// What a plan shows at a point: a mark within [`PICK`] pixels, or the span the point is in.
+/// `x` is counted from the left of the waveforms (the right edge of the legend strip).
 fn pick_in(
     plan: &Plan,
     x: f32,
@@ -639,7 +641,7 @@ fn pick_in(
     rows: Option<(f32, f32)>,
     marks: bool,
 ) -> Option<(u64, u64, u64, la_decoders::model::Text, bool)> {
-    let column = (x - GUTTER) / scale;
+    let column = x / scale;
     for (r, row) in plan.rows.iter().enumerate() {
         if let Some((y, row_height)) = rows {
             let low = r as f32 * row_height;
@@ -675,9 +677,10 @@ pub fn hit_test(
     first_lane: usize,
     lane_top: &dyn Fn(usize) -> f32,
     lane_height: &dyn Fn(usize) -> f32,
+    gutter: f32,
     scale: f32,
 ) -> Option<Hit> {
-    if position.x < GUTTER {
+    if position.x < gutter {
         return None;
     }
     for (index, decoder) in plan.lanes.iter().enumerate() {
@@ -696,7 +699,7 @@ pub fn hit_test(
             let y = position.y - top - LANE_MARGIN;
             if let Some((id, start, end, text, error)) = pick_in(
                 &decoder.plan,
-                position.x,
+                position.x - gutter,
                 scale,
                 Some((y, row_height)),
                 legible,
@@ -732,7 +735,7 @@ pub fn hit_test(
         }
         if let Some((id, start, end, text, error)) = pick_in(
             &overlay.plan,
-            position.x,
+            position.x - gutter,
             scale,
             None,
             marks_legible(&overlay.plan, plan.pixels as f32 * scale),
