@@ -60,6 +60,8 @@ Out of scope:
 - Q: Is a bus shown in two modes switched in its menu, or always as a value with its lines unfolded under it? → A: Two
   modes, switched in the menu of the bus: as lines (a header with no waveform, its lines under it, foldable) or as a
   value (one lane in place of the lines).
+- Agreed with the plan (2026-12-19): FR-031 narrowed to the lane menu and the picker, because the legend is operated
+  with the mouse (research R13); a plain click on a name selects, and a second click renames (research R7, FR-032).
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -112,7 +114,9 @@ Without a selection, only whole runs of names could form a bus.
 
 **Acceptance Scenarios**:
 
-1. **Given** lanes in the legend, **When** the user clicks a name with Ctrl held, **Then** that lane is added to the
+1. **Given** lanes in the legend, **When** the user clicks a name, **Then** that lane alone is selected. **When**
+   they click the name of the selected lane again, **Then** its rename starts in place. **When** the user clicks a
+   name with Ctrl held, **Then** that lane is added to the
    selection or removed from it. **When** they click a name with Shift held, **Then** every lane between the last
    one clicked and this one is selected. A selected lane is drawn highlighted.
 2. **Given** a selection, **When** the user presses Escape or clicks a name without Ctrl or Shift, **Then** the
@@ -403,10 +407,12 @@ measured time matches the edges of the lines.
 
 - **FR-030**: Every new text (menu entries, messages, the Buses group, the header) MUST be in the six languages, with
   plurals where counts appear.
-- **FR-031**: Every new control MUST be reachable from the keyboard:
-  - the context menu with the menu key or Shift+F10 on the focused legend row;
-  - the selection with Ctrl or Shift and Space;
-  - the bus menu from its header.
+- **FR-031**: The legend stays operated with the mouse, as it has been since 006 (its gestures are listed as such
+  in the keyboard coverage test). Making, ungrouping and editing a bus, and the selection, are legend gestures. Once
+  open, the lane menu MUST be driven with the arrow keys, Enter and Escape. Choosing a bus for a decoder MUST be
+  possible from the keyboard through the channel picker.
+- **FR-032**: A plain click on a channel's name MUST select its lane. A second click on the name of a lane that is
+  already selected MUST start the rename in place. Ctrl+click and Shift+click MUST never start a rename.
 
 ### Key Entities
 
@@ -451,8 +457,9 @@ measured time matches the edges of the lines.
   (FR-025).
 - **One bus per channel.** Overlapping buses (D0–D7 and D4–D7 together) are not supported. The user makes the one
   they need, or two that do not overlap.
-- **Keyboard.** The menu key and Shift+F10 open the context menu of the focused legend row, as in common desktop
-  applications. Ctrl-click and Shift-click select as in file managers.
+- **Keyboard.** Legend rows have no keyboard focus. That gap is older than this feature, and it is recorded in the
+  keyboard coverage test. Keyboard focus for the legend is left for a feature of its own. Ctrl-click and Shift-click
+  select as in file managers.
 - **Default label.** A channel's default label changes with the language. A bus whose name is the default follows it,
   and a bus with a given name keeps it.
 - **Markers.** Markers snap to a change of the bus value, which is always an edge of one of its lines. So placing a
