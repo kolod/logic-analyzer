@@ -576,3 +576,22 @@ ann-pcf8574-read-long = lu 0x{ $value } · { $second }
 ann-pcf8574-read = L { $value }
 ann-pcf8574-nak-long = non acquitté
 ann-pcf8574-nak = NAK
+# Le menu contextuel d’une piste et l’en-tête d’un bus (spécification 028).
+lane-menu-make-bus = Créer un bus
+lane-menu-show-value = Afficher comme valeur
+lane-menu-show-lines = Afficher en lignes
+lane-menu-fold = Replier
+lane-menu-unfold = Déplier
+lane-menu-rename-bus = Renommer
+lane-menu-ungroup = Dissocier
+bus-missing = { $count ->
+    [one] ligne manquante : { $text }
+   *[other] lignes manquantes : { $text }
+}
+# Les refus de la règle des noms des bus, avec le canal (spécification 028).
+refused-bus-repeat = Le canal { $text } a le même numéro qu’une autre ligne du bus. Choisissez des lignes de numéros différents. Rien n’a été modifié.
+refused-bus-other-prefix = Le nom du canal { $text } ne commence pas comme ceux des autres lignes. Choisissez des lignes dont les noms partagent un préfixe, comme D0 à D7. Rien n’a été modifié.
+refused-bus-no-number = Le nom du canal { $text } ne se termine pas par un nombre. Choisissez des lignes nommées avec un numéro, comme D0 à D7, ou renommez le canal. Rien n’a été modifié.
+refused-bus-in-bus = Le canal { $text } est déjà une ligne d’un bus. Choisissez d’autres lignes, ou dissociez d’abord ce bus. Rien n’a été modifié.
+refused-bus-too-wide = Les lignes jusqu’au canal { $text } couvrent plus de 32 numéros. Choisissez des lignes qui couvrent au plus 32 numéros. Rien n’a été modifié.
+refused-bus-too-few = Un bus demande au moins deux lignes, et aucune ligne voisine du canal { $text } n’a le même préfixe. Sélectionnez les lignes à grouper, ou renommez les canaux. Rien n’a été modifié.

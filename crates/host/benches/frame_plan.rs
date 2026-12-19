@@ -10,6 +10,10 @@
 //! its index probes are reported; the probes must not grow with the capture length (a run fails
 //! if the plan of a 100 M-sample capture needs more than twice the probes of a 1 M-sample one),
 //! and the time must stay within a generous factor of the recorded baseline.
+//!
+//! Then the same 16 channels are made one bus shown as a value (`specs/028-channel-buses`, SC-003)
+//! and the same views are planned again: the value is combined from the segments of the line lanes,
+//! so the plan makes no more probes and costs the lines plus O(lines × pixels).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -128,6 +132,43 @@ fn main() {
                 probes,
             });
         }
+        // The same 16 lines as one bus shown as a value.
+        shell.apply(Command::MakeBus {
+            from: la_host::BusFrom::Run(la_decoders::ChannelRef::Physical(0)),
+        });
+        let bus = shell.state().presentation.buses.first().unwrap();
+        assert_eq!(bus.lines.len(), 16, "the bus takes the 16 channels");
+        let id = bus.id;
+        shell.apply(Command::SetBusMode {
+            bus: id,
+            mode: la_host::buses::BusMode::Hex,
+        });
+        for pixels in [2000_u32, 4000] {
+            shell.apply(Command::SetViewSize(ViewSize { pixels, scale: 1.0 }));
+            shell.apply(Command::FitAll);
+            let plan = shell.frame_plan(ViewSize { pixels, scale: 1.0 });
+            assert!(!plan.buses[0].segments.is_empty());
+            let (micros, probes) = plan_time(&shell, pixels);
+            rows.push(Row {
+                capture: label.to_owned(),
+                view: "bus as value",
+                pixels,
+                micros,
+                probes,
+            });
+            shell.apply(Command::ZoomToRange {
+                start: samples / 2,
+                end: samples / 2 + samples / 100,
+            });
+            let (micros, probes) = plan_time(&shell, pixels);
+            rows.push(Row {
+                capture: label.to_owned(),
+                view: "bus, 1 % window",
+                pixels,
+                micros,
+                probes,
+            });
+        }
     }
     let _ = std::fs::remove_dir_all(&dir);
 
@@ -151,6 +192,28 @@ fn main() {
         first.0, last.0
     );
     assert!(growth < PROBE_GROWTH_LIMIT, "probes grew by x{growth:.2}");
+
+    // A bus shown as a value makes no probes of its own (research R4): its plan probes no more
+    // than the same lines one by one.
+    for row in rows.iter().filter(|r| r.view == "bus as value") {
+        let lines = rows
+            .iter()
+            .find(|r| {
+                r.capture == row.capture && r.view == "whole capture" && r.pixels == row.pixels
+            })
+            .unwrap();
+        println!(
+            "{} at {} px: bus as value {:.0} us, the lines {:.0} us",
+            row.capture, row.pixels, row.micros, lines.micros
+        );
+        assert!(
+            row.probes <= lines.probes,
+            "{}: the bus made {} probes, the lines {}",
+            row.capture,
+            row.probes,
+            lines.probes
+        );
+    }
 
     // The gated case of SC-002: the whole 100M capture at 2000 pixels, sparse.
     let gated = rows

@@ -177,7 +177,7 @@ fn a_settings_file_that_cannot_be_written_is_reported_and_the_choice_still_appli
         .notices
         .iter()
         .filter_map(|n| match &n.content {
-            NoticeContent::Error { code } => Some(code.clone()),
+            NoticeContent::Error { code, .. } => Some(code.clone()),
             NoticeContent::Info { .. } => None,
         })
         .collect();

@@ -923,7 +923,7 @@ fn rename(shell: &mut Shell, channel: u8, name: &str) -> Option<String> {
     }) {
         Outcome::Done(_) => None,
         Outcome::Failed(_) => match &shell.state().notices.iter().last().unwrap().content {
-            NoticeContent::Error { code } => Some(code.clone()),
+            NoticeContent::Error { code, .. } => Some(code.clone()),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),

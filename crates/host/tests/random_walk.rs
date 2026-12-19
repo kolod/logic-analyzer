@@ -172,7 +172,7 @@ fn notice_total(shell: &Shell) -> u64 {
         .notices
         .iter()
         .filter(
-            |n| matches!(&n.content, NoticeContent::Error { code } if code.starts_with("session.")),
+            |n| matches!(&n.content, NoticeContent::Error { code, .. } if code.starts_with("session.")),
         )
         .map(|n| u64::from(n.count))
         .sum()

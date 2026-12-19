@@ -23,6 +23,22 @@
     "10M normal / 4 px per sample / 2000px": {"plan_us": 510, "probes": 352534},
     "10M normal / whole capture / 4000px": {"plan_us": 3277, "probes": 706943},
     "10M normal / 1 % window / 4000px": {"plan_us": 2689, "probes": 729120},
-    "10M normal / 4 px per sample / 4000px": {"plan_us": 980, "probes": 704696}
+    "10M normal / 4 px per sample / 4000px": {"plan_us": 980, "probes": 704696},
+    "1M sparse / bus as value / 2000px": {"plan_us": 973, "probes": 248708},
+    "1M sparse / bus, 1 % window / 2000px": {"plan_us": 501, "probes": 247574},
+    "1M sparse / bus as value / 4000px": {"plan_us": 1428, "probes": 494358},
+    "1M sparse / bus, 1 % window / 4000px": {"plan_us": 1443, "probes": 494976},
+    "10M sparse / bus as value / 2000px": {"plan_us": 1897, "probes": 353066},
+    "10M sparse / bus, 1 % window / 2000px": {"plan_us": 623, "probes": 345964},
+    "10M sparse / bus as value / 4000px": {"plan_us": 3454, "probes": 695340},
+    "10M sparse / bus, 1 % window / 4000px": {"plan_us": 1174, "probes": 691395},
+    "100M sparse / bus as value / 2000px": {"plan_us": 1705, "probes": 350759},
+    "100M sparse / bus, 1 % window / 2000px": {"plan_us": 949, "probes": 355362},
+    "100M sparse / bus as value / 4000px": {"plan_us": 3467, "probes": 701186},
+    "100M sparse / bus, 1 % window / 4000px": {"plan_us": 1617, "probes": 707457},
+    "10M normal / bus as value / 2000px": {"plan_us": 1801, "probes": 355021},
+    "10M normal / bus, 1 % window / 2000px": {"plan_us": 1804, "probes": 369912},
+    "10M normal / bus as value / 4000px": {"plan_us": 3441, "probes": 706943},
+    "10M normal / bus, 1 % window / 4000px": {"plan_us": 3470, "probes": 729120}
   }
 }

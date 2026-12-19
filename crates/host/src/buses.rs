@@ -8,7 +8,7 @@
 use la_decoders::ChannelRef;
 
 use crate::channels::name_key;
-use crate::plan::{BusLinePlan, BusPlan, FramePlan, LaneSlot};
+use crate::plan::{BusLinePlan, BusPlan, BusSegment, FramePlan, LaneSlot, Segment};
 use crate::presentation::Colour;
 
 /// The most bits a bus spans, from its lowest number to its highest (the widest bus of the
@@ -148,12 +148,26 @@ impl BusRefusalReason {
     #[must_use]
     pub fn code(self) -> &'static str {
         match self {
-            Self::Repeat => "bus.repeat",
-            Self::OtherPrefix => "bus.other_prefix",
-            Self::NoNumber => "bus.no_number",
-            Self::InBus => "bus.in_bus",
-            Self::TooWide => "bus.too_wide",
-            Self::TooFew => "bus.too_few",
+            Self::Repeat => crate::error::BUS_REPEAT,
+            Self::OtherPrefix => crate::error::BUS_OTHER_PREFIX,
+            Self::NoNumber => crate::error::BUS_NO_NUMBER,
+            Self::InBus => crate::error::BUS_IN_BUS,
+            Self::TooWide => crate::error::BUS_TOO_WIDE,
+            Self::TooFew => crate::error::BUS_TOO_FEW,
+        }
+    }
+
+    /// The message of the refusal that names the channel (`ui.ftl`); the localizer finds it from
+    /// the code (`Localizer::error_message_naming`).
+    #[must_use]
+    pub fn message_key(self) -> &'static str {
+        match self {
+            Self::Repeat => "refused-bus-repeat",
+            Self::OtherPrefix => "refused-bus-other-prefix",
+            Self::NoNumber => "refused-bus-no-number",
+            Self::InBus => "refused-bus-in-bus",
+            Self::TooWide => "refused-bus-too-wide",
+            Self::TooFew => "refused-bus-too-few",
         }
     }
 }
@@ -317,25 +331,91 @@ pub fn default_bus_name(prefix: &str, low: u32, width: u8, taken: impl Fn(&str) 
         .unwrap_or(ranged)
 }
 
+/// What [`group_lanes`] needs of a bus: a [`Bus`] of the presentation or a [`BusPlan`].
+pub trait BusShape {
+    /// The bit of `channel` in the bus, if it is one of its lines.
+    fn bit_of(&self, channel: ChannelRef) -> Option<u8>;
+    /// Whether its line lanes are listed under it: shown as lines and not folded.
+    fn expanded(&self) -> bool;
+}
+
+impl BusShape for Bus {
+    fn bit_of(&self, channel: ChannelRef) -> Option<u8> {
+        self.lines
+            .iter()
+            .find(|l| l.channel == channel)
+            .map(|l| l.bit)
+    }
+
+    fn expanded(&self) -> bool {
+        !self.mode.shows_value() && !self.folded
+    }
+}
+
+impl BusShape for BusPlan {
+    fn bit_of(&self, channel: ChannelRef) -> Option<u8> {
+        self.lines
+            .iter()
+            .find(|l| l.channel == channel)
+            .map(|l| l.bit)
+    }
+
+    fn expanded(&self) -> bool {
+        !self.mode.shows_value() && !self.folded
+    }
+}
+
+/// The order of all the lanes (lines of buses included, each where it is) from a grouped one: a
+/// bus header gives its lines in `flat` in bit order, and a line of a bus elsewhere is left out (it
+/// came with its header). The inverse of [`group_lanes`] for an order it made.
+#[must_use]
+pub fn ungroup_lanes<B: BusShape>(
+    grouped: &[LaneSlot],
+    flat: &[LaneSlot],
+    channel_of: impl Fn(LaneSlot) -> Option<ChannelRef>,
+    buses: &[B],
+) -> Vec<LaneSlot> {
+    let member = |slot: LaneSlot| {
+        let channel = channel_of(slot)?;
+        buses
+            .iter()
+            .enumerate()
+            .find_map(|(n, bus)| bus.bit_of(channel).map(|bit| (n, bit)))
+    };
+    let mut out = Vec::with_capacity(flat.len());
+    for slot in grouped {
+        match slot {
+            LaneSlot::Bus(n) => {
+                let mut lines: Vec<(u8, LaneSlot)> = flat
+                    .iter()
+                    .filter_map(|s| match member(*s) {
+                        Some((m, bit)) if m == *n => Some((bit, *s)),
+                        _ => None,
+                    })
+                    .collect();
+                lines.sort_unstable_by_key(|(bit, _)| *bit);
+                out.extend(lines.into_iter().map(|(_, s)| s));
+            }
+            other if member(*other).is_some() => {}
+            other => out.push(*other),
+        }
+    }
+    out
+}
+
 /// Groups the buses in a lane order (research R3): each bus is put at the place of its line with the
 /// lowest bit among those in `order`; shown as lines and unfolded, its lines follow it in bit order,
 /// and otherwise they are left out. A bus with no line in `order` is not listed. `channel_of` gives
 /// the channel a lane shows.
 #[must_use]
-pub fn group_lanes(
+pub fn group_lanes<B: BusShape>(
     order: Vec<LaneSlot>,
     channel_of: impl Fn(LaneSlot) -> Option<ChannelRef>,
-    buses: &[BusPlan],
+    buses: &[B],
 ) -> Vec<LaneSlot> {
     let mut order = order;
     for (n, bus) in buses.iter().enumerate() {
-        let bit_of = |slot: LaneSlot| {
-            let channel = channel_of(slot)?;
-            bus.lines
-                .iter()
-                .find(|l| l.channel == channel)
-                .map(|l| l.bit)
-        };
+        let bit_of = |slot: LaneSlot| bus.bit_of(channel_of(slot)?);
         let mut members: Vec<(u8, LaneSlot)> = order
             .iter()
             .filter_map(|slot| bit_of(*slot).map(|bit| (bit, *slot)))
@@ -344,7 +424,7 @@ pub fn group_lanes(
         let Some(&(_, anchor)) = members.first() else {
             continue;
         };
-        let expanded = !bus.mode.shows_value() && !bus.folded;
+        let expanded = bus.expanded();
         let mut grouped = Vec::with_capacity(order.len().saturating_add(1));
         for slot in order {
             if slot == anchor {
@@ -361,10 +441,338 @@ pub fn group_lanes(
     order
 }
 
+/// What one column of a bus shows, before the columns are merged into segments.
+#[derive(Clone, Copy)]
+enum Column {
+    Value(u32),
+    Change(f64),
+    Dense(u32),
+    Unknown,
+    Beyond,
+}
+
+/// The value of a bus over the window (research R4): its segments, combined column by column from
+/// the lane segments of its present lines (`(bit, segments)`), with a missing line at 0. A column
+/// is beyond the end when a line's is, not known when a line's is (a gap of the capture, a range
+/// not known or not decoded yet), dense when a line is dense there or lines change at different
+/// positions, a change when they all change at one position (lines that change in the same
+/// sample make one change), and a value otherwise. The result is contiguous, sorted and merged,
+/// and covers `pixels` columns; it costs O(n·W) for n lines and W columns.
+#[must_use]
+pub fn bus_segments(lines: &[(u8, &[Segment])], pixels: u32) -> Vec<BusSegment> {
+    let mut out: Vec<BusSegment> = Vec::new();
+    // The index of the segment of each line that holds the current column.
+    let mut cursors = vec![0_usize; lines.len()];
+    for column in 0..pixels {
+        let kind = if lines.is_empty() {
+            Column::Unknown
+        } else {
+            bus_column(lines, &mut cursors, column)
+        };
+        push_column(&mut out, column, kind);
+    }
+    out
+}
+
+/// The column `column` of a bus; moves each line's cursor to the segment that holds it.
+fn bus_column(lines: &[(u8, &[Segment])], cursors: &mut [usize], column: u32) -> Column {
+    let mut value = 0_u32;
+    let mut beyond = false;
+    let mut unknown = false;
+    let mut dense = false;
+    let mut count = 0_u32;
+    let mut change: Option<f64> = None;
+    for ((bit, segments), cursor) in lines.iter().zip(cursors.iter_mut()) {
+        while segments.get(*cursor).is_some_and(|s| s.range().1 <= column) {
+            *cursor = cursor.saturating_add(1);
+        }
+        // A line whose segments do not reach the column is not known there.
+        let segment = segments.get(*cursor).filter(|s| s.range().0 <= column);
+        match segment.copied() {
+            Some(Segment::Level { high, .. }) => {
+                if high {
+                    value |= 1_u32.checked_shl(u32::from(*bit)).unwrap_or(0);
+                }
+            }
+            Some(Segment::Edge { x, .. }) => {
+                count = count.saturating_add(1);
+                match change {
+                    Some(at) if at.to_bits() != x.to_bits() => dense = true,
+                    _ => change = Some(x),
+                }
+            }
+            Some(Segment::Dense { count: n, .. }) => {
+                count = count.saturating_add(n);
+                dense = true;
+            }
+            Some(Segment::Beyond { .. }) => beyond = true,
+            Some(Segment::Gap { .. }) | None => unknown = true,
+        }
+    }
+    if beyond {
+        Column::Beyond
+    } else if unknown {
+        Column::Unknown
+    } else if dense {
+        Column::Dense(count)
+    } else if let Some(x) = change {
+        Column::Change(x)
+    } else {
+        Column::Value(value)
+    }
+}
+
+/// Adds column `column` to the segments, merging it with the last one when they are alike.
+fn push_column(out: &mut Vec<BusSegment>, column: u32, kind: Column) {
+    let next = column.saturating_add(1);
+    match (kind, out.last_mut()) {
+        (Column::Value(v), Some(BusSegment::Value { to, value, .. })) if *value == v => *to = next,
+        (Column::Unknown, Some(BusSegment::Unknown { to, .. }))
+        | (Column::Beyond, Some(BusSegment::Beyond { to, .. })) => *to = next,
+        (Column::Value(value), _) => out.push(BusSegment::Value {
+            from: column,
+            to: next,
+            value,
+        }),
+        (Column::Change(x), _) => out.push(BusSegment::Change { column, x }),
+        (Column::Dense(count), _) => out.push(BusSegment::Dense { column, count }),
+        (Column::Unknown, _) => out.push(BusSegment::Unknown {
+            from: column,
+            to: next,
+        }),
+        (Column::Beyond, _) => out.push(BusSegment::Beyond {
+            from: column,
+            to: next,
+        }),
+    }
+}
+
+/// What an entry of the context menu of a lane does (`Shell::lane_menu`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LaneAction {
+    /// Makes a bus (`Command::MakeBus`).
+    MakeBus(crate::command::BusFrom),
+    /// Shows the bus as one lane with its value (`Command::SetBusMode`).
+    ShowAsValue,
+    /// Shows the bus as its lines (`Command::SetBusMode`).
+    ShowAsLines,
+    /// Folds the lines of the bus (`Command::FoldBus`).
+    Fold,
+    /// Unfolds the lines of the bus (`Command::FoldBus`).
+    Unfold,
+    /// Starts the rename of the bus in its header (then `Command::RenameBus`).
+    RenameBus,
+    /// Removes the bus (`Command::UngroupBus`).
+    Ungroup,
+}
+
+/// An entry of the context menu of a lane.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LaneMenuEntry {
+    /// What it does.
+    pub action: LaneAction,
+    /// Whether it can be chosen.
+    pub enabled: bool,
+    /// Why it cannot, when it is disabled: the message of the refusal it would get.
+    pub reason: Option<crate::notices::NoticeContent>,
+}
+
+impl LaneMenuEntry {
+    fn enabled(action: LaneAction) -> Self {
+        Self {
+            action,
+            enabled: true,
+            reason: None,
+        }
+    }
+}
+
 impl crate::shell::Shell {
+    /// The context menu of the lane `slot` of `FramePlan::order()` (research R8): "Make a bus" for
+    /// a channel lane or a shown virtual lane, disabled with the reason of the rule when it fails;
+    /// for a bus header, the way to show it, folding (as lines), rename and ungroup. Empty for a
+    /// decoder lane or a lane that is not shown.
+    #[must_use]
+    pub fn lane_menu(&self, slot: LaneSlot) -> Vec<LaneMenuEntry> {
+        let state = self.state();
+        if let LaneSlot::Bus(n) = slot {
+            let Some(bus) = state.presentation.buses.get(n) else {
+                return Vec::new();
+            };
+            let mut entries = Vec::new();
+            if bus.mode.shows_value() {
+                entries.push(LaneMenuEntry::enabled(LaneAction::ShowAsLines));
+            } else {
+                entries.push(LaneMenuEntry::enabled(LaneAction::ShowAsValue));
+                entries.push(LaneMenuEntry::enabled(if bus.folded {
+                    LaneAction::Unfold
+                } else {
+                    LaneAction::Fold
+                }));
+            }
+            entries.push(LaneMenuEntry::enabled(LaneAction::RenameBus));
+            entries.push(LaneMenuEntry::enabled(LaneAction::Ungroup));
+            return entries;
+        }
+        let layout = self.grouped_layout(state);
+        let Some(channel) = layout.channel_of(state, slot) else {
+            return Vec::new();
+        };
+        let action = LaneAction::MakeBus(crate::command::BusFrom::Run(channel));
+        match self.run_rule(state, &layout, channel) {
+            Ok(_) => vec![LaneMenuEntry::enabled(action)],
+            Err(refusal) => {
+                let text = self.channel_identifier(refusal.channel.unwrap_or(channel));
+                vec![LaneMenuEntry {
+                    action,
+                    enabled: false,
+                    reason: Some(crate::notices::NoticeContent::error_with(
+                        refusal.reason.code(),
+                        text,
+                    )),
+                }]
+            }
+        }
+    }
+
+    /// The rule of names on the run of `channel` among the shown lanes.
+    fn run_rule(
+        &self,
+        state: &crate::state::State,
+        layout: &crate::decoders::GroupedLayout,
+        channel: ChannelRef,
+    ) -> Result<BusLines, BusRefusal> {
+        let shown: Vec<(ChannelRef, String)> = layout
+            .flat
+            .iter()
+            .filter_map(|slot| layout.channel_of(state, *slot))
+            .map(|c| (c, self.channel_identifier(c)))
+            .collect();
+        let in_bus = |c: ChannelRef| state.presentation.bus_of(c).is_some();
+        let run = run_of(channel, &shown, in_bus);
+        if run.is_empty() {
+            return Err(BusRefusal {
+                channel: Some(channel),
+                reason: BusRefusalReason::TooFew,
+            });
+        }
+        bus_rule(&run, in_bus)
+    }
+
+    /// `Command::MakeBus`: the bus is shown as lines, unfolded, in the colour of its bit 0; its
+    /// lines are put together after its bit 0, and the selection is cleared.
+    pub(crate) fn make_bus(
+        &self,
+        state: &mut crate::state::State,
+        from: crate::command::BusFrom,
+    ) -> Result<crate::shell::Executed, crate::shell::Reject> {
+        use crate::shell::Reject;
+        let layout = self.grouped_layout(state);
+        let lines = match from {
+            crate::command::BusFrom::Run(channel) => {
+                let shown = layout
+                    .flat
+                    .iter()
+                    .any(|slot| layout.channel_of(state, *slot) == Some(channel));
+                if !shown {
+                    return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+                }
+                self.run_rule(state, &layout, channel).map_err(|refusal| {
+                    let named = refusal.channel.unwrap_or(channel);
+                    Reject::Named(
+                        crate::error::bus_refused(
+                            refusal.reason.code(),
+                            format!("make a bus from the run of {named:?}"),
+                        ),
+                        self.channel_identifier(named),
+                    )
+                })?
+            }
+            // The selection (user story 2).
+            crate::command::BusFrom::Selection => {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+            }
+        };
+        let id = state.presentation.next_bus_id.max(1);
+        state.presentation.next_bus_id = id.saturating_add(1);
+        state.presentation.buses.push(Bus {
+            id,
+            name: String::new(),
+            low: lines.low,
+            width: lines.width,
+            lines: lines.lines,
+            mode: BusMode::Lines,
+            folded: false,
+            colour: None,
+            height: 0,
+        });
+        state.lane_selection.clear();
+        // Its lines go together after its bit 0, so that they stay there when it is ungrouped.
+        let order = {
+            let channel_of = |slot| layout.channel_of(state, slot);
+            let grouped = group_lanes(layout.flat.clone(), channel_of, &state.presentation.buses);
+            ungroup_lanes(
+                &grouped,
+                &layout.flat,
+                channel_of,
+                &state.presentation.buses,
+            )
+        };
+        self.apply_lane_order(state, &layout, &order);
+        crate::shell::mark_dirty(state);
+        Ok(crate::shell::Executed::Changed(
+            crate::command::Changes::PRESENTATION,
+        ))
+    }
+
+    /// `Command::UngroupBus`, `SetBusMode`, `FoldBus` and `EditBus`: a change of one bus. An
+    /// unknown bus, or a change that changes nothing, is ignored.
+    pub(crate) fn change_bus(
+        state: &mut crate::state::State,
+        id: u32,
+        change: BusChange,
+    ) -> Result<crate::shell::Executed, crate::shell::Reject> {
+        use crate::presentation::{LaneEdit, MAX_HEIGHT, MIN_HEIGHT, PALETTE_SIZE};
+        let ignored = Err(crate::shell::Reject::Ignored(crate::error::INVALID_COMMAND));
+        if let BusChange::Ungroup = change {
+            let before = state.presentation.buses.len();
+            state.presentation.buses.retain(|b| b.id != id);
+            if state.presentation.buses.len() == before {
+                return ignored;
+            }
+        } else {
+            let Some(bus) = state.presentation.bus_mut(id) else {
+                return ignored;
+            };
+            let before = bus.clone();
+            match change {
+                BusChange::Ungroup => {}
+                BusChange::Mode(mode) => bus.mode = mode,
+                BusChange::Fold(folded) => bus.folded = folded,
+                BusChange::Edit(LaneEdit::Colour(Colour::Palette(index))) => {
+                    bus.colour = Some(Colour::Palette(index % PALETTE_SIZE));
+                }
+                BusChange::Edit(LaneEdit::Colour(rgb)) => bus.colour = Some(rgb),
+                BusChange::Edit(LaneEdit::Height(0)) => bus.height = 0,
+                BusChange::Edit(LaneEdit::Height(height)) => {
+                    bus.height = height.clamp(MIN_HEIGHT, MAX_HEIGHT);
+                }
+                // A bus is not hidden; a rename is `RenameBus`.
+                BusChange::Edit(LaneEdit::Visible(_) | LaneEdit::Rename(_)) => return ignored,
+            }
+            if *bus == before {
+                return ignored;
+            }
+        }
+        crate::shell::mark_dirty(state);
+        Ok(crate::shell::Executed::Changed(
+            crate::command::Changes::PRESENTATION,
+        ))
+    }
+
     /// The plans of the buses of the capture for `plan`, whose channel and virtual lanes are
     /// already made: the name to show, the short form, the missing lines, the lines that have a
-    /// lane, the colour and the edge arrows. The value segments are added later.
+    /// lane, the colour, the edge arrows and, shown as a value, its segments.
     pub(crate) fn bus_plans(&self, plan: &FramePlan) -> Vec<BusPlan> {
         let presentation = &self.state().presentation;
         if presentation.buses.is_empty() {
@@ -404,6 +812,7 @@ impl crate::shell::Shell {
                 bus.name.clone()
             };
             let mut lines = Vec::with_capacity(bus.lines.len());
+            let mut value_lines: Vec<(u8, &[Segment])> = Vec::new();
             let mut missing = Vec::new();
             let mut colour = None;
             let (mut edge_before, mut edge_after) = (false, false);
@@ -421,6 +830,7 @@ impl crate::shell::Shell {
                             channel: line.channel,
                         });
                         colour = colour.or(Some(lane.colour));
+                        value_lines.push((bit, lane.segments));
                         edge_before |= lane.edge_before;
                         edge_after |= lane.edge_after;
                     }
@@ -444,22 +854,40 @@ impl crate::shell::Shell {
                 width: bus.width,
                 edge_before,
                 edge_after,
-                segments: Vec::new(),
+                // Shown as a value: combined from the lanes of its lines, with no query of its own.
+                segments: if bus.mode.shows_value() && !value_lines.is_empty() {
+                    bus_segments(&value_lines, plan.pixels)
+                } else {
+                    Vec::new()
+                },
             });
         }
         plans
     }
 }
 
+/// A change of one bus (`Shell::change_bus`).
+pub(crate) enum BusChange {
+    /// Removes it.
+    Ungroup,
+    /// Shows it as lines or as a value.
+    Mode(BusMode),
+    /// Folds or unfolds it.
+    Fold(bool),
+    /// Recolours it or sets its height.
+    Edit(crate::presentation::LaneEdit),
+}
+
 /// What a bus takes from the lane of one of its lines.
-struct LineLane {
+struct LineLane<'a> {
     colour: Colour,
     edge_before: bool,
     edge_after: bool,
+    segments: &'a [Segment],
 }
 
 /// The lane of `channel` in `plan`, if it has one.
-fn lane_of(plan: &FramePlan, channel: ChannelRef) -> Option<LineLane> {
+fn lane_of(plan: &FramePlan, channel: ChannelRef) -> Option<LineLane<'_>> {
     match channel {
         ChannelRef::Physical(index) => {
             plan.channels
@@ -469,6 +897,7 @@ fn lane_of(plan: &FramePlan, channel: ChannelRef) -> Option<LineLane> {
                     colour: c.colour,
                     edge_before: c.edge_before,
                     edge_after: c.edge_after,
+                    segments: &c.segments,
                 })
         }
         ChannelRef::Virtual { .. } => plan
@@ -479,6 +908,7 @@ fn lane_of(plan: &FramePlan, channel: ChannelRef) -> Option<LineLane> {
                 colour: l.colour,
                 edge_before: l.edge_before,
                 edge_after: l.edge_after,
+                segments: &l.segments,
             }),
         ChannelRef::Constant(_) => None,
     }
@@ -489,6 +919,17 @@ mod tests {
     #![allow(clippy::unwrap_used)]
 
     use super::*;
+
+    #[test]
+    fn the_message_of_a_refusal_follows_from_its_code() {
+        use BusRefusalReason::{InBus, NoNumber, OtherPrefix, Repeat, TooFew, TooWide};
+        for reason in [Repeat, OtherPrefix, NoNumber, InBus, TooWide, TooFew] {
+            assert_eq!(
+                reason.message_key(),
+                format!("refused-{}", reason.code().replace(['.', '_'], "-"))
+            );
+        }
+    }
 
     #[test]
     fn the_default_name_is_the_prefix_then_the_range_then_a_number() {

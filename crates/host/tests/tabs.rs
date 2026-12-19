@@ -716,7 +716,7 @@ fn error_codes(shell: &Shell) -> Vec<String> {
         .notices
         .iter()
         .map(|n| match &n.content {
-            la_host::notices::NoticeContent::Error { code } => code.clone(),
+            la_host::notices::NoticeContent::Error { code, .. } => code.clone(),
             la_host::notices::NoticeContent::Info { key, .. } => (*key).to_owned(),
         })
         .collect()

@@ -354,9 +354,21 @@ impl Shell {
                         Ok(more) => changes.insert(more),
                         Err(rejected) => {
                             *state = saved_state;
-                            if let Reject::Failed(e) = rejected {
-                                report_into(state, Severity::Error, &e);
-                                changes.insert(Changes::NOTICES);
+                            match rejected {
+                                Reject::Failed(e) => {
+                                    report_into(state, Severity::Error, &e);
+                                    changes.insert(Changes::NOTICES);
+                                }
+                                Reject::Named(e, text) => {
+                                    crate::shell::report_named(
+                                        state,
+                                        Severity::Error,
+                                        &e,
+                                        Some(text),
+                                    );
+                                    changes.insert(Changes::NOTICES);
+                                }
+                                Reject::Ignored(_) => {}
                             }
                         }
                     }
@@ -829,6 +841,10 @@ impl Shell {
                 }
                 Err(Reject::Failed(failure)) => {
                     report_into(state, Severity::Error, &failure);
+                    changes.insert(Changes::NOTICES);
+                }
+                Err(Reject::Named(failure, text)) => {
+                    crate::shell::report_named(state, Severity::Error, &failure, Some(text));
                     changes.insert(Changes::NOTICES);
                 }
                 Err(Reject::Ignored(reason)) => {

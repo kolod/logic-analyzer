@@ -576,3 +576,22 @@ ann-pcf8574-read-long = leído 0x{ $value } · { $second }
 ann-pcf8574-read = L { $value }
 ann-pcf8574-nak-long = sin acuse de recibo
 ann-pcf8574-nak = NAK
+# El menú contextual de una pista y la cabecera de un bus (especificación 028).
+lane-menu-make-bus = Crear un bus
+lane-menu-show-value = Mostrar como valor
+lane-menu-show-lines = Mostrar como líneas
+lane-menu-fold = Contraer
+lane-menu-unfold = Expandir
+lane-menu-rename-bus = Cambiar nombre
+lane-menu-ungroup = Desagrupar
+bus-missing = { $count ->
+    [one] línea que falta: { $text }
+   *[other] líneas que faltan: { $text }
+}
+# Los rechazos de la regla de nombres de los buses, con el canal (especificación 028).
+refused-bus-repeat = El canal { $text } tiene el mismo número que otra línea del bus. Elija líneas con números distintos. No se ha cambiado nada.
+refused-bus-other-prefix = El nombre del canal { $text } no empieza como los de las demás líneas. Elija líneas cuyos nombres compartan un prefijo, como D0 a D7. No se ha cambiado nada.
+refused-bus-no-number = El nombre del canal { $text } no termina en un número. Elija líneas con un número en el nombre, como D0 a D7, o cambie el nombre del canal. No se ha cambiado nada.
+refused-bus-in-bus = El canal { $text } ya es una línea de un bus. Elija otras líneas o desagrupe primero ese bus. No se ha cambiado nada.
+refused-bus-too-wide = Las líneas hasta el canal { $text } abarcan más de 32 números. Elija líneas que abarquen como máximo 32 números. No se ha cambiado nada.
+refused-bus-too-few = Un bus necesita al menos dos líneas, y junto al canal { $text } no hay ninguna línea con el mismo prefijo. Seleccione las líneas que quiere agrupar o cambie el nombre de los canales. No se ha cambiado nada.

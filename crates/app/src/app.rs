@@ -64,6 +64,10 @@ pub enum Message {
     MenuClosed,
     /// A right click on a tab: its menu opens (or closes when open).
     TabMenu(u32),
+    /// A right click on the legend of a lane, at this place of the signal area: its menu opens.
+    LaneMenu(la_host::plan::LaneSlot, iced::Point),
+    /// An entry of the open lane menu was chosen.
+    LaneMenuChoose(usize),
     /// The pointer came over the row of tabs (`true`) or left it.
     TabRowHover(bool),
     /// The pointer moved, to this place of the window, while over the row of tabs.
@@ -577,6 +581,8 @@ pub struct App {
     placement_preview: Option<la_host::markers::Resolved>,
     /// The marker whose actions are open in the Markers view.
     marker_menu: Option<u32>,
+    /// The open menu of a lane (spec 028).
+    lane_menu: Option<crate::lane_menu::Menu>,
     /// The comments of the markers as their text fields hold them.
     marker_comments: std::collections::BTreeMap<u32, String>,
     /// The single marker a pair is being made from, until the other half is pressed.
@@ -818,6 +824,7 @@ impl App {
             chain_shift_texts: std::collections::BTreeMap::new(),
             placement_preview: None,
             marker_menu: None,
+            lane_menu: None,
             marker_comments: std::collections::BTreeMap::new(),
             marker_joining: None,
             dwell: crate::dwell::Dwell::default(),
@@ -1520,6 +1527,42 @@ impl App {
                 }));
                 Task::batch([front, follow, drafts])
             }
+            // The open lane menu takes the arrow keys, Enter and Escape.
+            Message::Key(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                ..
+            }) if self.lane_menu.is_some()
+                && matches!(
+                    named,
+                    keyboard::key::Named::Escape
+                        | keyboard::key::Named::ArrowDown
+                        | keyboard::key::Named::ArrowUp
+                        | keyboard::key::Named::Enter
+                ) =>
+            {
+                match named {
+                    keyboard::key::Named::ArrowDown | keyboard::key::Named::ArrowUp => {
+                        if let Some(menu) = &mut self.lane_menu {
+                            menu.step(named == keyboard::key::Named::ArrowDown);
+                        }
+                        Task::none()
+                    }
+                    keyboard::key::Named::Enter => {
+                        match self
+                            .lane_menu
+                            .as_ref()
+                            .and_then(crate::lane_menu::Menu::focused)
+                        {
+                            Some(at) => self.update(Message::LaneMenuChoose(at)),
+                            None => Task::none(),
+                        }
+                    }
+                    _ => {
+                        self.lane_menu = None;
+                        Task::none()
+                    }
+                }
+            }
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
@@ -1866,6 +1909,7 @@ impl App {
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 // The pick button of a picker closes the list: the lane is picked in the view.
                 if matches!(command, Command::BeginChannelPick { .. }) {
                     self.picker = None;
@@ -2025,6 +2069,7 @@ impl App {
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 self.open_menu = if self.open_menu == Some(index) {
                     None
                 } else {
@@ -2036,9 +2081,36 @@ impl App {
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 Task::none()
             }
+            Message::LaneMenu(slot, at) => {
+                self.open_menu = None;
+                self.open_submenu = None;
+                self.tab_menu = None;
+                let entries = self.shell.lane_menu(slot);
+                self.lane_menu = (!entries.is_empty()).then_some(crate::lane_menu::Menu {
+                    slot,
+                    at,
+                    entries,
+                    focus: None,
+                });
+                Task::none()
+            }
+            Message::LaneMenuChoose(at) => {
+                let Some(menu) = self.lane_menu.take() else {
+                    return Task::none();
+                };
+                match menu.entries.get(at).filter(|e| e.enabled) {
+                    Some(entry) => match self.lane_menu_command(menu.slot, entry.action) {
+                        Some(command) => self.run(command),
+                        None => Task::none(),
+                    },
+                    None => Task::none(),
+                }
+            }
             Message::TabMenu(tab) => {
+                self.lane_menu = None;
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = match self.tab_menu {
@@ -2323,6 +2395,41 @@ impl App {
         let width = self.window_rect[2];
         #[allow(clippy::cast_precision_loss)]
         (width > 0).then(|| width as f32 / self.scale_factor().max(0.1))
+    }
+
+    /// The command an action of the lane menu of `slot` sends; `None` for the rename of a bus,
+    /// which is edited in its header (user story 3), or a lane that is gone.
+    fn lane_menu_command(
+        &self,
+        slot: la_host::plan::LaneSlot,
+        action: la_host::buses::LaneAction,
+    ) -> Option<Command> {
+        use la_host::buses::{BusMode, LaneAction};
+        let bus = || match slot {
+            la_host::plan::LaneSlot::Bus(n) => self.plan.buses.get(n).map(|b| b.id),
+            _ => None,
+        };
+        Some(match action {
+            LaneAction::MakeBus(from) => Command::MakeBus { from },
+            LaneAction::ShowAsValue => Command::SetBusMode {
+                bus: bus()?,
+                mode: BusMode::Hex,
+            },
+            LaneAction::ShowAsLines => Command::SetBusMode {
+                bus: bus()?,
+                mode: BusMode::Lines,
+            },
+            LaneAction::Fold => Command::FoldBus {
+                bus: bus()?,
+                folded: true,
+            },
+            LaneAction::Unfold => Command::FoldBus {
+                bus: bus()?,
+                folded: false,
+            },
+            LaneAction::Ungroup => Command::UngroupBus(bus()?),
+            LaneAction::RenameBus => return None,
+        })
     }
 
     /// The texts of the menu of a tab.
@@ -4064,6 +4171,16 @@ impl App {
                 .into()
             }
             None => signal.into(),
+        };
+        // The menu of a lane sits over the signal area, at the place of the right click.
+        let signal = match &self.lane_menu {
+            Some(menu) => crate::lane_menu::over(
+                signal,
+                menu,
+                |action| self.t(crate::lane_menu::label_key(action)),
+                |reason| self.shell.content_text(reason),
+            ),
+            None => signal,
         };
 
         // The panel at the right runs from the menu bar down to the status line; the messages and
@@ -8426,5 +8543,113 @@ mod tests {
         );
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn key(named: keyboard::key::Named, code: keyboard::key::Code) -> Message {
+        let key = keyboard::Key::Named(named);
+        Message::Key(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Code(code),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    /// What the view sends when the entry `label` of the open lane menu is clicked.
+    fn click_entry(app: &App, label: &str) -> Vec<Message> {
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        let _ = ui.click(label);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn the_lane_menu_makes_a_bus_and_shows_it_as_a_value_and_takes_the_keyboard() {
+        use la_host::plan::LaneSlot;
+        let _turn = render_turn();
+        let mut app = app_with_capture("lane-menu");
+        for channel in 0..4_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        // A right click on the legend of D3: the menu offers to make a bus.
+        let d3 = app
+            .plan
+            .order()
+            .into_iter()
+            .find(|s| matches!(s, LaneSlot::Channel(n) if app.plan.channels[*n].channel == 3))
+            .unwrap();
+        let _ = app.update(Message::LaneMenu(d3, iced::Point::new(40.0, 200.0)));
+        assert!(app.lane_menu.is_some());
+        // Choosing the entry sends the command (the simulator clicks the button, which sends
+        // `LaneMenuChoose`; the app turns it into the command).
+        let chosen = click_entry(&app, &app.t("lane-menu-make-bus"));
+        assert!(
+            chosen
+                .iter()
+                .any(|m| matches!(m, Message::LaneMenuChoose(0))),
+            "{chosen:?}"
+        );
+        let _ = app.update(Message::LaneMenuChoose(0));
+        assert!(app.lane_menu.is_none());
+        let bus = app.plan.buses.first().expect("a bus was made").clone();
+        assert_eq!(bus.name, "D");
+        assert_eq!(bus.short, "D[3:0]");
+        assert_eq!(app.plan.order().first(), Some(&LaneSlot::Bus(0)));
+        assert_eq!(app.plan.order().len(), 5);
+
+        // The menu of the bus: Show as a value leaves one lane, with values.
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let chosen = click_entry(&app, &app.t("lane-menu-show-value"));
+        assert!(
+            chosen
+                .iter()
+                .any(|m| matches!(m, Message::LaneMenuChoose(0))),
+            "{chosen:?}"
+        );
+        let _ = app.update(Message::LaneMenuChoose(0));
+        assert_eq!(app.plan.order(), [LaneSlot::Bus(0)]);
+        // Close enough that the lines change seldom: the bus shows values.
+        let _ = app.update(Message::Run(Command::ZoomToRange { start: 0, end: 200 }));
+        assert!(
+            app.plan.buses[0]
+                .segments
+                .iter()
+                .any(|s| matches!(s, la_host::plan::BusSegment::Value { .. }))
+        );
+
+        // The keyboard: down to the first entry (Show as lines), Enter chooses it; Escape closes.
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let _ = app.update(key(
+            keyboard::key::Named::ArrowDown,
+            keyboard::key::Code::ArrowDown,
+        ));
+        let _ = app.update(key(keyboard::key::Named::Enter, keyboard::key::Code::Enter));
+        assert!(app.lane_menu.is_none());
+        assert_eq!(app.plan.order().len(), 5);
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let _ = app.update(key(
+            keyboard::key::Named::Escape,
+            keyboard::key::Code::Escape,
+        ));
+        assert!(app.lane_menu.is_none());
+        assert_eq!(app.plan.order().len(), 5);
     }
 }

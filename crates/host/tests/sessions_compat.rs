@@ -83,7 +83,7 @@ fn assert_old_view_fixture(shell: &Shell) {
         .notices
         .iter()
         .filter_map(|n| match &n.content {
-            la_host::notices::NoticeContent::Error { code } => Some(code.as_str()),
+            la_host::notices::NoticeContent::Error { code, .. } => Some(code.as_str()),
             _ => None,
         })
         .collect();

@@ -156,7 +156,7 @@ value with crossed changes.
 
 ### Tests for User Story 1
 
-- [ ] T011 [P] [US1] Write `crates/host/tests/bus_segments.rs`, a model test of `bus_segments`:
+- [X] T011 [P] [US1] Write `crates/host/tests/bus_segments.rs`, a model test of `bus_segments`:
   - **inputs**: per-line lane segments (`Segment`, as `build_plan` makes them) from random levels, with:
     - gaps of the capture;
     - not-known ranges;
@@ -170,7 +170,7 @@ value with crossed changes.
     - a missing line counts 0.
 
   Run at least 2 000 seeds (SC-001).
-- [ ] T012 [P] [US1] Add tests to `crates/host/tests/buses.rs` for the run path:
+- [X] T012 [P] [US1] Add tests to `crates/host/tests/buses.rs` for the run path:
   - `MakeBus { from: Run(D3) }` on `D0`–`D7`:
     - makes one bus of eight;
     - its lines are together after `D0` in `FramePlan::order()`;
@@ -184,12 +184,12 @@ value with crossed changes.
   - `MoveLane` from a bus position moves the bus, and from a line position is refused with `bus.line_moved`;
   - `Shell::lane_menu` on a channel lane offers "Make a bus", disabled with the reason when the run is `TooFew`, and
     on a bus offers the bus actions.
-- [ ] T013 [P] [US1] Add a test to `crates/host/benches/frame_plan.rs`: a 16-line bus as a value next to the same 16
+- [X] T013 [P] [US1] Add a test to `crates/host/benches/frame_plan.rs`: a 16-line bus as a value next to the same 16
   lines one by one, over the same capture and zoom levels. Record the baseline in `crates/host/benches/baseline.json`.
 
 ### Implementation for User Story 1
 
-- [ ] T014 [US1] Implement `bus_segments` in `crates/host/src/buses.rs` (R4):
+- [X] T014 [US1] Implement `bus_segments` in `crates/host/src/buses.rs` (R4):
   - it takes the segments of the lane of each present line, already in the frame plan (R4, as changed);
   - it uses checked arithmetic only.
 
@@ -197,7 +197,7 @@ value with crossed changes.
   `edge_after` are filled by T008).
 
   T011 passes.
-- [ ] T015 [US1] Implement in `crates/host/src/shell.rs`, with helpers in `crates/host/src/buses.rs`:
+- [X] T015 [US1] Implement in `crates/host/src/shell.rs`, with helpers in `crates/host/src/buses.rs`:
   - **`MakeBus { from: Run }`**: run, rule, default name, new id. It moves the lines together after bit 0 through the
     existing order operations (channel order and virtual slots), and reports refusals with the localized reason;
   - **`SetBusMode`, `FoldBus` and `EditBus`**;
@@ -206,14 +206,14 @@ value with crossed changes.
   - **`Shell::lane_menu`**.
 
   T012 passes (except the selection part, in US2).
-- [ ] T016 [P] [US1] Add the message keys of US1 to `resources/i18n/{en,de,fr,es,ja,uk}/`:
+- [X] T016 [P] [US1] Add the message keys of US1 to `resources/i18n/{en,de,fr,es,ja,uk}/`:
   - the menu entries Make a bus, Show as a value, Show as lines, Fold and Unfold;
   - the six refusals of the rule, with the channel and the reason;
   - `bus.line_moved`;
   - the header's missing lines, with a plural.
 
   The localization tests of `crates/i18n` pass.
-- [ ] T017 [US1] Write `crates/app/src/lane_menu.rs`, the lane menu overlay, after `crates/app/src/tab_bar.rs`'s menu:
+- [X] T017 [US1] Write `crates/app/src/lane_menu.rs`, the lane menu overlay, after `crates/app/src/tab_bar.rs`'s menu:
   - entries from `Shell::lane_menu`, and a disabled entry shows its reason as a tooltip;
   - the arrow keys, Enter and Escape;
   - a click outside closes it.
@@ -221,7 +221,7 @@ value with crossed changes.
   In `crates/app/src/signal_view.rs`, a right press on the legend of a channel lane, a virtual lane or a bus header
   sends `Message::LaneMenu(slot)`. A right press on a marker keeps opening its actions. Wire it in
   `crates/app/src/app.rs`.
-- [ ] T018 [US1] Draw buses in `crates/app/src/signal_view.rs` and `crates/app/src/lane_layout.rs`:
+- [X] T018 [US1] Draw buses in `crates/app/src/signal_view.rs` and `crates/app/src/lane_layout.rs`:
   - **the header row**: fold arrow (as lines), name, short form and missing lines, in the bus colour;
   - **the value lane**: the crossed shape at each `Change`, hatched `Dense` as for a channel, dimmed `Unknown`, and
     the value `0x…` with `ceil(width / 4)` digits centred in a `Value` segment when it fits, otherwise cut or left
@@ -230,7 +230,7 @@ value with crossed changes.
   - a drag of the header moves the bus (`MoveLane`);
   - dragging the border sets its height;
   - **a drag of a line of a bus**: it does not start a move.
-- [ ] T019 [US1] Add `iced_test` tests in `crates/app/src/app.rs`:
+- [X] T019 [US1] Add `iced_test` tests in `crates/app/src/app.rs`:
   - a right click on `D3` opens the menu, and "Make a bus" makes the bus;
   - the header shows `D` and `D[7:0]`;
   - "Show as a value" leaves one lane, whose text holds `0x`;

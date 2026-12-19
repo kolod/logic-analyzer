@@ -14,6 +14,7 @@ use la_devices::{
 use la_i18n::{Args, Key, Language, Localizer};
 use la_storage::Limits;
 
+use crate::buses::BusChange;
 use crate::capture::{
     CaptureEnd, CaptureOrigin, CaptureView, ProgressView, Running, is_incomplete,
 };
@@ -100,6 +101,8 @@ pub(crate) enum Reject {
     Ignored(&'static str),
     /// Failed; the user is told.
     Failed(Error),
+    /// Failed; the user is told, and the message names the text (a channel).
+    Named(Error, String),
 }
 
 /// What a command did.
@@ -150,6 +153,16 @@ pub(crate) fn now_seconds() -> i64 {
 
 /// Adds a notice for `error` to `state` and logs it with its code and technical detail.
 pub(crate) fn report_into(state: &mut State, severity: Severity, error: &Error) -> NoticeId {
+    report_named(state, severity, error, None)
+}
+
+/// As [`report_into`], with the text argument of the message (the channel a refusal names).
+pub(crate) fn report_named(
+    state: &mut State,
+    severity: Severity,
+    error: &Error,
+    text: Option<String>,
+) -> NoticeId {
     match severity {
         Severity::Error => {
             tracing::error!(target: "la_host", code = error.code(), detail = error.detail(), "failure");
@@ -158,9 +171,11 @@ pub(crate) fn report_into(state: &mut State, severity: Severity, error: &Error) 
             tracing::warn!(target: "la_host", code = error.code(), detail = error.detail(), "problem");
         }
     }
-    let id = state
-        .notices
-        .add(severity, NoticeContent::error(error.code()), now_seconds());
+    let content = match text {
+        Some(text) => NoticeContent::error_with(error.code(), text),
+        None => NoticeContent::error(error.code()),
+    };
+    let id = state.notices.add(severity, content, now_seconds());
     state.versions.bump(Changes::NOTICES);
     id
 }
@@ -318,6 +333,12 @@ impl Shell {
     #[must_use]
     pub fn notice_text(&self, notice: &Notice) -> String {
         notice_text(notice, &self.localizer)
+    }
+
+    /// The text of a notice's content in the current language.
+    #[must_use]
+    pub fn content_text(&self, content: &crate::notices::NoticeContent) -> String {
+        crate::notices::content_text(content, &self.localizer)
     }
 
     /// The status line in the current language.
@@ -845,6 +866,12 @@ impl Shell {
             Ok(Err(Reject::Failed(error))) => {
                 Outcome::Failed(report_into(&mut self.state, Severity::Error, &error))
             }
+            Ok(Err(Reject::Named(error, text))) => Outcome::Failed(report_named(
+                &mut self.state,
+                Severity::Error,
+                &error,
+                Some(text),
+            )),
             Err(_) => {
                 tracing::error!(target: "la_host", command = name, "a command panicked");
                 let error = error::internal(format!("the command {name} panicked"));
@@ -1492,13 +1519,17 @@ impl Shell {
                 state.follow_latest = false;
                 changed(Changes::WINDOW)
             }
-            // The bus commands (`specs/028-channel-buses`) are filled in by the next tasks.
-            Command::MakeBus { .. }
-            | Command::UngroupBus(_)
-            | Command::RenameBus { .. }
-            | Command::SetBusMode { .. }
-            | Command::FoldBus { .. }
-            | Command::EditBus { .. }
+            Command::MakeBus { from } => self.make_bus(state, from),
+            Command::UngroupBus(bus) => Self::change_bus(state, bus, BusChange::Ungroup),
+            Command::SetBusMode { bus, mode } => {
+                Self::change_bus(state, bus, BusChange::Mode(mode))
+            }
+            Command::FoldBus { bus, folded } => {
+                Self::change_bus(state, bus, BusChange::Fold(folded))
+            }
+            Command::EditBus { bus, edit } => Self::change_bus(state, bus, BusChange::Edit(edit)),
+            // The bus commands of the next user stories (`specs/028-channel-buses`).
+            Command::RenameBus { .. }
             | Command::SelectLane { .. }
             | Command::ClearLaneSelection
             | Command::AssignBus { .. } => Err(Reject::Ignored(error::INVALID_COMMAND)),
@@ -1524,6 +1555,7 @@ impl Shell {
                 state.presentation.virtual_lanes = lanes;
                 // The buses go; their ids are not given again.
                 state.presentation.next_bus_id = next_bus_id;
+                state.lane_selection.clear();
                 sync_visibility(state);
                 mark_dirty(state);
                 changed(Changes::PRESENTATION)

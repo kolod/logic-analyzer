@@ -576,3 +576,22 @@ ann-pcf8574-read-long = gelesen 0x{ $value } · { $second }
 ann-pcf8574-read = L { $value }
 ann-pcf8574-nak-long = nicht bestätigt
 ann-pcf8574-nak = NAK
+# Das Kontextmenü einer Spur und die Kopfzeile eines Busses (Spezifikation 028).
+lane-menu-make-bus = Bus bilden
+lane-menu-show-value = Als Wert anzeigen
+lane-menu-show-lines = Als Leitungen anzeigen
+lane-menu-fold = Einklappen
+lane-menu-unfold = Ausklappen
+lane-menu-rename-bus = Umbenennen
+lane-menu-ungroup = Gruppierung aufheben
+bus-missing = { $count ->
+    [one] fehlende Leitung: { $text }
+   *[other] fehlende Leitungen: { $text }
+}
+# Die Ablehnungen der Namensregel von Bussen, mit dem Kanal (Spezifikation 028).
+refused-bus-repeat = Der Kanal { $text } hat dieselbe Nummer wie eine andere Leitung des Busses. Wählen Sie Leitungen mit verschiedenen Nummern. Es wurde nichts geändert.
+refused-bus-other-prefix = Der Name des Kanals { $text } beginnt nicht wie die Namen der anderen Leitungen. Wählen Sie Leitungen mit gemeinsamem Präfix, etwa D0 bis D7. Es wurde nichts geändert.
+refused-bus-no-number = Der Name des Kanals { $text } endet nicht mit einer Zahl. Wählen Sie Leitungen, deren Namen eine Nummer tragen, etwa D0 bis D7, oder benennen Sie den Kanal um. Es wurde nichts geändert.
+refused-bus-in-bus = Der Kanal { $text } ist bereits eine Leitung eines Busses. Wählen Sie andere Leitungen oder lösen Sie zuerst diesen Bus auf. Es wurde nichts geändert.
+refused-bus-too-wide = Die Leitungen bis zum Kanal { $text } umfassen mehr als 32 Nummern. Wählen Sie Leitungen, die höchstens 32 Nummern umfassen. Es wurde nichts geändert.
+refused-bus-too-few = Ein Bus braucht mindestens zwei Leitungen, und neben dem Kanal { $text } liegt keine Leitung mit demselben Präfix. Wählen Sie die Leitungen aus, die gruppiert werden sollen, oder benennen Sie die Kanäle um. Es wurde nichts geändert.
