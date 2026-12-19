@@ -597,3 +597,9 @@ refused-bus-no-number = El nombre del canal { $text } no termina en un número. 
 refused-bus-in-bus = El canal { $text } ya es una línea de un bus. Elija otras líneas o desagrupe primero ese bus. No se ha cambiado nada.
 refused-bus-too-wide = Las líneas hasta el canal { $text } abarcan más de 32 números. Elija líneas que abarquen como máximo 32 números. No se ha cambiado nada.
 refused-bus-too-few = Un bus necesita al menos dos líneas, y junto al canal { $text } no hay ninguna línea con el mismo prefijo. Seleccione las líneas que quiere agrupar o cambie el nombre de los canales. No se ha cambiado nada.
+channel-picker-group-buses = Buses
+channel-picker-bus-lines = { $count ->
+    [one] { FORMAT_NUMBER($count) } línea
+   *[other] { FORMAT_NUMBER($count) } líneas
+}
+notice-bus-lines-left-out = El bus tiene más líneas de las que lee el decodificador; se omitieron estas: { $text }.

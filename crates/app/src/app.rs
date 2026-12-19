@@ -207,6 +207,8 @@ pub enum Message {
     PickerSubmit,
     /// A row of a picker was chosen: the channel (or none) of the role of the instance.
     PickerChoose(u32, String, Option<ChannelRef>),
+    /// A bus was chosen in a picker: the bus role (instance and prefix) takes the whole bus.
+    PickerChooseBus(u32, String, u32),
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
     /// The number of a number option of a decoder instance changed (typed, or stepped): it is kept as a draft
@@ -2042,10 +2044,15 @@ impl App {
                 };
                 let rows = self.picker_rows(id, &role);
                 match crate::channel_picker::first_match(&rows, &self.picker_filter) {
-                    Some(row) => {
-                        let channel = row.channel;
-                        self.update(Message::PickerChoose(id, role, channel))
-                    }
+                    Some(row) => match row.bus.clone() {
+                        Some((prefix, bus)) => {
+                            self.update(Message::PickerChooseBus(id, prefix, bus))
+                        }
+                        None => {
+                            let channel = row.channel;
+                            self.update(Message::PickerChoose(id, role, channel))
+                        }
+                    },
                     None => Task::none(),
                 }
             }
@@ -2053,6 +2060,11 @@ impl App {
                 self.picker = None;
                 self.picker_filter.clear();
                 self.run(Command::SetDecoderChannel { id, role, channel })
+            }
+            Message::PickerChooseBus(id, prefix, bus) => {
+                self.picker = None;
+                self.picker_filter.clear();
+                self.run(Command::AssignBus { id, prefix, bus })
             }
             Message::DecoderOptionPicked(id, option, choice) => {
                 self.run(Command::SetDecoderOption {
@@ -3689,8 +3701,34 @@ impl App {
     /// (FR-026), and a channel another role of the instance reads is dimmed, with that role.
     fn picker_rows(&self, id: u32, role: &str) -> Vec<crate::channel_picker::Row> {
         let variant = self.variant;
-        self.shell
-            .channel_choices(id, role)
+        let choices = self.shell.channel_choices(id, role);
+        // The buses come right after the physical channels (only for the first line of a bus).
+        let after_physical = choices
+            .iter()
+            .rposition(|c| c.group == la_host::channels::ChoiceGroup::Physical)
+            .map_or(choices.len(), |at| at.saturating_add(1));
+        let prefix = role
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .to_owned();
+        let buses: Vec<crate::channel_picker::Row> = self
+            .shell
+            .bus_choices(id, role)
+            .into_iter()
+            .map(|choice| crate::channel_picker::Row {
+                channel: None,
+                group: self.t("channel-picker-group-buses"),
+                name: choice.name,
+                identifier: String::new(),
+                colour: Some(variant.channel(choice.colour)),
+                note: Some(self.shell.localizer().message(
+                    &Key::from_static("channel-picker-bus-lines"),
+                    &Args::new().uint("count", u64::from(choice.lines)),
+                )),
+                dimmed: false,
+                bus: Some((prefix.clone(), choice.bus)),
+            })
+            .collect();
+        let mut rows: Vec<crate::channel_picker::Row> = choices
             .into_iter()
             .map(|choice| {
                 let name = if choice.recorded {
@@ -3715,9 +3753,13 @@ impl App {
                     colour: choice.colour.map(|colour| variant.channel(colour)),
                     dimmed: note.is_some(),
                     note,
+                    bus: None,
                 }
             })
-            .collect()
+            .collect();
+        let at = after_physical.min(rows.len());
+        rows.splice(at..at, buses);
+        rows
     }
 
     /// Whether the role `role` of instance `id` is assigned a channel the capture did not record.
@@ -8814,5 +8856,75 @@ mod tests {
             })
             .collect();
         assert_eq!(channels, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_picker_of_the_first_line_of_a_bus_role_offers_the_buses() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("picker-buses");
+        for channel in 0..4_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        let _ = app.update(Message::Run(Command::MakeBus {
+            from: la_host::BusFrom::Run(ChannelRef::Physical(0)),
+        }));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::Run(Command::AddDecoder {
+            decoder: "test.bus_value".into(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let buses = app.t("channel-picker-group-buses");
+        // Line 0 lists the bus right after the physical channels; line 3 lists none.
+        let rows = app.picker_rows(id, "d0");
+        let at = rows
+            .iter()
+            .position(|r| r.bus.is_some())
+            .expect("a bus row");
+        assert_eq!(rows[at].group, buses);
+        assert_eq!(rows[at].name, "D");
+        assert!(
+            rows[..at]
+                .iter()
+                .any(|r| matches!(r.channel, Some(ChannelRef::Physical(_))))
+        );
+        assert!(
+            rows[at + 1..]
+                .iter()
+                .all(|r| !matches!(r.channel, Some(ChannelRef::Physical(_))))
+        );
+        assert!(app.picker_rows(id, "d3").iter().all(|r| r.bus.is_none()));
+
+        // Open, the group shows; a click on the bus fills the lines.
+        let _ = app.update(Message::PickerOpen(id, "d0".to_owned()));
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find(buses.as_str()).is_ok(), "the group is shown");
+            let _ = ui.click("D");
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::PickerChooseBus(i, p, _) if *i == id && p == "d")),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(app.picker.is_none());
+        let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+        for n in 0..4_u8 {
+            assert_eq!(
+                setup.channels.get(&format!("d{n}")),
+                Some(&ChannelRef::Physical(n))
+            );
+        }
+        assert!(!setup.channels.contains_key("d4"));
     }
 }

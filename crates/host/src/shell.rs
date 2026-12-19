@@ -1557,8 +1557,7 @@ impl Shell {
             }
             // The bus commands of the next user stories (`specs/028-channel-buses`).
             Command::RenameBus { bus, name } => self.rename_bus(state, bus, &name),
-            // The bus command of user story 3 (`specs/028-channel-buses`).
-            Command::AssignBus { .. } => Err(Reject::Ignored(error::INVALID_COMMAND)),
+            Command::AssignBus { id, prefix, bus } => self.assign_bus(state, id, &prefix, bus),
             Command::RemoveRecentFile(path) => self
                 .remove_recent(state, &path)
                 .map(Executed::Changed)

@@ -1799,6 +1799,9 @@ impl Shell {
             state.pick = crate::state::PickState::None;
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
+        if let crate::plan::LaneSlot::Bus(n) = slot {
+            return self.pick_bus(state, instance, &role, n);
+        }
         let (channels, _, virtuals, order) = self.lane_layout(state);
         if !order.contains(&slot) {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
@@ -1815,9 +1818,8 @@ impl Shell {
                 ));
                 return Ok(Self::refuse(state, &error));
             }
-            crate::plan::LaneSlot::Bus(_) => {
-                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
-            }
+            // Handled above.
+            crate::plan::LaneSlot::Bus(_) => None,
         };
         let Some(channel) = channel else {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
@@ -1833,6 +1835,42 @@ impl Shell {
             state.pick = crate::state::PickState::None;
         }
         Ok(executed)
+    }
+
+    /// `Command::PickLane` on the lane of bus `n` (research R10): the first line of a bus role takes
+    /// the whole bus, as `AssignBus`; another role cannot take a bus shown as a value
+    /// (`bus.pick_value_lane`), and the header of a bus shown as lines is no channel.
+    fn pick_bus(
+        &mut self,
+        state: &mut State,
+        instance: u32,
+        role: &str,
+        n: usize,
+    ) -> Result<Executed, Reject> {
+        let Some(bus) = state.presentation.buses.get(n).cloned() else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let prefix = state
+            .decoders
+            .instance(instance)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .and_then(|d| d.buses.iter().find(|b| b.line_role(0) == role))
+            .map(|b| b.prefix);
+        if let Some(prefix) = prefix {
+            let executed = self.assign_bus(state, instance, prefix, bus.id)?;
+            if state.decoders.refusal.is_none() {
+                state.pick = crate::state::PickState::None;
+            }
+            return Ok(executed);
+        }
+        if bus.mode.shows_value() {
+            let error = crate::error::bus_refused(
+                crate::error::BUS_PICK_VALUE_LANE,
+                format!("channels.{role}: a bus shown as a value is not one channel"),
+            );
+            return Ok(Self::refuse(state, &error));
+        }
+        Err(Reject::Ignored(crate::error::INVALID_COMMAND))
     }
 
     /// The shown lanes: the shown channels, the shown decoder instances (stack order), the shown

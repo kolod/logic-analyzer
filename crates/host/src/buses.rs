@@ -998,19 +998,14 @@ impl crate::shell::Shell {
         ))
     }
 
-    /// The plans of the buses of the capture for `plan`, whose channel and virtual lanes are
-    /// already made: the name to show, the short form, the missing lines, the lines that have a
-    /// lane, the colour, the edge arrows and, shown as a value, its segments.
-    pub(crate) fn bus_plans(&self, plan: &FramePlan) -> Vec<BusPlan> {
-        let presentation = &self.state().presentation;
-        if presentation.buses.is_empty() {
-            return Vec::new();
-        }
-        // The names a default name must not take: those of the channels and of the buses.
+    /// The names the buses of `state` show, in their order: the name the user gave, or the default
+    /// one (research R5), which takes no name of a channel or of a bus before it.
+    pub(crate) fn bus_names(&self, state: &crate::state::State) -> Vec<String> {
+        let presentation = &state.presentation;
         let mut taken: Vec<String> = presentation
             .channels
             .iter()
-            .map(|s| name_key(&self.channel_identifier(ChannelRef::Physical(s.index))))
+            .map(|s| name_key(&self.channel_identifier_in(state, ChannelRef::Physical(s.index))))
             .collect();
         taken.extend(
             presentation
@@ -1019,8 +1014,38 @@ impl crate::shell::Shell {
                 .filter(|b| !b.name.is_empty())
                 .map(|b| name_key(&b.name)),
         );
-        let mut plans = Vec::with_capacity(presentation.buses.len());
+        let mut names = Vec::with_capacity(presentation.buses.len());
         for bus in &presentation.buses {
+            if !bus.name.is_empty() {
+                names.push(bus.name.clone());
+                continue;
+            }
+            let prefix = bus
+                .lines
+                .first()
+                .map(|l| self.channel_identifier_in(state, l.channel))
+                .and_then(|i| split_number(&i).map(|(prefix, _)| prefix.to_owned()))
+                .unwrap_or_default();
+            let name = default_bus_name(&prefix, bus.low, bus.width, |n| {
+                taken.contains(&name_key(n))
+            });
+            taken.push(name_key(&name));
+            names.push(name);
+        }
+        names
+    }
+
+    /// The plans of the buses of the capture for `plan`, whose channel and virtual lanes are
+    /// already made: the name to show, the short form, the missing lines, the lines that have a
+    /// lane, the colour, the edge arrows and, shown as a value, its segments.
+    pub(crate) fn bus_plans(&self, plan: &FramePlan) -> Vec<BusPlan> {
+        let presentation = &self.state().presentation;
+        if presentation.buses.is_empty() {
+            return Vec::new();
+        }
+        let names = self.bus_names(self.state());
+        let mut plans = Vec::with_capacity(presentation.buses.len());
+        for (bus, name) in presentation.buses.iter().zip(names) {
             let identifiers: Vec<String> = bus
                 .lines
                 .iter()
@@ -1030,15 +1055,6 @@ impl crate::shell::Shell {
                 .first()
                 .and_then(|i| split_number(i))
                 .map_or_else(String::new, |(prefix, _)| prefix.to_owned());
-            let name = if bus.name.is_empty() {
-                let name = default_bus_name(&prefix, bus.low, bus.width, |n| {
-                    taken.contains(&name_key(n))
-                });
-                taken.push(name_key(&name));
-                name
-            } else {
-                bus.name.clone()
-            };
             let mut lines = Vec::with_capacity(bus.lines.len());
             let mut value_lines: Vec<(u8, &[Segment])> = Vec::new();
             let mut missing = Vec::new();
@@ -1091,6 +1107,152 @@ impl crate::shell::Shell {
             });
         }
         plans
+    }
+}
+
+/// A bus offered for the first line of a bus role of a decoder (`Shell::bus_choices`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BusChoice {
+    /// The bus.
+    pub bus: u32,
+    /// The name it shows.
+    pub name: String,
+    /// Its lines (the bits that have a channel).
+    pub lines: u8,
+    /// The bits it spans.
+    pub width: u8,
+    /// Its colour.
+    pub colour: Colour,
+}
+
+impl crate::shell::Shell {
+    /// The buses the role `role` of instance `id` can take whole (research R10): only for the first
+    /// line of a bus role; a bus with a line the role cannot take (it would close a cycle) is left
+    /// out. In the order of the buses.
+    #[must_use]
+    pub fn bus_choices(&self, id: u32, role: &str) -> Vec<BusChoice> {
+        let state = self.state();
+        let Some(descriptor) = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+        else {
+            return Vec::new();
+        };
+        if !descriptor.buses.iter().any(|b| b.line_role(0) == role) {
+            return Vec::new();
+        }
+        let allowed: Vec<ChannelRef> = self
+            .channel_choices(id, role)
+            .into_iter()
+            .filter_map(|c| c.channel)
+            .collect();
+        let names = self.bus_names(state);
+        state
+            .presentation
+            .buses
+            .iter()
+            .zip(names)
+            .filter(|(bus, _)| {
+                bus.lines.iter().all(|l| {
+                    matches!(l.channel, ChannelRef::Physical(_)) || allowed.contains(&l.channel)
+                })
+            })
+            .map(|(bus, name)| BusChoice {
+                bus: bus.id,
+                name,
+                lines: u8::try_from(bus.lines.len()).unwrap_or(u8::MAX),
+                width: bus.width,
+                colour: bus.colour.unwrap_or_else(|| {
+                    bus.lines
+                        .first()
+                        .map_or(Colour::Palette(0), |l| line_colour(state, l.channel))
+                }),
+            })
+            .collect()
+    }
+
+    /// `Command::AssignBus`: the bus role `prefix` of instance `id` takes the bus, bit 0 to line 0;
+    /// a bit with no line gives `Constant(false)`, the lines after the bus are cleared, and a bus
+    /// wider than the role fills it to its last line, with a notice naming the lines left out.
+    pub(crate) fn assign_bus(
+        &mut self,
+        state: &mut crate::state::State,
+        id: u32,
+        prefix: &str,
+        bus_id: u32,
+    ) -> Result<crate::shell::Executed, crate::shell::Reject> {
+        let ignored = || crate::shell::Reject::Ignored(crate::error::INVALID_COMMAND);
+        let role_bus = state
+            .decoders
+            .instance(id)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .and_then(|d| d.bus(prefix))
+            .ok_or_else(ignored)?;
+        let bus = state
+            .presentation
+            .bus(bus_id)
+            .cloned()
+            .ok_or_else(ignored)?;
+        let filled = bus.width.min(role_bus.max);
+        let lines: Vec<(String, ChannelRef)> = (0..filled)
+            .map(|bit| {
+                let channel = bus
+                    .lines
+                    .iter()
+                    .find(|l| l.bit == bit)
+                    .map_or(ChannelRef::Constant(false), |l| l.channel);
+                (role_bus.line_role(bit), channel)
+            })
+            .collect();
+        let left_out: Vec<String> = bus
+            .lines
+            .iter()
+            .filter(|l| l.bit >= filled)
+            .map(|l| self.channel_identifier_in(state, l.channel))
+            .collect();
+        let executed = self.edit_decoder(state, id, |setup| {
+            for line in 0..role_bus.max {
+                setup.channels.remove(&role_bus.line_role(line));
+            }
+            for (role, channel) in lines {
+                setup.channels.insert(role, channel);
+            }
+        })?;
+        let taken = state.decoders.refusal.is_none();
+        if !taken || left_out.is_empty() {
+            return Ok(executed);
+        }
+        state.notices.add(
+            crate::notices::Severity::Info,
+            crate::notices::NoticeContent::Info {
+                key: "notice-bus-lines-left-out",
+                text: Some(left_out.join(", ")),
+            },
+            crate::shell::now_seconds(),
+        );
+        Ok(match executed {
+            crate::shell::Executed::Changed(changes) => {
+                crate::shell::Executed::Changed(changes | crate::command::Changes::NOTICES)
+            }
+            other => other,
+        })
+    }
+}
+
+/// The colour of the lane of `channel`: a physical channel's, or a virtual channel's.
+fn line_colour(state: &crate::state::State, channel: ChannelRef) -> Colour {
+    match channel {
+        ChannelRef::Physical(index) => state
+            .presentation
+            .channels
+            .iter()
+            .find(|s| s.index == index)
+            .map_or(
+                Colour::Palette(index % crate::presentation::PALETTE_SIZE),
+                |s| s.colour,
+            ),
+        other => crate::presentation::virtual_colour(state.presentation.virtual_lane(other), other),
     }
 }
 

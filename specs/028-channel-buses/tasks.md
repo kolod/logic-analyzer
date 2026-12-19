@@ -366,7 +366,7 @@ lines 0–7 are the bus's channels.
 
 ### Tests for User Story 3
 
-- [ ] T032 [P] [US3] Add tests to `crates/host/tests/buses.rs`, with the test bus decoder of
+- [X] T032 [P] [US3] Add tests to `crates/host/tests/buses.rs`, with the test bus decoder of
   `la_decoders::testing`:
   - **`bus_choices` lists**:
     - the bus for line 0;
@@ -385,17 +385,17 @@ lines 0–7 are the bus's channels.
 
 ### Implementation for User Story 3
 
-- [ ] T033 [US3] Implement `Shell::bus_choices` and `AssignBus` in `crates/host/src/channels.rs` and
+- [X] T033 [US3] Implement `Shell::bus_choices` and `AssignBus` in `crates/host/src/channels.rs` and
   `crates/host/src/decoders.rs`, through the same `edit_decoder` path as `FillBus`. Implement `PickLane` on a bus
   position in `crates/host/src/shell.rs`. T032 passes.
-- [ ] T034 [US3] Add the group **Buses** to `crates/app/src/channel_picker.rs`:
+- [X] T034 [US3] Add the group **Buses** to `crates/app/src/channel_picker.rs`:
   - after the physical channels, with swatch, name and `{n} lines`;
   - only for line 0 of a bus role;
   - a choice sends `AssignBus`.
 
   Add the keys (the group title, `{n} lines` with a plural, `bus-lines-left-out` and `bus.pick_value_lane`) to
   `resources/i18n/{en,de,fr,es,ja,uk}/`.
-- [ ] T035 [US3] Add an `iced_test` test in `crates/app/src/app.rs`, scenario 4 of quickstart.md:
+- [X] T035 [US3] Add an `iced_test` test in `crates/app/src/app.rs`, scenario 4 of quickstart.md:
   - the group appears for line 0 and not for line 3;
   - choosing it fills lines 0–7.
 

@@ -599,3 +599,11 @@ refused-bus-no-number = Назва каналу { $text } не закінчує�
 refused-bus-in-bus = Канал { $text } уже є лінією шини. Виберіть інші лінії або спочатку розгрупуйте ту шину. Нічого не змінено.
 refused-bus-too-wide = Лінії до каналу { $text } охоплюють понад 32 номери. Виберіть лінії, що охоплюють не більше 32 номерів. Нічого не змінено.
 refused-bus-too-few = Шині потрібно щонайменше дві лінії, а поруч із каналом { $text } немає лінії з тим самим префіксом. Виділіть лінії, які треба згрупувати, або перейменуйте канали. Нічого не змінено.
+channel-picker-group-buses = Шини
+channel-picker-bus-lines = { $count ->
+    [one] { FORMAT_NUMBER($count) } лінія
+    [few] { FORMAT_NUMBER($count) } лінії
+    [many] { FORMAT_NUMBER($count) } ліній
+   *[other] { FORMAT_NUMBER($count) } лінії
+}
+notice-bus-lines-left-out = У шини більше ліній, ніж читає декодер; ці лінії не використано: { $text }.

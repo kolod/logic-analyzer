@@ -1338,3 +1338,286 @@ fn a_newer_section_is_kept_and_written_back() {
     save(&mut reopened, &again);
     assert_eq!(section(&again, "BUSS"), Some(vec![2, 9, 9]));
 }
+
+// ---- A bus for a decoder (user story 3, T032) ---------------------------------------------------
+
+/// Adds an instance of `decoder` (the test decoders are registered) and gives its id.
+fn add_decoder(shell: &mut Shell, decoder: &str) -> u32 {
+    let registered = shell
+        .state()
+        .decoders
+        .catalogue
+        .iter()
+        .any(|d| d.id == "test.bus_value");
+    if !registered {
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            shell.register_decoder(descriptor, create).unwrap();
+        }
+    }
+    done(
+        shell,
+        Command::AddDecoder {
+            decoder: decoder.into(),
+        },
+    );
+    shell.state().decoders.instances.last().unwrap().id
+}
+
+/// The channels of the lines `d0` to `d7` of instance `id`.
+fn bus_lines(shell: &Shell, id: u32) -> Vec<Option<ChannelRef>> {
+    let setup = &shell.state().decoders.instance(id).unwrap().setup;
+    (0..8)
+        .map(|n| setup.channels.get(&format!("d{n}")).copied())
+        .collect()
+}
+
+fn phys(n: u8) -> Option<ChannelRef> {
+    Some(ChannelRef::Physical(n))
+}
+
+/// Ten channels `D0` to `D9`, and the bus of `D0` to `D7` made from a selection.
+fn ten_lines(dir: &TempDir) -> Shell {
+    let mut shell = named(
+        dir,
+        ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"],
+    );
+    let _ = select(&mut shell, "D0", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "D7", SelectLaneHow::Range);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Selection,
+        },
+    );
+    shell
+}
+
+#[test]
+fn only_the_first_line_of_a_bus_role_is_offered_the_buses() {
+    let dir = TempDir::new("bus-choices");
+    let mut shell = ten_lines(&dir);
+    let id = add_decoder(&mut shell, "test.bus_value");
+    let i2c = add_decoder(&mut shell, "i2c");
+    let choices = shell.bus_choices(id, "d0");
+    assert_eq!(choices.len(), 1);
+    let choice = &choices[0];
+    assert_eq!(
+        (choice.name.as_str(), choice.lines, choice.width),
+        ("D", 8, 8)
+    );
+    assert_eq!(choice.bus, shell.state().presentation.buses[0].id);
+    assert!(shell.bus_choices(id, "d3").is_empty());
+    assert!(shell.bus_choices(i2c, "scl").is_empty());
+    assert!(shell.bus_choices(999, "d0").is_empty());
+}
+
+#[test]
+fn a_bus_fills_the_role_from_bit_0_with_missing_bits_low_and_the_rest_cleared() {
+    let dir = TempDir::new("bus-assign");
+    let mut shell = ten_lines(&dir);
+    let id = add_decoder(&mut shell, "test.bus_value");
+    let bus = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::AssignBus {
+            id,
+            prefix: "d".into(),
+            bus,
+        },
+    );
+    assert_eq!(bus_lines(&shell, id), (0..8).map(phys).collect::<Vec<_>>());
+
+    // A bus of D0, D1 and D3: bit 2 is low, d4 to d7 are cleared.
+    done(&mut shell, Command::UngroupBus(bus));
+    let _ = select(&mut shell, "D0", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "D1", SelectLaneHow::Toggle);
+    let _ = select(&mut shell, "D3", SelectLaneHow::Toggle);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Selection,
+        },
+    );
+    let gappy = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::AssignBus {
+            id,
+            prefix: "d".into(),
+            bus: gappy,
+        },
+    );
+    assert_eq!(
+        bus_lines(&shell, id),
+        [
+            phys(0),
+            phys(1),
+            Some(ChannelRef::Constant(false)),
+            phys(3),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+    // An unknown bus or role is ignored.
+    for (prefix, bus) in [("d", 999), ("x", gappy)] {
+        assert!(matches!(
+            shell.apply(Command::AssignBus {
+                id,
+                prefix: prefix.into(),
+                bus
+            }),
+            Outcome::Ignored(_)
+        ));
+    }
+}
+
+#[test]
+fn a_bus_wider_than_the_role_fills_it_and_names_the_lines_left_out() {
+    let dir = TempDir::new("bus-assign-wide");
+    let mut shell = named(
+        &dir,
+        ["D0", "D1", "D2", "D3", "D4", "D5", "D6", "D7", "D8", "D9"],
+    );
+    assert!(matches!(make_run(&mut shell, "D0"), Outcome::Done(_)));
+    let id = add_decoder(&mut shell, "test.bus_value");
+    let bus = shell.state().presentation.buses[0].id;
+    assert_eq!(shell.state().presentation.buses[0].width, 10);
+    done(
+        &mut shell,
+        Command::AssignBus {
+            id,
+            prefix: "d".into(),
+            bus,
+        },
+    );
+    assert_eq!(bus_lines(&shell, id), (0..8).map(phys).collect::<Vec<_>>());
+    let left_out: Vec<_> = shell
+        .state()
+        .notices
+        .iter()
+        .filter_map(|n| match &n.content {
+            NoticeContent::Info {
+                key: "notice-bus-lines-left-out",
+                text,
+            } => text.clone(),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(left_out, ["D8, D9"]);
+}
+
+#[test]
+fn a_picked_bus_fills_the_first_line_and_a_value_lane_is_no_single_channel() {
+    let dir = TempDir::new("bus-pick");
+    let mut shell = ten_lines(&dir);
+    let id = add_decoder(&mut shell, "test.bus_value");
+    let i2c = add_decoder(&mut shell, "i2c");
+    let header = LaneSlot::Bus(0);
+    done(
+        &mut shell,
+        Command::BeginChannelPick {
+            id,
+            role: "d0".into(),
+        },
+    );
+    done(&mut shell, Command::PickLane(header));
+    assert_eq!(bus_lines(&shell, id), (0..8).map(phys).collect::<Vec<_>>());
+    assert_eq!(shell.state().pick, la_host::PickState::None);
+
+    // A single role and a bus shown as a value: refused, and the pick goes on.
+    let bus = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus,
+            mode: BusMode::Hex,
+        },
+    );
+    done(
+        &mut shell,
+        Command::BeginChannelPick {
+            id: i2c,
+            role: "scl".into(),
+        },
+    );
+    done(&mut shell, Command::PickLane(header));
+    let refusal = shell.state().decoders.refusal.clone().unwrap();
+    assert_eq!(refusal.code, "bus.pick_value_lane");
+    assert!(matches!(
+        shell.state().pick,
+        la_host::PickState::Picking { .. }
+    ));
+    assert!(
+        !shell
+            .state()
+            .decoders
+            .instance(i2c)
+            .unwrap()
+            .setup
+            .channels
+            .contains_key("scl")
+    );
+    // Shown as lines, its header is no channel either.
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus,
+            mode: BusMode::Lines,
+        },
+    );
+    assert!(matches!(
+        shell.apply(Command::PickLane(header)),
+        Outcome::Ignored(_)
+    ));
+}
+
+#[test]
+fn a_bus_given_to_a_decoder_is_the_same_as_its_lines_and_later_changes_leave_the_setup() {
+    let dir = TempDir::new("bus-assign-same");
+    let mut shell = ten_lines(&dir);
+    let by_bus = add_decoder(&mut shell, "test.bus_value");
+    let by_lines = add_decoder(&mut shell, "test.bus_value");
+    let bus = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::AssignBus {
+            id: by_bus,
+            prefix: "d".into(),
+            bus,
+        },
+    );
+    for n in 0..8_u8 {
+        done(
+            &mut shell,
+            Command::SetDecoderChannel {
+                id: by_lines,
+                role: format!("d{n}"),
+                channel: Some(ChannelRef::Physical(n)),
+            },
+        );
+    }
+    let channels = |shell: &Shell, id: u32| {
+        shell
+            .state()
+            .decoders
+            .instance(id)
+            .unwrap()
+            .setup
+            .channels
+            .clone()
+    };
+    assert_eq!(channels(&shell, by_bus), channels(&shell, by_lines));
+    // Renaming and ungrouping the bus change no setup (FR-024).
+    let before = channels(&shell, by_bus);
+    done(
+        &mut shell,
+        Command::RenameBus {
+            bus,
+            name: "Port".into(),
+        },
+    );
+    done(&mut shell, Command::UngroupBus(bus));
+    assert_eq!(channels(&shell, by_bus), before);
+}

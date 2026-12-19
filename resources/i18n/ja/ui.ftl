@@ -593,3 +593,8 @@ refused-bus-no-number = チャンネル { $text } の名前は数字で終わっ
 refused-bus-in-bus = チャンネル { $text } はすでにバスのラインです。ほかのラインを選ぶか、先にそのバスを解除してください。何も変更されていません。
 refused-bus-too-wide = チャンネル { $text } までのラインは 32 を超える番号にわたります。32 以内の番号にわたるラインを選んでください。何も変更されていません。
 refused-bus-too-few = バスには 2 本以上のラインが必要ですが、チャンネル { $text } の隣に同じ接頭辞のラインがありません。まとめるラインを選択するか、チャンネル名を変更してください。何も変更されていません。
+channel-picker-group-buses = バス
+channel-picker-bus-lines = { $count ->
+   *[other] { FORMAT_NUMBER($count) } 本のライン
+}
+notice-bus-lines-left-out = バスのラインがデコーダーの読める数より多いため、次のラインは使われません: { $text }。

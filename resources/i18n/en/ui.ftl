@@ -810,3 +810,9 @@ refused-bus-no-number = The name of channel { $text } does not end with a number
 refused-bus-in-bus = The channel { $text } is already a line of a bus. Choose other lines, or ungroup that bus first. Nothing was changed.
 refused-bus-too-wide = The lines up to channel { $text } span more than 32 numbers. Choose lines that span at most 32 numbers. Nothing was changed.
 refused-bus-too-few = A bus needs at least two lines, and channel { $text } has no line next to it with the same prefix. Select the lines to group, or rename the channels. Nothing was changed.
+channel-picker-group-buses = Buses
+channel-picker-bus-lines = { $count ->
+    [one] { FORMAT_NUMBER($count) } line
+   *[other] { FORMAT_NUMBER($count) } lines
+}
+notice-bus-lines-left-out = The bus has more lines than the decoder reads; these were left out: { $text }.
