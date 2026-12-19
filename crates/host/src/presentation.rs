@@ -283,6 +283,10 @@ impl Presentation {
         self.virtual_lanes.retain(|lane| {
             !matches!(lane.channel, ChannelRef::Virtual { instance: i, .. } if i == instance)
         });
+        // Its channels leave their buses too.
+        self.drop_bus_lines(
+            |channel| matches!(channel, ChannelRef::Virtual { instance: i, .. } if i == instance),
+        );
     }
 
     /// The lane of virtual channel `channel`, if it is in the list.

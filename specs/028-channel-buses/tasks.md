@@ -315,7 +315,7 @@ cannot come back are dropped with one notice.
 
 ### Tests for User Story 4
 
-- [ ] T027 [P] [US4] Write `crates/host/tests/buss_section.rs`:
+- [X] T027 [P] [US4] Write `crates/host/tests/buss_section.rs`:
   - **round trip** of every flag, mode (`Other(7)` kept), colour form and line kind, a missing bit, and a width of 32;
   - **hostile payloads** rejected without panic:
     - truncated at every byte;
@@ -329,7 +329,7 @@ cannot come back are dropped with one notice.
   - **canonical form**: an accepted payload re-encodes to the same bytes;
   - **a damaged section**: a file with it opens with no buses, `session.section_ignored` and the capture intact
     (FR-029).
-- [ ] T028 [P] [US4] Add session tests to `crates/host/tests/buses.rs`:
+- [X] T028 [P] [US4] Add session tests to `crates/host/tests/buses.rs`:
   - **save and open**: names, lines, places, modes, folded, colour and height come back;
   - **tab copy and restored tab**: the buses come along;
   - **dropped virtual line**: a virtual line whose instance is gone from `DECO` is dropped, and a bus left with one
@@ -341,8 +341,8 @@ cannot come back are dropped with one notice.
 
 ### Implementation for User Story 4
 
-- [ ] T029 [US4] Implement `crates/host/src/buss_section.rs`, as in contracts/buss-section.md. T027 passes.
-- [ ] T030 [US4] Write `BUSS` after `VLAN` and read it after `VLAN` in `crates/host/src/sessions.rs`:
+- [X] T029 [US4] Implement `crates/host/src/buss_section.rs`, as in contracts/buss-section.md. T027 passes.
+- [X] T030 [US4] Write `BUSS` after `VLAN` and read it after `VLAN` in `crates/host/src/sessions.rs`:
   - check the buses against the capture and the instances;
   - run the rule again;
   - give the ids;
@@ -350,7 +350,7 @@ cannot come back are dropped with one notice.
 
   Keep a newer section as bytes. Copy the buses with the channel settings in `crates/host/src/tabs.rs`, with virtual
   lines mapped as `VLAN` lanes are. T028 passes.
-- [ ] T031 [P] [US4] Add the message keys `notice-buses-changed` and `notice-buses-newer`, with plurals, to
+- [X] T031 [P] [US4] Add the message keys `notice-buses-changed` and `notice-buses-newer`, with plurals, to
   `resources/i18n/{en,de,fr,es,ja,uk}/`.
 
 **Checkpoint**: buses survive saving, reopening and tabs.

@@ -631,7 +631,7 @@ impl crate::shell::Shell {
         match rule {
             Ok(_) => vec![LaneMenuEntry::enabled(action)],
             Err(refusal) => {
-                let text = self.channel_identifier(refusal.channel.unwrap_or(channel));
+                let text = self.channel_identifier_in(state, refusal.channel.unwrap_or(channel));
                 vec![LaneMenuEntry {
                     action,
                     enabled: false,
@@ -655,7 +655,7 @@ impl crate::shell::Shell {
             .flat
             .iter()
             .filter_map(|slot| layout.channel_of(state, *slot))
-            .map(|c| (c, self.channel_identifier(c)))
+            .map(|c| (c, self.channel_identifier_in(state, c)))
             .collect();
         let in_bus = |c: ChannelRef| state.presentation.bus_of(c).is_some();
         let run = run_of(channel, &shown, in_bus);
@@ -679,7 +679,7 @@ impl crate::shell::Shell {
             .iter()
             .filter_map(|slot| layout.channel_of(state, *slot))
             .filter(|c| state.lane_selection.contains(*c))
-            .map(|c| (c, self.channel_identifier(c)))
+            .map(|c| (c, self.channel_identifier_in(state, c)))
             .collect();
         bus_rule(&selected, |c| state.presentation.bus_of(c).is_some())
     }
@@ -802,7 +802,7 @@ impl crate::shell::Shell {
                 let identifier = if l.channel == me {
                     shown.to_owned()
                 } else {
-                    self.channel_identifier(l.channel)
+                    self.channel_identifier_in(state, l.channel)
                 };
                 (l.channel, identifier)
             })
@@ -849,7 +849,7 @@ impl crate::shell::Shell {
                 .map(|s| ChannelRef::Physical(s.index))
                 .chain(state.presentation.virtual_lanes.iter().map(|l| l.channel));
             let taken = channels
-                .map(|c| self.channel_identifier(c))
+                .map(|c| self.channel_identifier_in(state, c))
                 .chain(
                     state
                         .presentation
@@ -900,7 +900,7 @@ impl crate::shell::Shell {
                             refusal.reason.code(),
                             format!("make a bus from the run of {named:?}"),
                         ),
-                        self.channel_identifier(named),
+                        self.channel_identifier_in(state, named),
                     )
                 })?
             }
@@ -915,7 +915,7 @@ impl crate::shell::Shell {
                                 refusal.reason.code(),
                                 format!("make a bus from the selection at {named:?}"),
                             ),
-                            self.channel_identifier(named),
+                            self.channel_identifier_in(state, named),
                         ),
                         None => Reject::Ignored(crate::error::INVALID_COMMAND),
                     })?

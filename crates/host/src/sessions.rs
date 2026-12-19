@@ -132,6 +132,10 @@ fn vlan_tag() -> Option<SectionTag> {
     SectionTag::new(crate::vlan_section::TAG).ok()
 }
 
+fn buss_tag() -> Option<SectionTag> {
+    SectionTag::new(crate::buss_section::TAG).ok()
+}
+
 fn view_tag() -> Option<SectionTag> {
     SectionTag::new(view_section::TAG).ok()
 }
@@ -190,6 +194,18 @@ pub(crate) fn session_data(shell: &Shell, state: &State) -> Result<SessionData, 
     // The shown virtual lanes: a newer VLAN section of the opened file is kept as it is.
     if let (Some(payload), Some(tag)) =
         (crate::vlan_section::encode(&state.presentation), vlan_tag())
+    {
+        if !state.session_extras.iter().any(|s| s.tag == tag) {
+            data = data.with_section(Section {
+                tag,
+                critical: false,
+                payload,
+            })?;
+        }
+    }
+    // The buses: a newer BUSS section of the opened file is kept as it is.
+    if let (Some(payload), Some(tag)) =
+        (crate::buss_section::encode(&state.presentation), buss_tag())
     {
         if !state.session_extras.iter().any(|s| s.tag == tag) {
             data = data.with_section(Section {
@@ -453,6 +469,7 @@ impl Shell {
         let dann_tag = SectionTag::new(crate::decoder_sessions::DANN_TAG).ok();
         let mut deco_section: Option<&Section> = None;
         let mut vlan_section: Option<&Section> = None;
+        let mut buss_section: Option<&Section> = None;
         let mut dann_section: Option<&Section> = None;
         let layout = layout_tag();
         let mut heights: Vec<(u8, u16)> = Vec::new();
@@ -495,6 +512,10 @@ impl Shell {
             }
             if Some(&section.tag) == vlan_tag().as_ref() {
                 vlan_section = Some(section);
+                continue;
+            }
+            if Some(&section.tag) == buss_tag().as_ref() {
+                buss_section = Some(section);
                 continue;
             }
             if Some(&section.tag) != view_tag().as_ref() {
@@ -579,6 +600,12 @@ impl Shell {
         // an earlier version they go too, without a warning of their own.
         if let Some(section) = vlan_section.filter(|_| !decoders_dropped) {
             notices |= self.apply_vlan_section(state, section, &mut extras);
+        }
+        // The buses, read against the channels of the capture and the instances restored.
+        state.presentation.buses.clear();
+        state.presentation.next_bus_id = 0;
+        if let Some(section) = buss_section {
+            notices |= self.apply_buss_section(state, section, bounds.channels, &mut extras);
         }
         state.session_extras = extras;
         match window {
@@ -671,6 +698,107 @@ impl Shell {
                 true
             }
         }
+    }
+
+    /// Restores the buses of a `BUSS` section (contracts/buss-section.md): a line whose channel is
+    /// not in the capture or whose instance or channel is not declared is dropped; an unrecorded
+    /// physical line stays as missing; a bus that breaks the rule of names with the names restored,
+    /// or that is left with fewer than two lines, is dropped. Whether a notice was added.
+    fn apply_buss_section(
+        &self,
+        state: &mut State,
+        section: &Section,
+        channel_count: u8,
+        extras: &mut Vec<Section>,
+    ) -> bool {
+        let buses = match crate::buss_section::decode(&section.payload) {
+            Ok(crate::buss_section::Decoded::Buses(buses)) => buses,
+            Ok(crate::buss_section::Decoded::Newer) => {
+                // Kept untouched; the capture shows without its buses.
+                extras.push(section.clone());
+                state.notices.add(
+                    Severity::Info,
+                    NoticeContent::Info {
+                        key: "notice-buses-newer",
+                        text: None,
+                    },
+                    crate::shell::now_seconds(),
+                );
+                return true;
+            }
+            Err(e) => {
+                // The invalid section is dropped: it is not written back.
+                report_into(state, Severity::Warning, &e);
+                return true;
+            }
+        };
+        let exists = |channel: la_decoders::ChannelRef| match channel {
+            la_decoders::ChannelRef::Physical(index) => index < channel_count,
+            la_decoders::ChannelRef::Virtual { instance, channel } => state
+                .decoders
+                .instance(instance)
+                .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+                .is_some_and(|d| usize::from(channel) < d.virtual_channels.len()),
+            la_decoders::ChannelRef::Constant(_) => false,
+        };
+        let mut kept = Vec::new();
+        let mut changed: Vec<String> = Vec::new();
+        for mut bus in buses {
+            let before = bus.lines.len();
+            bus.lines.retain(|line| exists(line.channel));
+            let identifiers: Vec<(la_decoders::ChannelRef, String)> = bus
+                .lines
+                .iter()
+                .map(|l| (l.channel, self.channel_identifier_in(state, l.channel)))
+                .collect();
+            let prefix = identifiers
+                .first()
+                .and_then(|(_, i)| crate::buses::split_number(i))
+                .map_or_else(String::new, |(prefix, _)| prefix.to_owned());
+            let label = if bus.name.is_empty() {
+                bus.short_form(&prefix)
+            } else {
+                bus.name.clone()
+            };
+            // The names must still make this bus, with each line at the bit its number gives.
+            let holds = crate::buses::bus_rule(&identifiers, |_| false).is_ok_and(|rule| {
+                rule.lines.iter().all(|line| {
+                    let number = rule.low.saturating_add(u32::from(line.bit));
+                    bus.lines.iter().any(|l| {
+                        l.channel == line.channel
+                            && bus.low.checked_add(u32::from(l.bit)) == Some(number)
+                    })
+                })
+            });
+            if !holds {
+                changed.push(label);
+                continue;
+            }
+            if bus.lines.len() != before {
+                changed.push(label);
+            }
+            kept.push(bus);
+        }
+        let mut id = 0_u32;
+        for bus in &mut kept {
+            id = id.saturating_add(1);
+            bus.id = id;
+        }
+        state.presentation.buses = kept;
+        // With no bus, the look stays the default one.
+        state.presentation.next_bus_id = if id == 0 { 0 } else { id.saturating_add(1) };
+        if changed.is_empty() {
+            return false;
+        }
+        state.notices.add(
+            Severity::Warning,
+            NoticeContent::Info {
+                key: "notice-buses-changed",
+                text: Some(changed.join(", ")),
+            },
+            crate::shell::now_seconds(),
+        );
+        true
     }
 
     /// Takes a file out of the list of recent files (the file itself stays); `None` when it is

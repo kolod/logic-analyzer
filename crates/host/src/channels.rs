@@ -10,6 +10,7 @@ use la_i18n::{Args, Key};
 use crate::command::FillBy;
 use crate::presentation::Colour;
 use crate::shell::{Executed, Reject, Shell};
+use crate::state::State;
 
 /// The group of a row of the channel picker.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,14 +57,21 @@ impl Shell {
     /// of an instance that does not exist, or that its decoder does not declare, gives `?`.
     #[must_use]
     pub fn channel_identifier(&self, channel: ChannelRef) -> String {
+        self.channel_identifier_in(self.state(), channel)
+    }
+
+    /// As [`Shell::channel_identifier`], with the names and the instances of `state` (a state being
+    /// changed, or one being opened).
+    pub(crate) fn channel_identifier_in(&self, state: &State, channel: ChannelRef) -> String {
         match channel {
             ChannelRef::Virtual { instance, channel } => {
-                match self.virtual_channel(instance, channel) {
+                match self.virtual_channel_in(state, instance, channel) {
                     Some((setup, name)) => format!("{}_{}.{name}", setup.decoder, setup.ordinal),
                     None => "?".to_owned(),
                 }
             }
-            other => self.channel_name(other),
+            ChannelRef::Physical(index) => self.physical_name_in(state, index),
+            ChannelRef::Constant(high) => if high { "1" } else { "0" }.to_owned(),
         }
     }
 
@@ -206,12 +214,17 @@ impl Shell {
 
     /// The setup of `instance` and the name of its virtual channel `channel`, if both exist.
     fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, &'static str)> {
-        let view = self
-            .state()
-            .decoders
-            .instances
-            .iter()
-            .find(|i| i.id == instance)?;
+        self.virtual_channel_in(self.state(), instance, channel)
+    }
+
+    /// As [`Shell::virtual_channel`], with the instances of `state`.
+    fn virtual_channel_in<'s>(
+        &self,
+        state: &'s State,
+        instance: InstanceId,
+        channel: u8,
+    ) -> Option<(&'s Setup, &'static str)> {
+        let view = state.decoders.instances.iter().find(|i| i.id == instance)?;
         let descriptor = self.decoders.registry.get(&view.setup.decoder)?;
         let declared = descriptor.virtual_channels.get(usize::from(channel))?;
         Some((&view.setup, declared.name))
@@ -219,8 +232,12 @@ impl Shell {
 
     /// The name of physical channel `index`, or its default label when it has none.
     fn physical_name(&self, index: u8) -> String {
-        let named = self
-            .state()
+        self.physical_name_in(self.state(), index)
+    }
+
+    /// As [`Shell::physical_name`], with the names of `state`.
+    fn physical_name_in(&self, state: &State, index: u8) -> String {
+        let named = state
             .presentation
             .channels
             .iter()

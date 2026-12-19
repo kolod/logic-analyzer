@@ -960,3 +960,381 @@ fn the_selection_is_cleared_when_a_virtual_lane_it_holds_goes() {
     }
     assert!(selected(&shell).is_empty());
 }
+
+// ---- Buses kept with the capture (user story 4, T028) ------------------------------------------
+
+fn save(shell: &mut Shell, path: &std::path::Path) {
+    done(shell, Command::SaveSessionAs(path.to_path_buf()));
+    common::wait_operation(shell);
+}
+
+/// A new shell, with the test decoders, that opened `path`.
+fn open(dir: &TempDir, name: &str, path: &std::path::Path) -> Shell {
+    let home = dir.path().join(name);
+    std::fs::create_dir_all(&home).unwrap();
+    let mut shell = Shell::new(la_host::ShellConfig::for_tests(&home));
+    for (descriptor, create) in la_decoders::testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    done(&mut shell, Command::OpenSession(path.to_path_buf()));
+    common::wait_operation(&mut shell);
+    shell
+}
+
+/// The keys and codes of the notices.
+fn notices(shell: &Shell) -> Vec<String> {
+    shell
+        .state()
+        .notices
+        .iter()
+        .map(|n| match &n.content {
+            NoticeContent::Error { code, .. } => code.clone(),
+            NoticeContent::Info { key, .. } => (*key).to_owned(),
+        })
+        .collect()
+}
+
+/// Writes a file like `source` where each `(tag, payload)` replaces that section (`None` removes
+/// it).
+fn with_sections(
+    source: &std::path::Path,
+    target: &std::path::Path,
+    changes: &[(&str, Option<Vec<u8>>)],
+) {
+    use la_session::{Control, LoadLimits, Section, SectionTag, SessionData};
+    let session =
+        la_session::load_blocking(source, &LoadLimits::default(), &Control::new()).unwrap();
+    let mut data = SessionData::new(session.description().clone(), session.snapshot());
+    for section in session.extras() {
+        if !changes.iter().any(|(tag, _)| section.tag.as_str() == *tag) {
+            data = data.with_section(section.clone()).unwrap();
+        }
+    }
+    for (tag, payload) in changes {
+        if let Some(payload) = payload {
+            data = data
+                .with_section(Section {
+                    tag: SectionTag::new(tag).unwrap(),
+                    critical: false,
+                    payload: payload.clone(),
+                })
+                .unwrap();
+        }
+    }
+    la_session::save_blocking(target, &data, &Control::new()).unwrap();
+}
+
+fn section(path: &std::path::Path, tag: &str) -> Option<Vec<u8>> {
+    use la_session::{Control, LoadLimits};
+    let session = la_session::load_blocking(path, &LoadLimits::default(), &Control::new()).unwrap();
+    session
+        .extras()
+        .iter()
+        .find(|s| s.tag.as_str() == tag)
+        .map(|s| s.payload.clone())
+}
+
+/// Two buses in different states: `D` (D0 to D7, scattered, as a value, red, 90 px) and `X`
+/// (X0, X1, renamed `Pair`, folded).
+fn two_buses(dir: &TempDir) -> Shell {
+    let mut shell = named(
+        dir,
+        ["D0", "X0", "D1", "D2", "D3", "D4", "D5", "X1", "D6", "D7"],
+    );
+    assert!(matches!(make_run(&mut shell, "D0"), Outcome::Done(_)));
+    assert!(matches!(make_run(&mut shell, "X0"), Outcome::Done(_)));
+    let ids: Vec<u32> = shell
+        .state()
+        .presentation
+        .buses
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    for command in [
+        Command::SetBusMode {
+            bus: ids[0],
+            mode: BusMode::Hex,
+        },
+        Command::EditBus {
+            bus: ids[0],
+            edit: LaneEdit::Colour(Colour::Rgb(200, 10, 10)),
+        },
+        Command::EditBus {
+            bus: ids[0],
+            edit: LaneEdit::Height(90),
+        },
+        Command::RenameBus {
+            bus: ids[1],
+            name: "Pair".into(),
+        },
+        Command::FoldBus {
+            bus: ids[1],
+            folded: true,
+        },
+    ] {
+        done(&mut shell, command);
+    }
+    shell
+}
+
+/// The buses without their ids, which are not saved.
+fn without_ids(shell: &Shell) -> Vec<la_host::buses::Bus> {
+    let mut buses = shell.state().presentation.buses.clone();
+    for bus in &mut buses {
+        bus.id = 0;
+    }
+    buses
+}
+
+#[test]
+fn buses_are_saved_and_come_back_as_they_were() {
+    let dir = TempDir::new("bus-save");
+    let mut shell = two_buses(&dir);
+    let before = (without_ids(&shell), lanes(&shell));
+    let path = dir.path().join("buses.lasession");
+    save(&mut shell, &path);
+    let reopened = open(&dir, "reopen", &path);
+    assert_eq!((without_ids(&reopened), lanes(&reopened)), before);
+    let ids: Vec<u32> = reopened
+        .state()
+        .presentation
+        .buses
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(ids, [1, 2]);
+    assert_eq!(reopened.state().presentation.next_bus_id, 3);
+    assert!(
+        !notices(&reopened).iter().any(|n| n.contains("bus")),
+        "{:?}",
+        notices(&reopened)
+    );
+    // Saved again, the section is the same.
+    let again = dir.path().join("again.lasession");
+    let mut reopened = reopened;
+    save(&mut reopened, &again);
+    assert_eq!(section(&again, "BUSS"), section(&path, "BUSS"));
+}
+
+#[test]
+fn a_file_without_buses_opens_with_none_and_no_notice() {
+    let dir = TempDir::new("bus-old-file");
+    let mut shell = named(&dir, SCATTERED);
+    let path = dir.path().join("plain.lasession");
+    save(&mut shell, &path);
+    assert_eq!(section(&path, "BUSS"), None);
+    let reopened = open(&dir, "reopen", &path);
+    assert!(reopened.state().presentation.buses.is_empty());
+    assert!(notices(&reopened).is_empty(), "{:?}", notices(&reopened));
+}
+
+#[test]
+fn the_buses_come_along_in_a_tab_copy_and_a_restored_tab() {
+    let dir = TempDir::new("bus-tabs");
+    let mut shell = two_buses(&dir);
+    let before = without_ids(&shell);
+    done(&mut shell, Command::KeepCapture);
+    let kept = shell.state().tabs[1].id;
+    capture(&mut shell, 0x3FF);
+    // The new capture keeps the presentation; take the buses away, then copy them back.
+    let ids: Vec<u32> = shell
+        .state()
+        .presentation
+        .buses
+        .iter()
+        .map(|b| b.id)
+        .collect();
+    for id in ids {
+        done(&mut shell, Command::UngroupBus(id));
+    }
+    let target = shell.state().tabs[0].id;
+    done(
+        &mut shell,
+        Command::CopyToTab {
+            from: kept,
+            to: target,
+            what: la_host::tabs::CopyWhat::ChannelSettings,
+        },
+    );
+    assert_eq!(without_ids(&shell), before);
+
+    // A tab restored from its temporary file.
+    let home = dir.path().join("persist");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut config = la_host::ShellConfig::for_tests(&home);
+    config.persist_tabs = true;
+    let mut shell = Shell::new(config.clone());
+    for edit in [
+        ConfigEdit::Realtime(false),
+        ConfigEdit::Channels(la_devices::ChannelSet::from_u32(0b1111)),
+        ConfigEdit::SampleRate(1_000_000),
+        ConfigEdit::Length(2_000),
+        ConfigEdit::Seed(Some(3)),
+    ] {
+        shell.apply(Command::EditConfig(edit));
+    }
+    capture(&mut shell, 0b1111);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(ChannelRef::Physical(0)),
+        },
+    );
+    let before = without_ids(&shell);
+    done(&mut shell, Command::RequestClose);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while !shell.state().closing_done {
+        shell.poll(std::time::Instant::now());
+        assert!(std::time::Instant::now() < deadline, "closing did not end");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    drop(shell);
+    let mut shell = Shell::new(config);
+    common::wait_operation(&mut shell);
+    assert_eq!(without_ids(&shell), before);
+}
+
+#[test]
+fn a_physical_line_not_recorded_stays_in_the_saved_bus_as_missing() {
+    let dir = TempDir::new("bus-save-unrecorded");
+    let mut shell = finished_shell(&dir, 0b1111, 2_000, 5);
+    for channel in 0..4_u8 {
+        done(
+            &mut shell,
+            Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            },
+        );
+    }
+    assert!(matches!(make_run(&mut shell, "D0"), Outcome::Done(_)));
+    capture(&mut shell, 0b1011);
+    let path = dir.path().join("unrecorded.lasession");
+    save(&mut shell, &path);
+    let reopened = open(&dir, "reopen", &path);
+    let bus = &reopened.state().presentation.buses[0];
+    assert_eq!(bus.lines.len(), 4);
+    assert_eq!(reopened.frame_plan(SIZE).buses[0].missing, ["D2"]);
+    assert!(
+        !notices(&reopened).contains(&"notice-buses-changed".to_owned()),
+        "{:?}",
+        notices(&reopened)
+    );
+}
+
+#[test]
+fn a_bus_whose_names_no_longer_make_it_is_dropped_with_one_notice() {
+    let dir = TempDir::new("bus-save-broken");
+    let mut shell = two_buses(&dir);
+    let path = dir.path().join("buses.lasession");
+    save(&mut shell, &path);
+    // The same buses over names where X1 is now CLK.
+    let pair = shell.state().presentation.buses[1].id;
+    done(&mut shell, Command::UngroupBus(pair));
+    done(
+        &mut shell,
+        Command::RenameChannel {
+            channel: 7,
+            name: "CLK".into(),
+        },
+    );
+    let renamed = dir.path().join("renamed.lasession");
+    save(&mut shell, &renamed);
+    let broken = dir.path().join("broken.lasession");
+    with_sections(&renamed, &broken, &[("BUSS", section(&path, "BUSS"))]);
+    let reopened = open(&dir, "reopen", &broken);
+    let buses = &reopened.state().presentation.buses;
+    assert_eq!(buses.len(), 1);
+    assert_eq!((buses[0].id, buses[0].lines.len()), (1, 8));
+    let changed: Vec<_> = reopened
+        .state()
+        .notices
+        .iter()
+        .filter_map(|n| match &n.content {
+            NoticeContent::Info {
+                key: "notice-buses-changed",
+                text,
+            } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(changed, [Some("Pair".to_owned())]);
+}
+
+#[test]
+fn a_bus_of_an_instance_gone_from_the_file_is_dropped_with_one_notice() {
+    let dir = TempDir::new("bus-save-virtual");
+    let mut shell = finished_shell(&dir, 0b1111, 10_000, 3);
+    for (descriptor, create) in la_decoders::testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    let mut ids = Vec::new();
+    for decoder in ["i2c", "pcf8574"] {
+        done(
+            &mut shell,
+            Command::AddDecoder {
+                decoder: decoder.into(),
+            },
+        );
+        ids.push(shell.state().decoders.instances.last().unwrap().id);
+    }
+    done(
+        &mut shell,
+        Command::StackDecoder {
+            id: ids[1],
+            source: la_decoders::setup::Source::Instance(ids[0]),
+        },
+    );
+    for channel in 0..3_u8 {
+        done(
+            &mut shell,
+            Command::ShowVirtualChannel {
+                id: ids[1],
+                channel,
+                shown: true,
+            },
+        );
+    }
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(ChannelRef::Virtual {
+                instance: ids[1],
+                channel: 0,
+            }),
+        },
+    );
+    assert_eq!(shell.state().presentation.buses[0].lines.len(), 3);
+    let path = dir.path().join("virtual.lasession");
+    save(&mut shell, &path);
+    // Opened as it is, the bus comes back.
+    let reopened = open(&dir, "same", &path);
+    assert_eq!(reopened.state().presentation.buses.len(), 1);
+    // Without its instances, its lines go, and so does the bus.
+    let gone = dir.path().join("gone.lasession");
+    with_sections(&path, &gone, &[("DECO", None), ("DANN", None)]);
+    let reopened = open(&dir, "gone", &gone);
+    assert!(reopened.state().presentation.buses.is_empty());
+    let keys = notices(&reopened);
+    assert_eq!(
+        keys.iter().filter(|k| *k == "notice-buses-changed").count(),
+        1,
+        "{keys:?}"
+    );
+}
+
+#[test]
+fn a_newer_section_is_kept_and_written_back() {
+    let dir = TempDir::new("bus-save-newer");
+    let mut shell = named(&dir, SCATTERED);
+    let path = dir.path().join("plain.lasession");
+    save(&mut shell, &path);
+    let newer = dir.path().join("newer.lasession");
+    with_sections(&path, &newer, &[("BUSS", Some(vec![2, 9, 9]))]);
+    let mut reopened = open(&dir, "reopen", &newer);
+    assert!(reopened.state().presentation.buses.is_empty());
+    assert!(notices(&reopened).contains(&"notice-buses-newer".to_owned()));
+    let again = dir.path().join("again.lasession");
+    save(&mut reopened, &again);
+    assert_eq!(section(&again, "BUSS"), Some(vec![2, 9, 9]));
+}
