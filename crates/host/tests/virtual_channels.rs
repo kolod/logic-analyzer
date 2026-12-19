@@ -318,6 +318,7 @@ fn order(shell: &Shell) -> Vec<String> {
             LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
             LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
             LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+            LaneSlot::Bus(n) => format!("B{}", plan.buses[*n].id),
         })
         .collect()
 }
@@ -646,6 +647,7 @@ fn lone_edges(edges: &[u64]) -> (u64, u64) {
 fn pointer(shell: &Shell, sample: u64, lane: ChannelRef) -> Pointer {
     Pointer {
         lane: Some(lane),
+        bus: None,
         ..common::pointer_at(shell, sample)
     }
 }
@@ -724,7 +726,13 @@ fn next_and_previous_edge_go_through_a_virtual_lane_as_through_its_channel() {
                     end: first + 100,
                 },
             );
-            done(&mut shell, Command::ScrollToEdge { channel, direction });
+            done(
+                &mut shell,
+                Command::ScrollToEdge {
+                    target: la_host::EdgeTarget::Channel(channel),
+                    direction,
+                },
+            );
             windows.push(shell.state().window);
         }
         assert_eq!(windows[0], windows[1], "{direction:?}");
@@ -738,7 +746,7 @@ fn next_and_previous_edge_go_through_a_virtual_lane_as_through_its_channel() {
         },
     );
     let outcome = shell.apply(Command::ScrollToEdge {
-        channel: virt(copy, 0),
+        target: la_host::EdgeTarget::Channel(virt(copy, 0)),
         direction: la_host::EdgeDirection::Next,
     });
     assert!(matches!(outcome, Outcome::Ignored(_)));
@@ -916,7 +924,7 @@ fn rename(shell: &mut Shell, channel: u8, name: &str) -> Option<String> {
     }) {
         Outcome::Done(_) => None,
         Outcome::Failed(_) => match &shell.state().notices.iter().last().unwrap().content {
-            NoticeContent::Error { code } => Some(code.clone()),
+            NoticeContent::Error { code, .. } => Some(code.clone()),
             other => panic!("{other:?}"),
         },
         other => panic!("{other:?}"),

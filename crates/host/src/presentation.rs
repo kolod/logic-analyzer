@@ -111,6 +111,10 @@ pub struct Presentation {
     pub decoder_slots: BTreeMap<u32, u16>,
     /// The virtual channels shown as lanes, each at its own place among the shown lanes.
     pub virtual_lanes: Vec<VirtualLane>,
+    /// The buses of the capture (`specs/028-channel-buses`), in the order they were made.
+    pub buses: Vec<crate::buses::Bus>,
+    /// The id the next bus gets: ids are never reused within a capture.
+    pub next_bus_id: u32,
 }
 
 impl Presentation {
@@ -135,8 +139,14 @@ impl Presentation {
 
     /// Makes the list exactly `channel_count` long. What the user set for the channels that stay
     /// (name, colour, order) is kept; a new channel is shown when `enabled_mask` records it.
-    pub fn resize(&mut self, channel_count: u8, enabled: ChannelSet) {
+    ///
+    /// The channels past the count leave their buses; the ids of the buses this ungroups (fewer
+    /// than two lines left) are returned.
+    pub fn resize(&mut self, channel_count: u8, enabled: ChannelSet) -> Vec<u32> {
         self.channels.retain(|s| s.index < channel_count);
+        let ungrouped = self.drop_bus_lines(
+            |channel| matches!(channel, ChannelRef::Physical(index) if index >= channel_count),
+        );
         for index in 0..channel_count {
             if !self.channels.iter().any(|s| s.index == index) {
                 self.channels.push(ChannelStyle {
@@ -148,6 +158,40 @@ impl Presentation {
                 });
             }
         }
+        ungrouped
+    }
+
+    /// The bus `channel` is a line of, by id.
+    #[must_use]
+    pub fn bus_of(&self, channel: ChannelRef) -> Option<u32> {
+        self.buses.iter().find(|b| b.holds(channel)).map(|b| b.id)
+    }
+
+    /// The bus with id `id`.
+    #[must_use]
+    pub fn bus(&self, id: u32) -> Option<&crate::buses::Bus> {
+        self.buses.iter().find(|b| b.id == id)
+    }
+
+    /// The bus with id `id`, to change it.
+    pub fn bus_mut(&mut self, id: u32) -> Option<&mut crate::buses::Bus> {
+        self.buses.iter_mut().find(|b| b.id == id)
+    }
+
+    /// Takes the lines whose channel `gone` picks out of their buses, and ungroups the buses left
+    /// with fewer than two lines. Returns the ids of the buses it ungrouped.
+    pub fn drop_bus_lines(&mut self, gone: impl Fn(ChannelRef) -> bool) -> Vec<u32> {
+        let mut ungrouped = Vec::new();
+        self.buses.retain_mut(|bus| {
+            bus.lines.retain(|line| !gone(line.channel));
+            if bus.lines.len() < 2 {
+                ungrouped.push(bus.id);
+                false
+            } else {
+                true
+            }
+        });
+        ungrouped
     }
 
     /// Sets the flag of every channel below `limit` from the recording mask: the one flag of a
@@ -239,6 +283,10 @@ impl Presentation {
         self.virtual_lanes.retain(|lane| {
             !matches!(lane.channel, ChannelRef::Virtual { instance: i, .. } if i == instance)
         });
+        // Its channels leave their buses too.
+        self.drop_bus_lines(
+            |channel| matches!(channel, ChannelRef::Virtual { instance: i, .. } if i == instance),
+        );
     }
 
     /// The lane of virtual channel `channel`, if it is in the list.

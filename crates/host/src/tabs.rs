@@ -715,6 +715,8 @@ impl Shell {
     /// Applies a copy to the shown tab.
     pub(crate) fn apply_copy(&mut self, state: &mut State, source: &CopySource) -> Changes {
         let mut changes = Changes::TABS;
+        // The ids the copied instances took, for the virtual lines of the buses.
+        let mut copied_ids: Option<BTreeMap<u32, u32>> = None;
         if matches!(source.what, CopyWhat::ChannelSettings | CopyWhat::All) {
             // Visibility only where both captures recorded the channel: a channel the source did
             // not record says nothing about one the target did.
@@ -772,7 +774,47 @@ impl Shell {
             if state.capture.is_some() {
                 self.restart_decoders(state);
             }
+            copied_ids = Some(ids);
             changes.insert(Changes::DECODERS | Changes::PRESENTATION);
+        }
+        // The buses come with the channel settings: their virtual lines only with the instances.
+        if matches!(source.what, CopyWhat::ChannelSettings | CopyWhat::All) {
+            let presentation = &mut state.presentation;
+            let channels: Vec<u8> = presentation.channels.iter().map(|c| c.index).collect();
+            let map = |channel: la_decoders::ChannelRef| match channel {
+                la_decoders::ChannelRef::Physical(index) => {
+                    channels.contains(&index).then_some(channel)
+                }
+                la_decoders::ChannelRef::Virtual { instance, channel } => copied_ids
+                    .as_ref()
+                    .and_then(|ids| ids.get(&instance))
+                    .map(|copy| la_decoders::ChannelRef::Virtual {
+                        instance: *copy,
+                        channel,
+                    }),
+                la_decoders::ChannelRef::Constant(_) => None,
+            };
+            presentation.buses.clear();
+            for bus in &source.presentation.buses {
+                let mut copy = bus.clone();
+                copy.lines = bus
+                    .lines
+                    .iter()
+                    .filter_map(|line| {
+                        map(line.channel).map(|channel| crate::buses::BusLine {
+                            bit: line.bit,
+                            channel,
+                        })
+                    })
+                    .collect();
+                if copy.lines.len() < 2 {
+                    continue;
+                }
+                copy.id = presentation.next_bus_id.max(1);
+                presentation.next_bus_id = copy.id.saturating_add(1);
+                presentation.buses.push(copy);
+            }
+            changes.insert(Changes::PRESENTATION);
         }
         if state.capture.is_some() {
             state.unsaved = Unsaved::Dirty;

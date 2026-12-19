@@ -74,7 +74,7 @@ fn error_codes(shell: &Shell) -> Vec<String> {
         .notices
         .iter()
         .filter_map(|n| match &n.content {
-            NoticeContent::Error { code } => Some(code.clone()),
+            NoticeContent::Error { code, .. } => Some(code.clone()),
             NoticeContent::Info { .. } => None,
         })
         .collect()

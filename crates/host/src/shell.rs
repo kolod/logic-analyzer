@@ -14,6 +14,7 @@ use la_devices::{
 use la_i18n::{Args, Key, Language, Localizer};
 use la_storage::Limits;
 
+use crate::buses::BusChange;
 use crate::capture::{
     CaptureEnd, CaptureOrigin, CaptureView, ProgressView, Running, is_incomplete,
 };
@@ -100,6 +101,8 @@ pub(crate) enum Reject {
     Ignored(&'static str),
     /// Failed; the user is told.
     Failed(Error),
+    /// Failed; the user is told, and the message names the text (a channel).
+    Named(Error, String),
 }
 
 /// What a command did.
@@ -150,6 +153,16 @@ pub(crate) fn now_seconds() -> i64 {
 
 /// Adds a notice for `error` to `state` and logs it with its code and technical detail.
 pub(crate) fn report_into(state: &mut State, severity: Severity, error: &Error) -> NoticeId {
+    report_named(state, severity, error, None)
+}
+
+/// As [`report_into`], with the text argument of the message (the channel a refusal names).
+pub(crate) fn report_named(
+    state: &mut State,
+    severity: Severity,
+    error: &Error,
+    text: Option<String>,
+) -> NoticeId {
     match severity {
         Severity::Error => {
             tracing::error!(target: "la_host", code = error.code(), detail = error.detail(), "failure");
@@ -158,9 +171,11 @@ pub(crate) fn report_into(state: &mut State, severity: Severity, error: &Error) 
             tracing::warn!(target: "la_host", code = error.code(), detail = error.detail(), "problem");
         }
     }
-    let id = state
-        .notices
-        .add(severity, NoticeContent::error(error.code()), now_seconds());
+    let content = match text {
+        Some(text) => NoticeContent::error_with(error.code(), text),
+        None => NoticeContent::error(error.code()),
+    };
+    let id = state.notices.add(severity, content, now_seconds());
     state.versions.bump(Changes::NOTICES);
     id
 }
@@ -229,6 +244,7 @@ impl Shell {
             capture: None,
             progress: None,
             presentation: Presentation::default(),
+            lane_selection: crate::state::LaneSelection::default(),
             markers: Markers::new(),
             placement: None,
             snap_zoom: None,
@@ -317,6 +333,12 @@ impl Shell {
     #[must_use]
     pub fn notice_text(&self, notice: &Notice) -> String {
         notice_text(notice, &self.localizer)
+    }
+
+    /// The text of a notice's content in the current language.
+    #[must_use]
+    pub fn content_text(&self, content: &crate::notices::NoticeContent) -> String {
+        crate::notices::content_text(content, &self.localizer)
     }
 
     /// The status line in the current language.
@@ -454,6 +476,7 @@ impl Shell {
                     self.virtual_lane_plans(&capture.snapshot, &window, pixels, &mut probes);
                 plan.stats.probes = plan.stats.probes.saturating_add(probes);
             }
+            plan.buses = self.bus_plans(&plan);
         }
         if capture.is_some() && window.length > 0 {
             let scale = f64::from(pixels) / window.length as f64;
@@ -789,6 +812,9 @@ impl Shell {
                 // A marker that is gone cannot be dragged any more.
                 let mut changes = changes | marker_ops::drop_stale_drag(&mut working);
                 changes.insert(self.refresh_tabs(&mut working));
+                // The selection of lanes holds only lanes that are shown, of the tab shown.
+                let tab_changed = working.shown_tab != self.state.shown_tab;
+                changes.insert(self.drop_stale_selection(&mut working, tab_changed));
                 if !changes.is_empty() {
                     working.version = working.version.saturating_add(1);
                     working.versions.bump(changes);
@@ -843,6 +869,12 @@ impl Shell {
             Ok(Err(Reject::Failed(error))) => {
                 Outcome::Failed(report_into(&mut self.state, Severity::Error, &error))
             }
+            Ok(Err(Reject::Named(error, text))) => Outcome::Failed(report_named(
+                &mut self.state,
+                Severity::Error,
+                &error,
+                Some(text),
+            )),
             Err(_) => {
                 tracing::error!(target: "la_host", command = name, "a command panicked");
                 let error = error::internal(format!("the command {name} panicked"));
@@ -1070,6 +1102,15 @@ impl Shell {
                 changed(Changes::DECODERS)
             }
             Command::EditVirtualLane { channel, edit } => {
+                // A line of a bus stays shown: the bus is ungrouped first.
+                if matches!(edit, crate::presentation::LaneEdit::Visible(false))
+                    && state.presentation.bus_of(channel).is_some()
+                {
+                    return Err(Reject::Failed(error::bus_refused(
+                        error::BUS_LINE_IN_BUS,
+                        "hide a virtual lane that is a line of a bus",
+                    )));
+                }
                 if !state.presentation.edit_virtual_lane(channel, &edit) {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
                 }
@@ -1363,6 +1404,23 @@ impl Shell {
                     &default_label,
                 )
                 .map_err(Reject::Failed)?;
+                // A name a bus has is taken; a line keeps its bus whole (research R5).
+                let shown = if name.is_empty() {
+                    default_label(channel)
+                } else {
+                    name.clone()
+                };
+                let regrouped = self
+                    .check_channel_rename(state, channel, &shown)
+                    .map_err(Reject::Failed)?;
+                // No let chain: la-host builds on Rust 1.85.
+                if let Some((id, lines)) = regrouped {
+                    if let Some(bus) = state.presentation.bus_mut(id) {
+                        bus.low = lines.low;
+                        bus.width = lines.width;
+                        bus.lines = lines.lines;
+                    }
+                }
                 edit_presentation(state, |p| p.rename(channel, &name))
             }
             Command::SetChannelColour { channel, colour } => {
@@ -1423,14 +1481,14 @@ impl Shell {
                 let saved = self.persist_settings(state);
                 changed(Changes::SETTINGS | saved)
             }
-            Command::ScrollToEdge { channel, direction } => {
+            Command::ScrollToEdge { target, direction } => {
                 let limits =
                     capture_limits_of(state).ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                 let capture = state
                     .capture
                     .as_ref()
                     .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
-                let shown = match channel {
+                let shown = |channel: ChannelRef| match channel {
                     ChannelRef::Physical(index) => {
                         capture.description.enabled_mask().contains(index)
                             && state
@@ -1445,22 +1503,39 @@ impl Shell {
                         .is_some_and(|lane| lane.visible),
                     ChannelRef::Constant(_) => false,
                 };
-                if !shown {
+                // A bus follows its shown lines: the nearest change of any of them.
+                let channels: Vec<ChannelRef> = match target {
+                    crate::command::EdgeTarget::Channel(channel) => vec![channel],
+                    crate::command::EdgeTarget::Bus(id) => state
+                        .presentation
+                        .bus(id)
+                        .map(|bus| bus.lines.iter().map(|l| l.channel).collect())
+                        .unwrap_or_default(),
+                };
+                let channels: Vec<ChannelRef> =
+                    channels.into_iter().filter(|c| shown(*c)).collect();
+                if channels.is_empty() {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
                 }
                 let current = current_window(state, &limits);
-                let edge = crate::snap::with_lane(
-                    &capture.snapshot,
-                    &self.decoders.channels,
-                    channel,
-                    |source| match direction {
-                        EdgeDirection::Next => {
-                            real_edge_after(source, current.end().saturating_sub(1))
-                        }
-                        EdgeDirection::Previous => real_edge_before(source, current.start),
-                    },
-                )
-                .flatten()
+                let edges = channels.iter().filter_map(|channel| {
+                    crate::snap::with_lane(
+                        &capture.snapshot,
+                        &self.decoders.channels,
+                        *channel,
+                        |source| match direction {
+                            EdgeDirection::Next => {
+                                real_edge_after(source, current.end().saturating_sub(1))
+                            }
+                            EdgeDirection::Previous => real_edge_before(source, current.start),
+                        },
+                    )
+                    .flatten()
+                });
+                let edge = match direction {
+                    EdgeDirection::Next => edges.min(),
+                    EdgeDirection::Previous => edges.max(),
+                }
                 .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                 let window = match direction {
                     EdgeDirection::Next => current.with_edge_at(&limits, edge, current.length / 4),
@@ -1473,6 +1548,26 @@ impl Shell {
                 state.follow_latest = false;
                 changed(Changes::WINDOW)
             }
+            Command::MakeBus { from } => self.make_bus(state, from),
+            Command::UngroupBus(bus) => Self::change_bus(state, bus, BusChange::Ungroup),
+            Command::SetBusMode { bus, mode } => {
+                Self::change_bus(state, bus, BusChange::Mode(mode))
+            }
+            Command::FoldBus { bus, folded } => {
+                Self::change_bus(state, bus, BusChange::Fold(folded))
+            }
+            Command::EditBus { bus, edit } => Self::change_bus(state, bus, BusChange::Edit(edit)),
+            Command::SelectLane { lane, how } => self.select_lane(state, lane, how),
+            Command::ClearLaneSelection => {
+                if state.lane_selection.lanes.is_empty() {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                state.lane_selection.clear();
+                changed(Changes::PRESENTATION)
+            }
+            // The bus commands of the next user stories (`specs/028-channel-buses`).
+            Command::RenameBus { bus, name } => self.rename_bus(state, bus, &name),
+            Command::AssignBus { id, prefix, bus } => self.assign_bus(state, id, &prefix, bus),
             Command::RemoveRecentFile(path) => self
                 .remove_recent(state, &path)
                 .map(Executed::Changed)
@@ -1481,6 +1576,7 @@ impl Shell {
             Command::ResetPresentation => {
                 // The shown virtual lanes stay, with their default look.
                 let mut lanes = std::mem::take(&mut state.presentation.virtual_lanes);
+                let next_bus_id = state.presentation.next_bus_id;
                 for lane in &mut lanes {
                     lane.name.clear();
                     lane.colour = crate::presentation::virtual_lane_colour(lane.channel);
@@ -1492,6 +1588,9 @@ impl Shell {
                     state.config.enabled_channels,
                 );
                 state.presentation.virtual_lanes = lanes;
+                // The buses go; their ids are not given again.
+                state.presentation.next_bus_id = next_bus_id;
+                state.lane_selection.clear();
                 sync_visibility(state);
                 mark_dirty(state);
                 changed(Changes::PRESENTATION)
@@ -1687,6 +1786,7 @@ impl Shell {
             planned: Some(state.config.length),
         });
         sync_presentation(state);
+        state.lane_selection.clear();
         state.markers = Markers::new();
         state.placement = None;
         state.snap_zoom = None;
@@ -1815,7 +1915,8 @@ pub(crate) fn presentation_channels(state: &State) -> u8 {
 pub(crate) fn sync_presentation(state: &mut State) {
     let count = presentation_channels(state);
     let mask = state.config.enabled_channels;
-    state.presentation.resize(count, mask);
+    // A bus that loses its lines with the channels past the count is ungrouped with them.
+    let _ungrouped = state.presentation.resize(count, mask);
 }
 
 /// The pixel width the window limits use.

@@ -45,6 +45,7 @@ fn pointer(x: f32, lane: Option<u8>) -> Pointer {
     Pointer {
         x,
         lane: lane.map(la_decoders::ChannelRef::Physical),
+        bus: None,
     }
 }
 

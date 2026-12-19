@@ -50,7 +50,8 @@ fn every_error_code_gives_one_localized_notice_and_a_log_entry() {
             assert_eq!(
                 notice.content,
                 NoticeContent::Error {
-                    code: code.to_owned()
+                    code: code.to_owned(),
+                    text: None,
                 }
             );
             for language in Language::ALL {

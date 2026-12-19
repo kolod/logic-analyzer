@@ -131,7 +131,7 @@ fn codes(shell: &Shell) -> Vec<String> {
         .notices
         .iter()
         .map(|n| match &n.content {
-            NoticeContent::Error { code } => code.clone(),
+            NoticeContent::Error { code, .. } => code.clone(),
             NoticeContent::Info { key, .. } => (*key).to_owned(),
         })
         .collect()
@@ -610,7 +610,20 @@ fn a_temporary_tab_file_with_old_decoders_restores_its_capture() {
         shell.apply(Command::EditConfig(edit));
     }
     done(&mut shell, Command::StartCapture);
+    // `settle` waits for the decoders, not for the capture: on a slow machine the shell would
+    // close while it still runs, and save less.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while shell.state().activity != la_host::Activity::Idle {
+        shell.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the capture did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     settle(&mut shell);
+    assert_eq!(
+        shell.state().capture.as_ref().unwrap().snapshot.length(),
+        10_000,
+        "the capture is whole before closing"
+    );
     done(
         &mut shell,
         Command::AddDecoder {
@@ -763,46 +776,10 @@ fn a_cycle_written_by_hand_unassigns_the_later_reference() {
     );
 }
 
-/// An I2C bus under construction, `(sda, scl)` per sample, 16 samples to a clock period.
-#[derive(Default)]
-struct Bus(Vec<(bool, bool)>);
-
-impl Bus {
-    fn raw(&mut self, sda: bool, scl: bool, n: usize) {
-        self.0.extend(std::iter::repeat_n((sda, scl), n));
-    }
-
-    fn bit(&mut self, bit: bool) {
-        self.raw(bit, false, 4);
-        self.raw(bit, true, 8);
-        self.raw(bit, false, 4);
-    }
-
-    fn byte(&mut self, value: u8) {
-        for i in 0..8 {
-            self.bit(value >> (7 - i) & 1 != 0);
-        }
-        self.bit(false);
-    }
-
-    /// One write of `data` to the expander at 0x20.
-    fn write(&mut self, data: &[u8]) {
-        self.raw(true, true, 64);
-        self.raw(false, true, 4);
-        self.byte(0x20 << 1);
-        for value in data {
-            self.byte(*value);
-        }
-        self.raw(false, false, 4);
-        self.raw(false, true, 4);
-        self.raw(true, true, 64);
-    }
-}
-
 /// A file of a closed capture on two channels (SCL 0, SDA 1): the expander bit-bangs the SPI
 /// bytes 0xA5 and 0x3C in mode 0 on P0 (clock) and P1 (data), one write per byte.
 fn chain_file(dir: &TempDir) -> std::path::PathBuf {
-    let mut bus = Bus::default();
+    let mut writes = Vec::new();
     for value in [0xA5_u8, 0x3C] {
         let mut states = Vec::new();
         for i in (0..8).rev() {
@@ -811,41 +788,9 @@ fn chain_file(dir: &TempDir) -> std::path::PathBuf {
             states.push(0xFC | bit | 1);
         }
         states.push(0xFC);
-        bus.write(&states);
+        writes.push(states);
     }
-    let words: Vec<u32> = bus
-        .0
-        .iter()
-        .map(|(sda, scl)| u32::from(*scl) | (u32::from(*sda) << 1))
-        .collect();
-    let mut capture = la_storage::Capture::new(la_storage::CaptureConfig {
-        channels: 2,
-        sample_rate_hz: 1_000_000,
-        limits: la_storage::Limits::default(),
-    })
-    .unwrap();
-    capture.append(0, &words).unwrap();
-    capture.close().unwrap();
-    let description = la_devices::CaptureDescription::restore(la_devices::SavedDescription {
-        device_id: "test:bus".to_owned(),
-        device_name: "Test bus".to_owned(),
-        simulated: false,
-        seed: None,
-        requested_sample_rate_hz: 1_000_000,
-        sample_rate_hz: 1_000_000,
-        channels: 2,
-        enabled_mask: la_devices::ChannelSet::from_u32(0b11),
-        trigger: None,
-        samples_before_trigger: 0,
-        pattern: None,
-        pre_trigger_samples: 0,
-        started_at: std::time::SystemTime::UNIX_EPOCH,
-    })
-    .unwrap();
-    let path = dir.path().join("bus.lasession");
-    let data = SessionData::new(description, capture.reader().snapshot());
-    la_session::save_blocking(&path, &data, &Control::new()).unwrap();
-    path
+    common::expander_file(dir, &writes)
 }
 
 /// I2C → expander → SPI on P0 and P1, with P0 shown, decoded: (shell, i2c, expander, spi).

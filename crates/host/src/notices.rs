@@ -32,6 +32,9 @@ pub enum NoticeContent {
     Error {
         /// The stable code, such as `session.damaged`.
         code: String,
+        /// What the message names (a channel), if anything: the message is then `refused-{code}`
+        /// of `ui.ftl`, with this as its argument `text`.
+        text: Option<String>,
     },
     /// An information message from `ui.ftl` with an optional text argument named `text`.
     Info {
@@ -48,6 +51,16 @@ impl NoticeContent {
     pub fn error(code: &str) -> Self {
         NoticeContent::Error {
             code: code.to_owned(),
+            text: None,
+        }
+    }
+
+    /// The content for the error with this code whose message names `text`.
+    #[must_use]
+    pub fn error_with(code: &str, text: String) -> Self {
+        NoticeContent::Error {
+            code: code.to_owned(),
+            text: Some(text),
         }
     }
 
@@ -146,8 +159,19 @@ impl NoticeList {
 /// The text of `notice` in the current language of `localizer`.
 #[must_use]
 pub fn notice_text(notice: &Notice, localizer: &Localizer) -> String {
-    match &notice.content {
-        NoticeContent::Error { code } => localizer.error_message_for_code(code),
+    content_text(&notice.content, localizer)
+}
+
+/// The text of a notice's content in the current language of `localizer` (also the reason of a
+/// disabled entry of the lane menu).
+#[must_use]
+pub fn content_text(content: &NoticeContent, localizer: &Localizer) -> String {
+    match content {
+        NoticeContent::Error { code, text: None } => localizer.error_message_for_code(code),
+        NoticeContent::Error {
+            code,
+            text: Some(text),
+        } => localizer.error_message_naming(code, text),
         NoticeContent::Info { key, text } => {
             let mut args = Args::new();
             if let Some(text) = text {

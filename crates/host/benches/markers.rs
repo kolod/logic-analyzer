@@ -56,7 +56,11 @@ fn mark(shell: &mut Shell, samples: u64) {
         let x = ((i * 60 + 20) as f32).min(1_990.0);
         shell.apply(Command::BeginPlacement(Kind::Single));
         shell.apply(Command::FixPlacement {
-            pointer: Pointer { x, lane: None },
+            pointer: Pointer {
+                x,
+                lane: None,
+                bus: None,
+            },
         });
     }
     for i in 0..16_u64 {
@@ -66,6 +70,7 @@ fn mark(shell: &mut Shell, samples: u64) {
                 pointer: Pointer {
                     x: x as f32,
                     lane: None,
+                    bus: None,
                 },
             });
         }
@@ -102,6 +107,7 @@ fn time_resolve(shell: &Shell) -> f64 {
                 let resolved = shell.resolve_pointer(Pointer {
                     x,
                     lane: Some(la_decoders::ChannelRef::Physical(0)),
+                    bus: None,
                 });
                 std::hint::black_box(resolved);
             }

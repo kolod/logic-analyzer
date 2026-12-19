@@ -83,7 +83,7 @@ const SETTINGS_DIALOG: [&str; 5] = [
 ];
 
 /// Controls of the side panels and the toolbar: reachable with Tab and the keyboard in them.
-const FOCUSABLE_CONTROLS: [&str; 44] = [
+const FOCUSABLE_CONTROLS: [&str; 45] = [
     "RefreshDevices",
     "ShowTab",
     "CopyToTab",
@@ -131,6 +131,8 @@ const FOCUSABLE_CONTROLS: [&str; 44] = [
     "CancelDecoder",
     "SelectAnnotation",
     "ClearAnnotationSelection",
+    // The buses offered in the picker of the first line of a bus role (spec 028, US4).
+    "AssignBus",
 ];
 
 /// The answer buttons of a question: Enter and Tab in the dialog.
@@ -161,7 +163,7 @@ const NOT_USER_TRIGGERED: [&str; 7] = [
 /// Controls of feature 014 that are operated with the mouse only. Their keyboard operation is not
 /// part of that feature (its spec, assumptions: a gap of feature 006 that stays); the list is here so
 /// that the gap is explicit and every new command still has to be named.
-const MOUSE_ONLY_BY_DESIGN: [&str; 13] = [
+const MOUSE_ONLY_BY_DESIGN: [&str; 21] = [
     "SetPanelWidth",
     "SetUnsavedChoice",
     "SetChannelHeight",
@@ -180,6 +182,17 @@ const MOUSE_ONLY_BY_DESIGN: [&str; 13] = [
     "MoveMarkerEnd",
     "EndMarkerDrag",
     "PlacementZoomTo",
+    // Buses are made and changed from the legend (spec 028, research R13): a click selects a lane
+    // and a right click opens its menu, as the legend is operated with the mouse (the gap of
+    // feature 006). The menu, once open, takes the arrow keys, Enter and Escape.
+    "MakeBus",
+    "UngroupBus",
+    "RenameBus",
+    "SetBusMode",
+    "FoldBus",
+    "EditBus",
+    "SelectLane",
+    "ClearLaneSelection",
 ];
 
 #[test]

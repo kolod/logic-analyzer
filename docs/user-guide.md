@@ -116,14 +116,16 @@ The legend is the strip at the left of the signals, one row for each channel:
 - The **name** is the main text of a row and, under it, small, the **number of the analyzer input**
   (`D0`, `D1`, …), which does not change when you move the row, so you can always tell which wire a
   signal is on. A very low row shows the number at its right edge instead.
-- **Click the name** to rename the channel in place: Enter accepts, Escape cancels. An empty name
-  gives back the default one. Names are yours and are never translated. Two channels cannot have the
+- **Click the name** to select the lane (see [Buses](#buses) for what a selection is for); **click it
+  again** once it is selected to rename the channel in place: Enter accepts, Escape cancels. Ctrl+click
+  and Shift+click never rename. An empty name gives back the default one. Names are yours and are never translated. Two channels cannot have the
   same name (`CLK` and `clk` are the same name, and so is the default label of another channel, such
   as `Channel 2`), and a name cannot contain a dot, because the dot separates a decoder from its
   channel in names such as `pcf8574_1.P0`. A refused name says why, and the old one stays. `0` and `1`
-  are allowed: they are still channels, not the constant levels.
+  are allowed: they are still channels, not the constant levels. The name of a bus is taken too, and a
+  line of a bus keeps a name that fits its bus (see [Buses](#buses)).
 - **Drag the name** up or down to move the channel; a line shows where it will land. Release outside
-  the legend to cancel.
+  the legend to cancel. A line of a bus moves only with its bus.
 - **Drag the border** below a row to make the signal taller or shorter (24 to 240 pixels);
   **double-click** the border to give the height back to the program.
 - The mouse wheel over the legend scrolls it when the signals do not fit.
@@ -135,12 +137,77 @@ The legend is the strip at the left of the signals, one row for each channel:
 Names, colours, order and heights can be changed at any time, before the first capture included, and
 they stay for the next capture. They are saved with a capture and come back when you open it; a file
 written by an older version opens with automatic heights. **Reset** (in the Capture view)
-brings back the default names, colours, order and heights.
+brings back the default names, colours, order and heights, and removes the buses.
+
+### Buses
+
+A **bus** groups channels that carry one value, such as the eight data lines `D0` to `D7` of a parallel
+port. It has one header row in the legend, and it can be shown as its lines or as one lane with its value
+in hexadecimal.
+
+**The rule of names.** The lines of a bus are found by their names: the same beginning (the prefix,
+ignoring case) followed by a number, such as `D0`, `D1`, `D2` or `DB4` to `DB7`. The line with the lowest
+number is bit 0, and the bit of each line is its number minus that one. A bus needs at least two lines,
+its numbers span at most 32, no number may appear twice, and a channel is in one bus at most. The default
+labels (`Channel 0`, `Channel 1`…) follow the rule too. A shown virtual channel can be a line: its name
+for the rule is `pcf8574_1.P4`, so the pins of one decoder make a bus, but they never share a bus with
+recorded channels or with another decoder's pins. When the rule is not met, no bus is made, and the
+message names the channel and says why.
+
+**Missing lines.** A number left out between the lowest and the highest is a **missing line**: it counts
+as 0 in the value, and the header lists it. A recorded channel that the next capture does not record stays
+in its bus as missing, and comes back when a capture records it again.
+
+**Making a bus.** Right-click the name of a channel or of a shown virtual channel and choose **Make a
+bus**:
+
+- with no selection, it takes the longest run of channels whose names continue the clicked one's
+  (`D0`, `D1`, `D2`… around it, wherever they are in the legend);
+- with a selection that holds the clicked lane, it takes exactly the selected channels. Click a name to
+  select its lane alone, **Ctrl+click** to add or remove a lane, **Shift+click** to select the range from
+  the last lane clicked. Selected lanes are tinted; Escape clears the selection.
+
+When the menu cannot make a bus, it says why instead. The bus takes the place of its bit 0, with its lines
+under it in the order of their numbers, bit 0 at the top. It is named after the prefix (`D`; `Channel` for
+the default labels, in the language shown), or `D[7:0]` when that name is taken.
+
+**The header** shows the name, the lines in short form (`D[7:0]`) and the missing lines, if any.
+
+- Click the **arrow** to fold the lines away or bring them back.
+- Click the **name** to rename the bus. The rules of channel names apply: no dot, and no name used by a
+  channel or another bus. An empty name gives back the default.
+- Click the **coloured bar** for the next colour, drag the **border** below it for the height, and **drag
+  the name** to move the whole bus. A bus is never hidden: ungroup it to hide its lines.
+- **Right-click** it for **Show as a value** or **Show as lines**, **Fold** or
+  **Unfold**, **Rename** and **Ungroup**. Once open, the menu takes the arrow keys, Enter and Escape.
+
+**Shown as a value**, the bus is one lane: a segment for each stretch where no line changes, with its value
+in hexadecimal (`0x3F`, as many digits as the width needs), crossed at each change. Where several changes
+fall in one pixel, the lane shows activity; where a line is not known (before its first state, after lost
+samples), it is drawn as not known, never as a value. Markers snap to its changes, on the edge of the line
+that changed, and the arrows at its ends jump to the next or the previous change of any line.
+
+**Ungroup** removes the bus. Its channels stay where they are, as separate lanes, each with its own name,
+colour and height.
+
+**Renaming a line.** A line of a bus can be renamed only to a name that keeps it in its bus, such as `d3`
+for `D3`; for any other name, ungroup the bus first.
+
+**Virtual lines.** A virtual channel that is a line of a bus stays shown: its button in the decoder's block
+cannot be released, and it cannot be hidden, until the bus is ungrouped. Removing its decoder takes its
+lines out of their buses, and one message names the buses changed; a bus left with fewer than two lines
+is ungrouped.
+
+**Saving.** The buses are saved with the session: name, lines, way of showing, folding, colour, height and
+place. When a file is opened, a line that can no longer be found leaves its bus (a recorded channel the
+capture did not record stays, as missing), a bus left with fewer than two lines is ungrouped, and one
+message names the buses changed. A copy of the capture in its own tab, and a tab restored after the
+program was closed, keep their buses. Files from before buses open with none.
 
 ### Jumping to the next edge
 
-Move the pointer to the left or right end of a signal: when that signal has a change beyond the
-window on that side, a small button with an arrow appears. Click it and the view jumps, with the zoom
+Move the pointer to the left or right end of a signal or of a bus: when that signal (for a bus, any of
+its lines) has a change beyond the window on that side, a small button with an arrow appears. Click it and the view jumps, with the zoom
 unchanged, so that the edge is a quarter of the window from the side it came from. Nothing appears
 when there is no edge on that side. A change next to a gap (where samples were lost) is not counted
 as an edge.
@@ -162,8 +229,9 @@ end of a pair is fixed, the squares jump to the side that suits the end the poin
 sample.
 
 **Snapping.** With **Snap to transitions** (S, on by default) the line snaps to the nearest edge of
-the signal the pointer is over, within about twelve pixels, and that edge is highlighted; over the
-ruler, the legend or another signal nothing snaps. If many edges lie close together and you hold the
+the signal the pointer is over, within about twelve pixels, and that edge is highlighted; over a bus it
+snaps to the nearest change of any of its lines; over the ruler, the legend or another signal nothing
+snaps. If many edges lie close together and you hold the
 pointer still for about two seconds, the view zooms in by itself until the edges can be told apart;
 click the one you want, or press Esc, and the view returns to what it was.
 
@@ -386,6 +454,11 @@ Click it for the list, which comes in groups:
   already reads is dimmed and says *used by* that signal; it can still be chosen. A channel that is
   assigned but not recorded in this capture is still listed, flagged, and the block says that the decoder
   does not run until it is recorded again;
+- **Buses**, for the first line of a decoder's bus only: each bus (see [Buses](#buses)) with its name and
+  number of lines. Choosing one fills the lines from bit 0, gives a missing line the constant `0` and
+  clears the lines after it; a bus wider than the decoder takes is cut, and a message names the lines left
+  out. The decoder keeps the channels, not the bus, so changing or ungrouping the bus later does not change
+  it;
 - one group for each other decoder that publishes **virtual channels** (below), named after it, for example
   `I2C port expander · pcf8574_1`. A decoder is never offered its own channels, nor those of decoders that read
   it, since that would make a loop.
@@ -393,7 +466,9 @@ Click it for the list, which comes in groups:
 Type to filter the list (by name or identifier); **Enter** takes the first match and **Escape** closes the
 list. The crosshair button by the picker starts **pick mode**: click a lane in the signal view (a channel
 or a virtual channel) and it becomes the signal's channel. The lane under the pointer is highlighted;
-Escape, or a click on a decoder's lane, which shows no channel, leaves the channel as it was.
+Escape, or a click on a decoder's lane, which shows no channel, leaves the channel as it was. For the
+first line of a bus, a click on a bus fills the lines from it; for any other signal, a bus shown as a value
+gives nothing (show it as lines and click the line).
 
 **Buses.** A decoder that reads a bus of several lines (none of the built-in decoders does yet) shows a
 picker for the first line; once a line is chosen, a picker for the next one appears, up to the most lines

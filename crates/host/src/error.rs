@@ -20,6 +20,8 @@ pub const VIEW_INVALID: &str = "host.view_invalid";
 pub const LAYOUT_INVALID: &str = "host.layout_invalid";
 /// The `VLAN` section of an opened file is invalid; the capture opens without its virtual lanes.
 pub const VIRTUAL_LANES_INVALID: &str = "host.virtual_lanes_invalid";
+/// The `BUSS` section of an opened file is invalid; the capture opens without its buses.
+pub const BUSES_INVALID: &str = "host.buses_invalid";
 /// The frame plan could not be built; the view shows the "cannot draw" state.
 pub const RENDER_FAILED: &str = "host.render_failed";
 /// A command failed unexpectedly (a contained panic or an impossible state).
@@ -40,12 +42,38 @@ pub const NAME_TAKEN: &str = "channel.name_taken";
 /// identifier (`pcf8574_1.P0`).
 pub const NAME_HAS_DOT: &str = "channel.name_has_dot";
 
+/// A bus cannot have two lines with the same number (`specs/028-channel-buses`, R2).
+pub const BUS_REPEAT: &str = "bus.repeat";
+/// The lines of a bus share one prefix, ignoring case.
+pub const BUS_OTHER_PREFIX: &str = "bus.other_prefix";
+/// A line of a bus has a name that ends with a number.
+pub const BUS_NO_NUMBER: &str = "bus.no_number";
+/// A channel is in at most one bus.
+pub const BUS_IN_BUS: &str = "bus.in_bus";
+/// A bus spans at most 32 numbers.
+pub const BUS_TOO_WIDE: &str = "bus.too_wide";
+/// A bus has at least two lines.
+pub const BUS_TOO_FEW: &str = "bus.too_few";
+/// A bus name cannot hold a dot.
+pub const BUS_NAME_HAS_DOT: &str = "bus.name_has_dot";
+/// A bus name, or a channel name, that a channel or another bus has, ignoring case.
+pub const BUS_NAME_TAKEN: &str = "bus.name_taken";
+/// A rename of a line of a bus that would break the rule for the bus.
+pub const BUS_LINE_RENAME: &str = "bus.line_rename";
+/// A line of a bus moves with its bus, never alone.
+pub const BUS_LINE_MOVED: &str = "bus.line_moved";
+/// A virtual channel that is a line of a bus stays shown.
+pub const BUS_LINE_IN_BUS: &str = "bus.line_in_bus";
+/// A bus shown as a value fills only the first line of a bus role.
+pub const BUS_PICK_VALUE_LANE: &str = "bus.pick_value_lane";
+
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 13] = [
+pub const ALL_CODES: [&str; 26] = [
     SETTINGS_UNREADABLE,
     SETTINGS_INVALID,
     SETTINGS_WRITE,
     VIEW_INVALID,
+    BUSES_INVALID,
     LAYOUT_INVALID,
     VIRTUAL_LANES_INVALID,
     RENDER_FAILED,
@@ -55,7 +83,31 @@ pub const ALL_CODES: [&str; 13] = [
     TABS_FILE_DAMAGED,
     NAME_TAKEN,
     NAME_HAS_DOT,
+    BUS_REPEAT,
+    BUS_OTHER_PREFIX,
+    BUS_NO_NUMBER,
+    BUS_IN_BUS,
+    BUS_TOO_WIDE,
+    BUS_TOO_FEW,
+    BUS_NAME_HAS_DOT,
+    BUS_NAME_TAKEN,
+    BUS_LINE_RENAME,
+    BUS_LINE_MOVED,
+    BUS_LINE_IN_BUS,
+    BUS_PICK_VALUE_LANE,
 ];
+
+/// A refusal of the rule of names of buses, with the code of its reason.
+#[must_use]
+pub fn bus_refused(code: &'static str, detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, code, detail)
+}
+
+/// A line of a bus was to be moved alone.
+#[must_use]
+pub fn bus_line_moved(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::InvalidInput, BUS_LINE_MOVED, detail)
+}
 
 /// The name is already the name or the default label of another channel.
 #[must_use]
@@ -117,6 +169,12 @@ pub fn virtual_lanes_invalid(detail: impl Into<String>) -> Error {
     Error::new(ErrorKind::Corrupt, VIRTUAL_LANES_INVALID, detail)
 }
 
+/// The `BUSS` section of an opened file is invalid.
+#[must_use]
+pub fn buses_invalid(detail: impl Into<String>) -> Error {
+    Error::new(ErrorKind::Corrupt, BUSES_INVALID, detail)
+}
+
 /// The frame plan could not be built.
 #[must_use]
 pub fn render_failed(detail: impl Into<String>) -> Error {
@@ -142,11 +200,12 @@ mod tests {
     #[test]
     fn codes_are_stable_and_unique() {
         let mut codes = ALL_CODES.to_vec();
-        // The host's own codes, and the rules of channel names (contracts/host-api-4.0.md).
+        // The host's own codes, the rules of channel names (contracts/host-api-4.0.md) and the
+        // refusals of buses (contracts/host-api-5.0.md).
         assert!(
-            codes
-                .iter()
-                .all(|c| c.starts_with("host.") || c.starts_with("channel."))
+            codes.iter().all(|c| c.starts_with("host.")
+                || c.starts_with("channel.")
+                || c.starts_with("bus."))
         );
         codes.sort_unstable();
         codes.dedup();

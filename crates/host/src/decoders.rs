@@ -585,6 +585,42 @@ pub(crate) fn shown_channels(state: &State) -> Vec<u8> {
         .collect()
 }
 
+/// The shown lanes and their order (`Shell::grouped_layout`).
+pub(crate) struct GroupedLayout {
+    /// The shown channels, in order (`LaneSlot::Channel(n)` is `channels[n]`).
+    pub(crate) channels: Vec<u8>,
+    /// The shown decoder instances (`LaneSlot::Decoder(n)`).
+    pub(crate) decoders: Vec<u32>,
+    /// The positions in `Presentation::virtual_lanes` of the shown virtual lanes
+    /// (`LaneSlot::Virtual(n)`).
+    pub(crate) virtuals: Vec<usize>,
+    /// Every shown lane, lines of buses included, from top to bottom.
+    pub(crate) flat: Vec<crate::plan::LaneSlot>,
+    /// The order `FramePlan::order()` lists: grouped by bus.
+    pub(crate) grouped: Vec<crate::plan::LaneSlot>,
+}
+
+impl GroupedLayout {
+    /// The channel a lane shows; `None` for a decoder lane or a bus header.
+    pub(crate) fn channel_of(
+        &self,
+        state: &State,
+        slot: crate::plan::LaneSlot,
+    ) -> Option<ChannelRef> {
+        match slot {
+            crate::plan::LaneSlot::Channel(n) => {
+                self.channels.get(n).map(|c| ChannelRef::Physical(*c))
+            }
+            crate::plan::LaneSlot::Virtual(n) => self
+                .virtuals
+                .get(n)
+                .and_then(|at| state.presentation.virtual_lanes.get(*at))
+                .map(|lane| lane.channel),
+            crate::plan::LaneSlot::Decoder(_) | crate::plan::LaneSlot::Bus(_) => None,
+        }
+    }
+}
+
 /// The positions in `Presentation::virtual_lanes` of the virtual lanes that are shown: visible, and
 /// of an instance that exists. `FramePlan::virtual_lanes` holds them in this order.
 pub(crate) fn shown_virtual_lanes(state: &State) -> Vec<usize> {
@@ -629,7 +665,7 @@ fn pin_lanes(
                     lane.slot = place;
                 }
             }
-            crate::plan::LaneSlot::Channel(_) => {}
+            crate::plan::LaneSlot::Channel(_) | crate::plan::LaneSlot::Bus(_) => {}
         }
     }
 }
@@ -1024,9 +1060,27 @@ impl Shell {
             self.decoders.channels.remove(gone);
         }
         state.decoders.instances.retain(|i| !doomed.contains(&i.id));
+        // The buses that lose lines with them, by the names they show, for one notice.
+        let buses_before: Vec<(u32, usize, String)> = state
+            .presentation
+            .buses
+            .iter()
+            .zip(self.bus_names(state))
+            .map(|(b, name)| (b.id, b.lines.len(), name))
+            .collect();
         for gone in &doomed {
             state.presentation.forget_decoder(*gone);
         }
+        let touched: Vec<String> = buses_before
+            .into_iter()
+            .filter(|(bus, lines, _)| {
+                state
+                    .presentation
+                    .bus(*bus)
+                    .is_none_or(|b| b.lines.len() != *lines)
+            })
+            .map(|(_, _, name)| name)
+            .collect();
         if state
             .decoders
             .selection
@@ -1066,6 +1120,17 @@ impl Shell {
                 view.fault = Some(la_decoders::error::SOURCE_REMOVED);
                 view.incomplete = true;
             }
+        }
+        if !touched.is_empty() {
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-buses-decoder-removed",
+                    text: Some(touched.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
         }
         if !sources.is_empty() {
             sources.sort_unstable();
@@ -1614,26 +1679,76 @@ impl Shell {
             .collect()
     }
 
-    /// Moves a lane among the shown lanes (`Command::MoveLane`).
+    /// Moves a lane among the shown lanes (`Command::MoveLane`), as `FramePlan::order()` lists
+    /// them: a bus header moves the bus with its lines, and a line of a bus is not moved alone.
     pub(crate) fn move_lane(
         &mut self,
         state: &mut State,
         from: usize,
         to: usize,
     ) -> Result<Executed, Reject> {
-        let (channels, decoders, virtuals, mut order) = self.lane_layout(state);
-        if from == to || from >= order.len() || to >= order.len() {
+        let layout = self.grouped_layout(state);
+        let mut grouped = layout.grouped.clone();
+        if from == to || from >= grouped.len() || to >= grouped.len() {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
-        let moved = order.remove(from);
-        order.insert(to, moved);
+        let buses = &state.presentation.buses;
+        let channel_of = |slot| layout.channel_of(state, slot);
+        let bus_of_slot = |slot| channel_of(slot).and_then(|c| state.presentation.bus_of(c));
+        let moved = grouped
+            .get(from)
+            .copied()
+            .ok_or(Reject::Ignored(crate::error::INVALID_COMMAND))?;
+        let length = match moved {
+            crate::plan::LaneSlot::Bus(n) => {
+                let id = buses.get(n).map(|b| b.id);
+                // The header and the line lanes listed under it.
+                1_usize.saturating_add(
+                    grouped
+                        .iter()
+                        .skip(from.saturating_add(1))
+                        .take_while(|s| id.is_some() && bus_of_slot(**s) == id)
+                        .count(),
+                )
+            }
+            other => {
+                if let Some(id) = bus_of_slot(other) {
+                    return Err(Reject::Failed(crate::error::bus_line_moved(format!(
+                        "lane {from} is a line of bus {id}"
+                    ))));
+                }
+                1
+            }
+        };
+        let block: Vec<crate::plan::LaneSlot> = grouped
+            .drain(from..from.saturating_add(length).min(grouped.len()))
+            .collect();
+        let at = to.min(grouped.len());
+        grouped.splice(at..at, block);
+        let order = crate::buses::ungroup_lanes(&grouped, &layout.flat, channel_of, buses);
+        self.apply_lane_order(state, &layout, &order);
+        mark_dirty(state);
+        Ok(Executed::Changed(Changes::PRESENTATION))
+    }
+
+    /// Writes an order of all the shown lanes (lines of buses included) back to the presentation:
+    /// the order of the channels and the places of the decoder and virtual lanes.
+    pub(crate) fn apply_lane_order(
+        &self,
+        state: &mut State,
+        layout: &GroupedLayout,
+        order: &[crate::plan::LaneSlot],
+    ) {
+        let (channels, decoders, virtuals) = (&layout.channels, &layout.decoders, &layout.virtuals);
         // The shown channels take the places of the shown channels in the order of all of them (a
         // hidden channel stays where it is), in their new relative order.
         let new_channels: Vec<u8> = order
             .iter()
             .filter_map(|slot| match slot {
                 crate::plan::LaneSlot::Channel(n) => channels.get(*n).copied(),
-                crate::plan::LaneSlot::Decoder(_) | crate::plan::LaneSlot::Virtual(_) => None,
+                crate::plan::LaneSlot::Decoder(_)
+                | crate::plan::LaneSlot::Virtual(_)
+                | crate::plan::LaneSlot::Bus(_) => None,
             })
             .collect();
         let styles = &mut state.presentation.channels;
@@ -1652,9 +1767,30 @@ impl Shell {
                 *place = style;
             }
         }
-        pin_lanes(state, &order, &decoders, &virtuals);
-        mark_dirty(state);
-        Ok(Executed::Changed(Changes::PRESENTATION))
+        pin_lanes(state, order, decoders, virtuals);
+    }
+
+    /// The shown lanes as [`Shell::lane_layout`] gives them, with their order grouped by bus as
+    /// `FramePlan::order()` lists it.
+    pub(crate) fn grouped_layout(&self, state: &State) -> GroupedLayout {
+        let (channels, decoders, virtuals, flat) = self.lane_layout(state);
+        let mut layout = GroupedLayout {
+            channels,
+            decoders,
+            virtuals,
+            grouped: Vec::new(),
+            flat,
+        };
+        layout.grouped = if state.presentation.buses.is_empty() {
+            layout.flat.clone()
+        } else {
+            crate::buses::group_lanes(
+                layout.flat.clone(),
+                |slot| layout.channel_of(state, slot),
+                &state.presentation.buses,
+            )
+        };
+        layout
     }
 
     /// `Command::BeginChannelPick`.
@@ -1692,6 +1828,9 @@ impl Shell {
             state.pick = crate::state::PickState::None;
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
+        if let crate::plan::LaneSlot::Bus(n) = slot {
+            return self.pick_bus(state, instance, &role, n);
+        }
         let (channels, _, virtuals, order) = self.lane_layout(state);
         if !order.contains(&slot) {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
@@ -1708,6 +1847,8 @@ impl Shell {
                 ));
                 return Ok(Self::refuse(state, &error));
             }
+            // Handled above.
+            crate::plan::LaneSlot::Bus(_) => None,
         };
         let Some(channel) = channel else {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
@@ -1723,6 +1864,42 @@ impl Shell {
             state.pick = crate::state::PickState::None;
         }
         Ok(executed)
+    }
+
+    /// `Command::PickLane` on the lane of bus `n` (research R10): the first line of a bus role takes
+    /// the whole bus, as `AssignBus`; another role cannot take a bus shown as a value
+    /// (`bus.pick_value_lane`), and the header of a bus shown as lines is no channel.
+    fn pick_bus(
+        &mut self,
+        state: &mut State,
+        instance: u32,
+        role: &str,
+        n: usize,
+    ) -> Result<Executed, Reject> {
+        let Some(bus) = state.presentation.buses.get(n).cloned() else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let prefix = state
+            .decoders
+            .instance(instance)
+            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
+            .and_then(|d| d.buses.iter().find(|b| b.line_role(0) == role))
+            .map(|b| b.prefix);
+        if let Some(prefix) = prefix {
+            let executed = self.assign_bus(state, instance, prefix, bus.id)?;
+            if state.decoders.refusal.is_none() {
+                state.pick = crate::state::PickState::None;
+            }
+            return Ok(executed);
+        }
+        if bus.mode.shows_value() {
+            let error = crate::error::bus_refused(
+                crate::error::BUS_PICK_VALUE_LANE,
+                format!("channels.{role}: a bus shown as a value is not one channel"),
+            );
+            return Ok(Self::refuse(state, &error));
+        }
+        Err(Reject::Ignored(crate::error::INVALID_COMMAND))
     }
 
     /// The shown lanes: the shown channels, the shown decoder instances (stack order), the shown
@@ -1769,6 +1946,14 @@ impl Shell {
             instance: id,
             channel,
         };
+        // A line of a bus stays shown: the bus is ungrouped first (`specs/028-channel-buses`).
+        if !shown && state.presentation.bus_of(reference).is_some() {
+            let error = crate::error::bus_refused(
+                crate::error::BUS_LINE_IN_BUS,
+                format!("virtual channel {channel} of instance {id} is a line of a bus"),
+            );
+            return Ok(Self::refuse(state, &error));
+        }
         let lanes = &mut state.presentation.virtual_lanes;
         let existing = lanes.iter().position(|l| l.channel == reference);
         if !shown {
@@ -1841,7 +2026,7 @@ impl Shell {
                         matches!(l.channel, ChannelRef::Virtual { instance, channel: c }
                             if instance == id && c < channel)
                     }),
-                crate::plan::LaneSlot::Channel(_) => false,
+                crate::plan::LaneSlot::Channel(_) | crate::plan::LaneSlot::Bus(_) => false,
             };
             // After the instance's lane and its lower channels; at the end when its lane is not shown.
             let at = order

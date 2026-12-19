@@ -41,6 +41,9 @@ pub struct Row {
     pub note: Option<String>,
     /// Drawn dimmed: another role of the same instance reads it.
     pub dimmed: bool,
+    /// A bus that fills the whole bus role (`specs/028-channel-buses`): the prefix of the role and
+    /// the bus. Only the first line of a bus role lists buses.
+    pub bus: Option<(String, u32)>,
 }
 
 /// The texts of a picker in the current language.
@@ -163,7 +166,11 @@ pub fn view(picker: Picker<'_>) -> Element<'_, Message> {
                 list.push(container(text(row.group.clone()).size(11).style(dim)).padding([4, 4]));
         }
         group = Some(row.group.as_str());
-        let selected = row.channel == current;
+        let selected = row.bus.is_none() && row.channel == current;
+        let choose = match &row.bus {
+            Some((prefix, bus)) => Message::PickerChooseBus(instance, prefix.clone(), *bus),
+            None => Message::PickerChoose(instance, role.to_owned(), row.channel),
+        };
         list = list.push(
             button(label(row))
                 .width(Fill)
@@ -173,11 +180,7 @@ pub fn view(picker: Picker<'_>) -> Element<'_, Message> {
                 } else {
                     button::text
                 })
-                .on_press(Message::PickerChoose(
-                    instance,
-                    role.to_owned(),
-                    row.channel,
-                )),
+                .on_press(choose),
         );
     }
     if !any {
@@ -236,6 +239,7 @@ mod tests {
             colour: None,
             note: None,
             dimmed: false,
+            bus: None,
         }
     }
 

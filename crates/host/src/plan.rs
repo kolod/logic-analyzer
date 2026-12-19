@@ -323,6 +323,93 @@ pub enum LaneSlot {
     Decoder(usize),
     /// `FramePlan::virtual_lanes[n]`.
     Virtual(usize),
+    /// `FramePlan::buses[n]`: the header of a bus shown as lines, or its value lane.
+    Bus(usize),
+}
+
+/// A line of a bus that is shown: its bit and its channel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BusLinePlan {
+    /// Its bit in the value.
+    pub bit: u8,
+    /// Its channel, whose lane is in the plan.
+    pub channel: ChannelRef,
+}
+
+/// A run of pixel columns of a bus shown as a value. Columns are counted from the left of the
+/// signal area.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum BusSegment {
+    /// The bus holds `value` over the columns `from..to`, with no change.
+    Value {
+        /// First column.
+        from: u32,
+        /// One past the last column.
+        to: u32,
+        /// The value: bit k is the level of the line of bit k, 0 for a missing line.
+        value: u32,
+    },
+    /// One change of the bus inside `column` (lines that change in the same sample make one).
+    Change {
+        /// The column holding the change.
+        column: u32,
+        /// Position of the change in pixels from the left of the signal area.
+        x: f64,
+    },
+    /// More than one change inside `column`.
+    Dense {
+        /// The column.
+        column: u32,
+        /// Number of transitions of the lines in the column (saturating).
+        count: u32,
+    },
+    /// A line that is shown is not known over `from..to` (not decoded yet, a not-known range, a gap
+    /// of the capture): drawn as not known, never as a value.
+    Unknown {
+        /// First column.
+        from: u32,
+        /// One past the last column.
+        to: u32,
+    },
+    /// Columns at or past the end of the capture.
+    Beyond {
+        /// First column.
+        from: u32,
+        /// One past the last column.
+        to: u32,
+    },
+}
+
+/// A bus: its header, or its value lane (data-model.md).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BusPlan {
+    /// Its id in the capture.
+    pub id: u32,
+    /// The name to show (its default name when the user gave none).
+    pub name: String,
+    /// Its lines in short form (`D[7:0]`).
+    pub short: String,
+    /// The identifiers of its missing lines (no channel has their number, or the channel is not
+    /// recorded), in bit order.
+    pub missing: Vec<String>,
+    /// Its lines that are shown, in bit order.
+    pub lines: Vec<BusLinePlan>,
+    /// How it is shown.
+    pub mode: crate::buses::BusMode,
+    /// Shown as lines: only the header is shown.
+    pub folded: bool,
+    /// Its colour (bit 0's when the user gave none).
+    pub colour: Colour,
+    /// The height of its lane in logical pixels (0: automatic).
+    pub height: u16,
+    /// The bits it spans (the value has `width.div_ceil(4)` hexadecimal digits).
+    pub width: u8,
+    /// A real edge of a line lies before the window.
+    pub edge_before: bool,
+    /// A real edge of a line lies after the window.
+    pub edge_after: bool,
+    /// Shown as a value: contiguous, sorted segments that cover every column. Empty as lines.
+    pub segments: Vec<BusSegment>,
 }
 
 /// The order of the shown lanes: the channels in their order, with the lanes that have a place of
@@ -464,6 +551,8 @@ pub struct FramePlan {
     pub overlays: Vec<OverlayPlan>,
     /// One plan per shown virtual lane (filled in by the shell).
     pub virtual_lanes: Vec<VirtualLanePlan>,
+    /// One plan per bus with a line shown (filled in by the shell).
+    pub buses: Vec<BusPlan>,
     /// Whether a role waits for a lane to be clicked (pick mode): the view shows a crosshair and
     /// highlights the lane under the pointer (filled in by the shell).
     pub picking: bool,
@@ -472,12 +561,30 @@ pub struct FramePlan {
 }
 
 impl FramePlan {
-    /// The shown lanes from top to bottom.
+    /// The shown lanes from top to bottom, with each bus at the place of its bit 0 (research R3).
     #[must_use]
     pub fn order(&self) -> Vec<LaneSlot> {
         let slots: Vec<Option<u16>> = self.lanes.iter().map(|l| l.slot).collect();
         let virtual_slots: Vec<u16> = self.virtual_lanes.iter().map(|l| l.slot).collect();
-        lane_order(self.channels.len(), &slots, &virtual_slots)
+        let order = lane_order(self.channels.len(), &slots, &virtual_slots);
+        if self.buses.is_empty() {
+            return order;
+        }
+        crate::buses::group_lanes(order, |slot| self.lane_channel(slot), &self.buses)
+    }
+
+    /// The channel a lane shows: a channel of the capture or a virtual channel; `None` for a
+    /// decoder lane or a bus.
+    #[must_use]
+    pub fn lane_channel(&self, slot: LaneSlot) -> Option<ChannelRef> {
+        match slot {
+            LaneSlot::Channel(n) => self
+                .channels
+                .get(n)
+                .map(|c| ChannelRef::Physical(c.channel)),
+            LaneSlot::Virtual(n) => self.virtual_lanes.get(n).map(|l| l.channel),
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => None,
+        }
     }
 
     fn blank(state: FrameState, window: &ViewWindow, pixels: u32) -> Self {
@@ -493,6 +600,7 @@ impl FramePlan {
             lanes: Vec::new(),
             overlays: Vec::new(),
             virtual_lanes: Vec::new(),
+            buses: Vec::new(),
             picking: false,
             stats: PlanStats::default(),
         }
@@ -562,6 +670,7 @@ fn build_inner(
         pixels,
         sample_rate_hz,
         capture_length: length,
+        buses: Vec::new(),
         channels: Vec::with_capacity(channels.len()),
         axis,
         markers: Vec::new(),

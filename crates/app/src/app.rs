@@ -42,6 +42,8 @@ pub enum Message {
     /// The user clicked the name of a channel or of a virtual channel (the channel and the top of
     /// its lane in the view): the in-place editor opens over it.
     EditChannelName(ChannelRef, f32),
+    /// The name of a bus is to be edited in place (the bus and the top of its lane).
+    EditBusName(u32, f32),
     /// A lane was dragged from the lane `from` to the lane `to` of the signal view (positions in
     /// the list of the lanes that are shown).
     MoveLane {
@@ -64,6 +66,10 @@ pub enum Message {
     MenuClosed,
     /// A right click on a tab: its menu opens (or closes when open).
     TabMenu(u32),
+    /// A right click on the legend of a lane, at this place of the signal area: its menu opens.
+    LaneMenu(la_host::plan::LaneSlot, iced::Point),
+    /// An entry of the open lane menu was chosen.
+    LaneMenuChoose(usize),
     /// The pointer came over the row of tabs (`true`) or left it.
     TabRowHover(bool),
     /// The pointer moved, to this place of the window, while over the row of tabs.
@@ -201,6 +207,8 @@ pub enum Message {
     PickerSubmit,
     /// A row of a picker was chosen: the channel (or none) of the role of the instance.
     PickerChoose(u32, String, Option<ChannelRef>),
+    /// A bus was chosen in a picker: the bus role (instance and prefix) takes the whole bus.
+    PickerChooseBus(u32, String, u32),
     /// A choice option of a decoder instance was changed.
     DecoderOptionPicked(u32, String, Choice<String>),
     /// The number of a number option of a decoder instance changed (typed, or stepped): it is kept as a draft
@@ -577,6 +585,8 @@ pub struct App {
     placement_preview: Option<la_host::markers::Resolved>,
     /// The marker whose actions are open in the Markers view.
     marker_menu: Option<u32>,
+    /// The open menu of a lane (spec 028).
+    lane_menu: Option<crate::lane_menu::Menu>,
     /// The comments of the markers as their text fields hold them.
     marker_comments: std::collections::BTreeMap<u32, String>,
     /// The single marker a pair is being made from, until the other half is pressed.
@@ -607,10 +617,19 @@ pub struct App {
     editing: Option<ChannelEdit>,
 }
 
-/// The in-place editor of a channel name.
+/// What the in-place editor renames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NameOf {
+    /// A channel, physical or virtual.
+    Channel(ChannelRef),
+    /// A bus, by id.
+    Bus(u32),
+}
+
+/// The in-place editor of a channel or bus name.
 #[derive(Debug, Clone)]
 struct ChannelEdit {
-    channel: ChannelRef,
+    channel: NameOf,
     /// The top of the lane in the signal view, in logical pixels.
     top: f32,
     text: String,
@@ -818,6 +837,7 @@ impl App {
             chain_shift_texts: std::collections::BTreeMap::new(),
             placement_preview: None,
             marker_menu: None,
+            lane_menu: None,
             marker_comments: std::collections::BTreeMap::new(),
             marker_joining: None,
             dwell: crate::dwell::Dwell::default(),
@@ -1520,6 +1540,42 @@ impl App {
                 }));
                 Task::batch([front, follow, drafts])
             }
+            // The open lane menu takes the arrow keys, Enter and Escape.
+            Message::Key(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                ..
+            }) if self.lane_menu.is_some()
+                && matches!(
+                    named,
+                    keyboard::key::Named::Escape
+                        | keyboard::key::Named::ArrowDown
+                        | keyboard::key::Named::ArrowUp
+                        | keyboard::key::Named::Enter
+                ) =>
+            {
+                match named {
+                    keyboard::key::Named::ArrowDown | keyboard::key::Named::ArrowUp => {
+                        if let Some(menu) = &mut self.lane_menu {
+                            menu.step(named == keyboard::key::Named::ArrowDown);
+                        }
+                        Task::none()
+                    }
+                    keyboard::key::Named::Enter => {
+                        match self
+                            .lane_menu
+                            .as_ref()
+                            .and_then(crate::lane_menu::Menu::focused)
+                        {
+                            Some(at) => self.update(Message::LaneMenuChoose(at)),
+                            None => Task::none(),
+                        }
+                    }
+                    _ => {
+                        self.lane_menu = None;
+                        Task::none()
+                    }
+                }
+            }
             Message::Key(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
@@ -1551,6 +1607,15 @@ impl App {
                 self.settings_open = false;
                 self.about_open = false;
                 Task::none()
+            }
+            // Escape empties the selection of lanes when nothing is being placed.
+            Message::Key(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Escape),
+                ..
+            }) if !self.shell.state().lane_selection.lanes.is_empty()
+                && self.shell.state().placement.is_none() =>
+            {
+                self.run(Command::ClearLaneSelection)
             }
             Message::Key(keyboard::Event::KeyPressed {
                 key,
@@ -1612,7 +1677,28 @@ impl App {
                 }
                 .unwrap_or_default();
                 self.editing = Some(ChannelEdit {
-                    channel,
+                    channel: NameOf::Channel(channel),
+                    top,
+                    text: original.clone(),
+                    original,
+                });
+                Task::batch([
+                    iced::widget::operation::focus(NAME_EDITOR),
+                    iced::widget::operation::select_all(NAME_EDITOR),
+                ])
+            }
+            Message::EditBusName(bus, top) => {
+                let Some(original) = self
+                    .shell
+                    .state()
+                    .presentation
+                    .bus(bus)
+                    .map(|b| b.name.clone())
+                else {
+                    return Task::none();
+                };
+                self.editing = Some(ChannelEdit {
+                    channel: NameOf::Bus(bus),
                     top,
                     text: original.clone(),
                     original,
@@ -1632,11 +1718,17 @@ impl App {
             }
             Message::ChannelNameAccept => match self.editing.take() {
                 Some(edit) if edit.text != edit.original => match edit.channel {
-                    ChannelRef::Physical(channel) => self.run(Command::RenameChannel {
-                        channel,
+                    NameOf::Bus(bus) => self.run(Command::RenameBus {
+                        bus,
                         name: edit.text,
                     }),
-                    channel => self.run(Command::EditVirtualLane {
+                    NameOf::Channel(ChannelRef::Physical(channel)) => {
+                        self.run(Command::RenameChannel {
+                            channel,
+                            name: edit.text,
+                        })
+                    }
+                    NameOf::Channel(channel) => self.run(Command::EditVirtualLane {
                         channel,
                         edit: la_host::presentation::LaneEdit::Rename(edit.text),
                     }),
@@ -1866,6 +1958,7 @@ impl App {
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 // The pick button of a picker closes the list: the lane is picked in the view.
                 if matches!(command, Command::BeginChannelPick { .. }) {
                     self.picker = None;
@@ -1951,10 +2044,15 @@ impl App {
                 };
                 let rows = self.picker_rows(id, &role);
                 match crate::channel_picker::first_match(&rows, &self.picker_filter) {
-                    Some(row) => {
-                        let channel = row.channel;
-                        self.update(Message::PickerChoose(id, role, channel))
-                    }
+                    Some(row) => match row.bus.clone() {
+                        Some((prefix, bus)) => {
+                            self.update(Message::PickerChooseBus(id, prefix, bus))
+                        }
+                        None => {
+                            let channel = row.channel;
+                            self.update(Message::PickerChoose(id, role, channel))
+                        }
+                    },
                     None => Task::none(),
                 }
             }
@@ -1962,6 +2060,11 @@ impl App {
                 self.picker = None;
                 self.picker_filter.clear();
                 self.run(Command::SetDecoderChannel { id, role, channel })
+            }
+            Message::PickerChooseBus(id, prefix, bus) => {
+                self.picker = None;
+                self.picker_filter.clear();
+                self.run(Command::AssignBus { id, prefix, bus })
             }
             Message::DecoderOptionPicked(id, option, choice) => {
                 self.run(Command::SetDecoderOption {
@@ -2025,6 +2128,7 @@ impl App {
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 self.open_menu = if self.open_menu == Some(index) {
                     None
                 } else {
@@ -2036,9 +2140,49 @@ impl App {
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = None;
+                self.lane_menu = None;
                 Task::none()
             }
+            Message::LaneMenu(slot, at) => {
+                self.open_menu = None;
+                self.open_submenu = None;
+                self.tab_menu = None;
+                let entries = self.shell.lane_menu(slot);
+                self.lane_menu = (!entries.is_empty()).then_some(crate::lane_menu::Menu {
+                    slot,
+                    at,
+                    entries,
+                    focus: None,
+                });
+                Task::none()
+            }
+            Message::LaneMenuChoose(at) => {
+                let Some(menu) = self.lane_menu.take() else {
+                    return Task::none();
+                };
+                match menu.entries.get(at).filter(|e| e.enabled) {
+                    // The rename of a bus opens the editor over its header.
+                    Some(entry) if entry.action == la_host::buses::LaneAction::RenameBus => {
+                        match menu.slot {
+                            la_host::plan::LaneSlot::Bus(n) => match self.plan.buses.get(n) {
+                                Some(bus) => self.update(Message::EditBusName(
+                                    bus.id,
+                                    (menu.at.y - 10.0).max(0.0),
+                                )),
+                                None => Task::none(),
+                            },
+                            _ => Task::none(),
+                        }
+                    }
+                    Some(entry) => match self.lane_menu_command(menu.slot, entry.action) {
+                        Some(command) => self.run(command),
+                        None => Task::none(),
+                    },
+                    None => Task::none(),
+                }
+            }
             Message::TabMenu(tab) => {
+                self.lane_menu = None;
                 self.open_menu = None;
                 self.open_submenu = None;
                 self.tab_menu = match self.tab_menu {
@@ -2323,6 +2467,41 @@ impl App {
         let width = self.window_rect[2];
         #[allow(clippy::cast_precision_loss)]
         (width > 0).then(|| width as f32 / self.scale_factor().max(0.1))
+    }
+
+    /// The command an action of the lane menu of `slot` sends; `None` for the rename of a bus,
+    /// which is edited in its header (user story 3), or a lane that is gone.
+    fn lane_menu_command(
+        &self,
+        slot: la_host::plan::LaneSlot,
+        action: la_host::buses::LaneAction,
+    ) -> Option<Command> {
+        use la_host::buses::{BusMode, LaneAction};
+        let bus = || match slot {
+            la_host::plan::LaneSlot::Bus(n) => self.plan.buses.get(n).map(|b| b.id),
+            _ => None,
+        };
+        Some(match action {
+            LaneAction::MakeBus(from) => Command::MakeBus { from },
+            LaneAction::ShowAsValue => Command::SetBusMode {
+                bus: bus()?,
+                mode: BusMode::Hex,
+            },
+            LaneAction::ShowAsLines => Command::SetBusMode {
+                bus: bus()?,
+                mode: BusMode::Lines,
+            },
+            LaneAction::Fold => Command::FoldBus {
+                bus: bus()?,
+                folded: true,
+            },
+            LaneAction::Unfold => Command::FoldBus {
+                bus: bus()?,
+                folded: false,
+            },
+            LaneAction::Ungroup => Command::UngroupBus(bus()?),
+            LaneAction::RenameBus => return None,
+        })
     }
 
     /// The texts of the menu of a tab.
@@ -3522,8 +3701,34 @@ impl App {
     /// (FR-026), and a channel another role of the instance reads is dimmed, with that role.
     fn picker_rows(&self, id: u32, role: &str) -> Vec<crate::channel_picker::Row> {
         let variant = self.variant;
-        self.shell
-            .channel_choices(id, role)
+        let choices = self.shell.channel_choices(id, role);
+        // The buses come right after the physical channels (only for the first line of a bus).
+        let after_physical = choices
+            .iter()
+            .rposition(|c| c.group == la_host::channels::ChoiceGroup::Physical)
+            .map_or(choices.len(), |at| at.saturating_add(1));
+        let prefix = role
+            .trim_end_matches(|c: char| c.is_ascii_digit())
+            .to_owned();
+        let buses: Vec<crate::channel_picker::Row> = self
+            .shell
+            .bus_choices(id, role)
+            .into_iter()
+            .map(|choice| crate::channel_picker::Row {
+                channel: None,
+                group: self.t("channel-picker-group-buses"),
+                name: choice.name,
+                identifier: String::new(),
+                colour: Some(variant.channel(choice.colour)),
+                note: Some(self.shell.localizer().message(
+                    &Key::from_static("channel-picker-bus-lines"),
+                    &Args::new().uint("count", u64::from(choice.lines)),
+                )),
+                dimmed: false,
+                bus: Some((prefix.clone(), choice.bus)),
+            })
+            .collect();
+        let mut rows: Vec<crate::channel_picker::Row> = choices
             .into_iter()
             .map(|choice| {
                 let name = if choice.recorded {
@@ -3548,9 +3753,13 @@ impl App {
                     colour: choice.colour.map(|colour| variant.channel(colour)),
                     dimmed: note.is_some(),
                     note,
+                    bus: None,
                 }
             })
-            .collect()
+            .collect();
+        let at = after_physical.min(rows.len());
+        rows.splice(at..at, buses);
+        rows
     }
 
     /// Whether the role `role` of instance `id` is assigned a channel the capture did not record.
@@ -4033,6 +4242,7 @@ impl App {
             drag_end: self.shell.state().drag,
             joining: self.marker_joining,
             sample_marks: self.shell.state().settings.show_sample_marks,
+            selected: &self.shell.state().lane_selection.lanes,
         })
         .width(Fill)
         .height(Fill);
@@ -4040,11 +4250,19 @@ impl App {
         let signal: Element<'_, Message> = match &self.editing {
             Some(edit) => {
                 let placeholder = match edit.channel {
-                    ChannelRef::Physical(number) => self.shell.text(
+                    NameOf::Channel(ChannelRef::Physical(number)) => self.shell.text(
                         &Key::from_static("channel-default"),
                         &Args::new().uint("number", u64::from(number)),
                     ),
-                    channel => self.shell.channel_name(channel),
+                    NameOf::Channel(channel) => self.shell.channel_name(channel),
+                    // The default name of the bus, as the plan shows it while it has none.
+                    NameOf::Bus(id) => self
+                        .plan
+                        .buses
+                        .iter()
+                        .find(|b| b.id == id)
+                        .map(|b| b.name.clone())
+                        .unwrap_or_default(),
                 };
                 let editor = text_input(&placeholder, &edit.text)
                     .id(NAME_EDITOR)
@@ -4064,6 +4282,16 @@ impl App {
                 .into()
             }
             None => signal.into(),
+        };
+        // The menu of a lane sits over the signal area, at the place of the right click.
+        let signal = match &self.lane_menu {
+            Some(menu) => crate::lane_menu::over(
+                signal,
+                menu,
+                |action| self.t(crate::lane_menu::label_key(action)),
+                |reason| self.shell.content_text(reason),
+            ),
+            None => signal,
         };
 
         // The panel at the right runs from the menu bar down to the status line; the messages and
@@ -4481,6 +4709,7 @@ mod tests {
         la_host::markers::Pointer {
             x: ((sample.saturating_sub(start) as f64 + 0.5) * pixels / window_length as f64) as f32,
             lane: None,
+            bus: None,
         }
     }
 
@@ -4514,6 +4743,7 @@ mod tests {
                 la_host::plan::LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
                 la_host::plan::LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
                 la_host::plan::LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+                la_host::plan::LaneSlot::Bus(n) => format!("B{}", plan.buses[*n].id),
             })
             .collect()
     }
@@ -5314,7 +5544,7 @@ mod tests {
             let _ = app.update(Message::EditChannelName(ChannelRef::Physical(0), 40.0));
             assert_eq!(
                 app.editing.as_ref().map(|e| e.channel),
-                Some(ChannelRef::Physical(0))
+                Some(NameOf::Channel(ChannelRef::Physical(0)))
             );
             let mut ui = iced_test::Simulator::with_size(
                 crate::fonts::settings(),
@@ -6890,7 +7120,11 @@ mod tests {
             la_host::markers::Kind::Single,
         )));
         let t0 = Instant::now();
-        let pointer = la_host::markers::Pointer { x: 400.0, lane };
+        let pointer = la_host::markers::Pointer {
+            x: 400.0,
+            lane,
+            bus: None,
+        };
         let target = app
             .shell
             .crowded_zoom_target(pointer)
@@ -6943,7 +7177,7 @@ mod tests {
             la_host::markers::Kind::Single,
         )));
         let t0 = Instant::now();
-        let at = |x: f32| la_host::markers::Pointer { x, lane };
+        let at = |x: f32| la_host::markers::Pointer { x, lane, bus: None };
         let _ = app.update(Message::PlacementPointer(Some(at(400.0)), t0));
         // Moved by three pixels at 1.9 s: the two seconds start again.
         let _ = app.update(Message::PlacementPointer(
@@ -8425,5 +8659,277 @@ mod tests {
         );
         drop(app);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn key(named: keyboard::key::Named, code: keyboard::key::Code) -> Message {
+        let key = keyboard::Key::Named(named);
+        Message::Key(keyboard::Event::KeyPressed {
+            key: key.clone(),
+            modified_key: key,
+            physical_key: keyboard::key::Physical::Code(code),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::empty(),
+            text: None,
+            repeat: false,
+        })
+    }
+
+    /// What the view sends when the entry `label` of the open lane menu is clicked.
+    fn click_entry(app: &App, label: &str) -> Vec<Message> {
+        let mut ui = iced_test::Simulator::with_size(
+            crate::fonts::settings(),
+            iced::Size::new(1180.0, 720.0),
+            app.view(),
+        );
+        let _ = ui.click(label);
+        ui.into_messages().collect()
+    }
+
+    #[test]
+    fn the_lane_menu_makes_a_bus_and_shows_it_as_a_value_and_takes_the_keyboard() {
+        use la_host::plan::LaneSlot;
+        let _turn = render_turn();
+        let mut app = app_with_capture("lane-menu");
+        for channel in 0..4_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        // A right click on the legend of D3: the menu offers to make a bus.
+        let d3 = app
+            .plan
+            .order()
+            .into_iter()
+            .find(|s| matches!(s, LaneSlot::Channel(n) if app.plan.channels[*n].channel == 3))
+            .unwrap();
+        let _ = app.update(Message::LaneMenu(d3, iced::Point::new(40.0, 200.0)));
+        assert!(app.lane_menu.is_some());
+        // Choosing the entry sends the command (the simulator clicks the button, which sends
+        // `LaneMenuChoose`; the app turns it into the command).
+        let chosen = click_entry(&app, &app.t("lane-menu-make-bus"));
+        assert!(
+            chosen
+                .iter()
+                .any(|m| matches!(m, Message::LaneMenuChoose(0))),
+            "{chosen:?}"
+        );
+        let _ = app.update(Message::LaneMenuChoose(0));
+        assert!(app.lane_menu.is_none());
+        let bus = app.plan.buses.first().expect("a bus was made").clone();
+        assert_eq!(bus.name, "D");
+        assert_eq!(bus.short, "D[3:0]");
+        assert_eq!(app.plan.order().first(), Some(&LaneSlot::Bus(0)));
+        assert_eq!(app.plan.order().len(), 5);
+
+        // The menu of the bus: Show as a value leaves one lane, with values.
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let chosen = click_entry(&app, &app.t("lane-menu-show-value"));
+        assert!(
+            chosen
+                .iter()
+                .any(|m| matches!(m, Message::LaneMenuChoose(0))),
+            "{chosen:?}"
+        );
+        let _ = app.update(Message::LaneMenuChoose(0));
+        assert_eq!(app.plan.order(), [LaneSlot::Bus(0)]);
+        // Close enough that the lines change seldom: the bus shows values.
+        let _ = app.update(Message::Run(Command::ZoomToRange { start: 0, end: 200 }));
+        assert!(
+            app.plan.buses[0]
+                .segments
+                .iter()
+                .any(|s| matches!(s, la_host::plan::BusSegment::Value { .. }))
+        );
+
+        // The keyboard: down to the first entry (Show as lines), Enter chooses it; Escape closes.
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let _ = app.update(key(
+            keyboard::key::Named::ArrowDown,
+            keyboard::key::Code::ArrowDown,
+        ));
+        let _ = app.update(key(keyboard::key::Named::Enter, keyboard::key::Code::Enter));
+        assert!(app.lane_menu.is_none());
+        assert_eq!(app.plan.order().len(), 5);
+        let _ = app.update(Message::LaneMenu(
+            LaneSlot::Bus(0),
+            iced::Point::new(40.0, 40.0),
+        ));
+        let _ = app.update(key(
+            keyboard::key::Named::Escape,
+            keyboard::key::Code::Escape,
+        ));
+        assert!(app.lane_menu.is_none());
+        assert_eq!(app.plan.order().len(), 5);
+    }
+
+    #[test]
+    fn a_bus_is_made_from_the_lanes_selected_renamed_and_ungrouped_from_its_menu() {
+        use la_host::plan::LaneSlot;
+        let _turn = render_turn();
+        let mut app = app_with_capture("lane-selection");
+        for channel in 0..4_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        // D1 alone, then the range to D2.
+        for (lane, how) in [
+            (1, la_host::SelectLaneHow::Replace),
+            (2, la_host::SelectLaneHow::Range),
+        ] {
+            let _ = app.update(Message::Run(Command::SelectLane { lane, how }));
+        }
+        assert_eq!(app.shell.state().lane_selection.lanes.len(), 2);
+        // Escape empties the selection; select again.
+        let _ = app.update(key(
+            keyboard::key::Named::Escape,
+            keyboard::key::Code::Escape,
+        ));
+        assert!(app.shell.state().lane_selection.lanes.is_empty());
+        for (lane, how) in [
+            (1, la_host::SelectLaneHow::Replace),
+            (2, la_host::SelectLaneHow::Toggle),
+        ] {
+            let _ = app.update(Message::Run(Command::SelectLane { lane, how }));
+        }
+        // The menu of a selected lane makes the bus of the selection.
+        let d1 = app.plan.order()[1];
+        let _ = app.update(Message::LaneMenu(d1, iced::Point::new(40.0, 120.0)));
+        let chosen = click_entry(&app, &app.t("lane-menu-make-bus"));
+        assert!(
+            chosen
+                .iter()
+                .any(|m| matches!(m, Message::LaneMenuChoose(0))),
+            "{chosen:?}"
+        );
+        let _ = app.update(Message::LaneMenuChoose(0));
+        let bus = app.plan.buses.first().expect("a bus was made").clone();
+        assert_eq!(bus.short, "D[2:1]");
+        assert_eq!(bus.lines.len(), 2);
+        assert!(app.shell.state().lane_selection.lanes.is_empty());
+
+        // Rename from the menu: the editor opens over the header, Enter renames.
+        let header = app
+            .plan
+            .order()
+            .into_iter()
+            .position(|s| s == LaneSlot::Bus(0))
+            .unwrap();
+        let slot = app.plan.order()[header];
+        let _ = app.update(Message::LaneMenu(slot, iced::Point::new(40.0, 60.0)));
+        let rename = app
+            .lane_menu
+            .as_ref()
+            .unwrap()
+            .entries
+            .iter()
+            .position(|e| e.action == la_host::buses::LaneAction::RenameBus)
+            .unwrap();
+        let _ = app.update(Message::LaneMenuChoose(rename));
+        assert!(app.editing.is_some());
+        let _ = app.update(Message::ChannelNameInput("Pair".into()));
+        let _ = app.update(Message::ChannelNameAccept);
+        assert_eq!(app.plan.buses[0].name, "Pair");
+
+        // Ungroup: four separate lanes again, in place.
+        let _ = app.update(Message::LaneMenu(slot, iced::Point::new(40.0, 60.0)));
+        let chosen = click_entry(&app, &app.t("lane-menu-ungroup"));
+        let Some(Message::LaneMenuChoose(at)) = chosen
+            .iter()
+            .find(|m| matches!(m, Message::LaneMenuChoose(_)))
+            .cloned()
+        else {
+            panic!("{chosen:?}");
+        };
+        let _ = app.update(Message::LaneMenuChoose(at));
+        assert!(app.plan.buses.is_empty());
+        let channels: Vec<u8> = app
+            .plan
+            .order()
+            .iter()
+            .filter_map(|s| match s {
+                LaneSlot::Channel(n) => Some(app.plan.channels[*n].channel),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(channels, [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_picker_of_the_first_line_of_a_bus_role_offers_the_buses() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("picker-buses");
+        for channel in 0..4_u8 {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            }));
+        }
+        let _ = app.update(Message::Run(Command::MakeBus {
+            from: la_host::BusFrom::Run(ChannelRef::Physical(0)),
+        }));
+        for (descriptor, create) in la_decoders::testing::fixtures() {
+            app.shell.register_decoder(descriptor, create).unwrap();
+        }
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::Run(Command::AddDecoder {
+            decoder: "test.bus_value".into(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let buses = app.t("channel-picker-group-buses");
+        // Line 0 lists the bus right after the physical channels; line 3 lists none.
+        let rows = app.picker_rows(id, "d0");
+        let at = rows
+            .iter()
+            .position(|r| r.bus.is_some())
+            .expect("a bus row");
+        assert_eq!(rows[at].group, buses);
+        assert_eq!(rows[at].name, "D");
+        assert!(
+            rows[..at]
+                .iter()
+                .any(|r| matches!(r.channel, Some(ChannelRef::Physical(_))))
+        );
+        assert!(
+            rows[at + 1..]
+                .iter()
+                .all(|r| !matches!(r.channel, Some(ChannelRef::Physical(_))))
+        );
+        assert!(app.picker_rows(id, "d3").iter().all(|r| r.bus.is_none()));
+
+        // Open, the group shows; a click on the bus fills the lines.
+        let _ = app.update(Message::PickerOpen(id, "d0".to_owned()));
+        let messages: Vec<Message> = {
+            let mut ui = picker_ui(&app);
+            assert!(ui.find(buses.as_str()).is_ok(), "the group is shown");
+            let _ = ui.click("D");
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::PickerChooseBus(i, p, _) if *i == id && p == "d")),
+            "{messages:?}"
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert!(app.picker.is_none());
+        let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+        for n in 0..4_u8 {
+            assert_eq!(
+                setup.channels.get(&format!("d{n}")),
+                Some(&ChannelRef::Physical(n))
+            );
+        }
+        assert!(!setup.channels.contains_key("d4"));
     }
 }

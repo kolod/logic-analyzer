@@ -172,7 +172,7 @@ fn notice_total(shell: &Shell) -> u64 {
         .notices
         .iter()
         .filter(
-            |n| matches!(&n.content, NoticeContent::Error { code } if code.starts_with("session.")),
+            |n| matches!(&n.content, NoticeContent::Error { code, .. } if code.starts_with("session.")),
         )
         .map(|n| u64::from(n.count))
         .sum()
@@ -527,6 +527,7 @@ fn random_pointer(rng: &mut Lcg, channel: u8) -> la_host::markers::Pointer {
         x: [-50.0, f32::NAN, 0.0, 400.0, 799.0, 5_000.0][rng.below(6) as usize]
             + rng.below(100) as f32,
         lane: [None, Some(la_decoders::ChannelRef::Physical(channel))][rng.below(2) as usize],
+        bus: None,
     }
 }
 
@@ -721,7 +722,7 @@ fn random_action(rng: &mut Lcg, files: &Files, shell: &Shell) -> Command {
             ][rng.below(4) as usize],
         ),
         55..=57 => Command::ScrollToEdge {
-            channel: la_decoders::ChannelRef::Physical(channel),
+            target: la_host::EdgeTarget::Channel(la_decoders::ChannelRef::Physical(channel)),
             direction: if rng.below(2) == 0 {
                 la_host::EdgeDirection::Next
             } else {

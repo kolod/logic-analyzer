@@ -123,6 +123,7 @@ error-host-settings_write = Your settings could not be saved and will be lost wh
 error-host-view_invalid = The saved view of this session (channel names, colours and markers) could not be restored, so the defaults are shown. The captured signals are not affected. Choose the names and colours again if you want them.
 error-host-layout_invalid = The saved heights of the signals in this session could not be restored, so the automatic heights are shown. The captured signals are not affected. Choose the heights again if you want them.
 error-host-virtual_lanes_invalid = The virtual channels shown as signals in this session could not be restored, so they are not shown. The captured signals and the decoders are not affected. Choose them again in the decoder's menu if you want them.
+error-host-buses_invalid = The buses of this session could not be restored, so the channels are shown one by one. The captured signals and the decoders are not affected. If you want them, select the lines and make the buses again.
 # The signal view could not be drawn.
 error-host-render_failed = The signals could not be drawn. The capture is not affected and can still be saved. Resize the window or change the zoom; if it keeps happening, report it with the log file.
 # A command failed unexpectedly (a contained panic or an impossible state).
@@ -203,4 +204,16 @@ error-host-tab_unload_failed = A tab could not be kept on disk, so it stays in m
 error-host-tabs_file_damaged = The tabs of the previous run could not be restored, so the program starts with an empty Capture tab. Files you saved yourself are not affected: Open them again from the File menu.
 error-channel-name_taken = That name is already used by another channel (names are compared ignoring case, and with the default labels of unnamed channels). Choose a different name.
 error-channel-name_has_dot = A channel name cannot contain a dot, because the dot separates a decoder from its channel in names such as pcf8574_1.P0. Choose a name without a dot.
+error-bus-repeat = Two lines of the bus have the same number. Choose lines with different numbers. Nothing was changed.
+error-bus-other_prefix = The names of the lines do not share one prefix. Choose lines whose names share a prefix, such as D0 to D7. Nothing was changed.
+error-bus-no_number = The name of a line does not end with a number. Choose lines named with a number, such as D0 to D7, or rename the channel. Nothing was changed.
+error-bus-in_bus = A channel is already a line of a bus. Choose other lines, or ungroup that bus first. Nothing was changed.
+error-bus-too_wide = The lines span more than 32 numbers. Choose lines that span at most 32 numbers. Nothing was changed.
+error-bus-too_few = A bus needs at least two lines with the same prefix. Select the lines to group, or rename the channels. Nothing was changed.
+error-bus-name_has_dot = A bus name cannot contain a dot. Choose a name without a dot.
+error-bus-name_taken = That name is already used by a channel or a bus (names are compared ignoring case). Choose a different name.
+error-bus-line_rename = That name would break the bus this channel is a line of. Ungroup the bus first, then rename the channel. Nothing was changed.
+error-bus-line_moved = A line of a bus moves with its bus. Drag the header of the bus instead, or ungroup the bus first. Nothing was changed.
+error-bus-line_in_bus = This channel is a line of a bus, so its lane stays shown. Ungroup the bus first, then hide the channel. Nothing was changed.
+error-bus-pick_value_lane = A bus shown as a value can only fill the first line of a bus of a decoder. Choose a single channel for this line, or show the bus as lines. Nothing was changed.
 error-decoder-pick_not_a_channel = That lane shows a decoder's results, not a channel, so nothing was assigned. Choose the lane of a channel instead, or press Escape to stop picking.

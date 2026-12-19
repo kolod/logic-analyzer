@@ -528,6 +528,9 @@ notice-decoders-newer = Diese Datei enthält Decoder einer neueren Version der A
 notice-layout-newer = Diese Datei enthält Signalhöhen, die von einer neueren Version der Anwendung gespeichert wurden. Sie bleiben unverändert erhalten und werden nicht angezeigt; die Aufnahme wird mit automatischen Höhen geöffnet.
 notice-virtual-lanes-newer = Die in dieser Datei gezeigten virtuellen Kanäle stammen aus einer neueren Version und werden nicht gezeigt. Sie bleiben unverändert in der Datei.
 notice-virtual-lanes-dropped = Gezeigte virtuelle Kanäle, deren Decoder oder Kanal in dieser Datei fehlt: { $text }. Sie werden nicht gezeigt.
+notice-buses-newer = Die Busse in dieser Datei stammen aus einer neueren Version und werden nicht gezeigt. Sie bleiben unverändert in der Datei.
+notice-buses-changed = Busse, die nicht wie gespeichert wiederhergestellt werden konnten: { $text }. Fehlende Leitungen wurden entfernt, und ein Bus, den die Kanalnamen nicht mehr bilden oder der weniger als zwei Leitungen hat, wurde aufgelöst.
+notice-buses-decoder-removed = Der entfernte Decoder hat seine Kanäle aus diesen Bussen genommen: { $text }. Ein Bus mit weniger als zwei Leitungen wurde aufgelöst.
 notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
 notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
 notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.
@@ -576,3 +579,28 @@ ann-pcf8574-read-long = gelesen 0x{ $value } · { $second }
 ann-pcf8574-read = L { $value }
 ann-pcf8574-nak-long = nicht bestätigt
 ann-pcf8574-nak = NAK
+# Das Kontextmenü einer Spur und die Kopfzeile eines Busses (Spezifikation 028).
+lane-menu-make-bus = Bus bilden
+lane-menu-show-value = Als Wert anzeigen
+lane-menu-show-lines = Als Leitungen anzeigen
+lane-menu-fold = Einklappen
+lane-menu-unfold = Ausklappen
+lane-menu-rename-bus = Umbenennen
+lane-menu-ungroup = Gruppierung aufheben
+bus-missing = { $count ->
+    [one] fehlende Leitung: { $text }
+   *[other] fehlende Leitungen: { $text }
+}
+# Die Ablehnungen der Namensregel von Bussen, mit dem Kanal (Spezifikation 028).
+refused-bus-repeat = Der Kanal { $text } hat dieselbe Nummer wie eine andere Leitung des Busses. Wählen Sie Leitungen mit verschiedenen Nummern. Es wurde nichts geändert.
+refused-bus-other-prefix = Der Name des Kanals { $text } beginnt nicht wie die Namen der anderen Leitungen. Wählen Sie Leitungen mit gemeinsamem Präfix, etwa D0 bis D7. Es wurde nichts geändert.
+refused-bus-no-number = Der Name des Kanals { $text } endet nicht mit einer Zahl. Wählen Sie Leitungen, deren Namen eine Nummer tragen, etwa D0 bis D7, oder benennen Sie den Kanal um. Es wurde nichts geändert.
+refused-bus-in-bus = Der Kanal { $text } ist bereits eine Leitung eines Busses. Wählen Sie andere Leitungen oder lösen Sie zuerst diesen Bus auf. Es wurde nichts geändert.
+refused-bus-too-wide = Die Leitungen bis zum Kanal { $text } umfassen mehr als 32 Nummern. Wählen Sie Leitungen, die höchstens 32 Nummern umfassen. Es wurde nichts geändert.
+refused-bus-too-few = Ein Bus braucht mindestens zwei Leitungen, und neben dem Kanal { $text } liegt keine Leitung mit demselben Präfix. Wählen Sie die Leitungen aus, die gruppiert werden sollen, oder benennen Sie die Kanäle um. Es wurde nichts geändert.
+channel-picker-group-buses = Busse
+channel-picker-bus-lines = { $count ->
+    [one] { FORMAT_NUMBER($count) } Leitung
+   *[other] { FORMAT_NUMBER($count) } Leitungen
+}
+notice-bus-lines-left-out = Der Bus hat mehr Leitungen, als der Decoder liest; diese wurden ausgelassen: { $text }.

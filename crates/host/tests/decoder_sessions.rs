@@ -161,7 +161,7 @@ fn codes(shell: &Shell) -> Vec<String> {
         .notices
         .iter()
         .map(|n| match &n.content {
-            NoticeContent::Error { code } => code.clone(),
+            NoticeContent::Error { code, .. } => code.clone(),
             NoticeContent::Info { key, .. } => (*key).to_owned(),
         })
         .collect()

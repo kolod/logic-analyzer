@@ -72,7 +72,8 @@ fn the_change_is_immediate_everywhere_and_flags_the_language() {
         assert_eq!(
             notice.content,
             NoticeContent::Error {
-                code: "session.damaged".into()
+                code: "session.damaged".into(),
+                text: None,
             }
         );
         let notice_text = shell.notice_text(&notice);

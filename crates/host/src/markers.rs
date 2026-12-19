@@ -605,6 +605,9 @@ pub struct Pointer {
     /// The channel whose band the pointer is in (a channel of the capture or a shown virtual
     /// channel); `None` over the ruler, the legend, empty space or a decoder lane.
     pub lane: Option<la_decoders::ChannelRef>,
+    /// The bus whose lane the pointer is in (spec 028, FR-019): it snaps to the changes of the
+    /// bus's lines. `None` elsewhere.
+    pub bus: Option<u32>,
 }
 
 /// A transition a marker snaps to.

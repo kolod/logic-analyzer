@@ -346,13 +346,75 @@ pub enum Command {
     /// `Some(Discard)`: the question is not asked again and the answer is applied) or goes back to
     /// asking (`None`). `Cancel` cannot be remembered and is ignored. Saved in the settings.
     SetUnsavedChoice(Option<Decision>),
-    /// Scrolls to the next edge of a channel beyond the visible window, a quarter of the view from
-    /// the side it came from; the zoom does not change.
+    /// Scrolls to the next edge of a channel, or the next change of a bus, beyond the visible
+    /// window, a quarter of the view from the side it came from; the zoom does not change.
     ScrollToEdge {
-        /// The channel: of the capture, or a shown virtual channel.
-        channel: la_decoders::ChannelRef,
+        /// The channel (of the capture, or a shown virtual channel) or the bus.
+        target: EdgeTarget,
         /// The side to look on.
         direction: crate::state::EdgeDirection,
+    },
+    /// Makes a bus of channels named alike (`specs/028-channel-buses`), shown as its lines,
+    /// unfolded, in the colour of its bit 0; its lines move together after its bit 0, and the
+    /// lane selection is cleared. Refused with the reason of the rule of names and the channel it
+    /// failed on.
+    MakeBus {
+        /// The channels it is made of.
+        from: BusFrom,
+    },
+    /// Removes a bus; its lines stay where they are, as separate lanes. An unknown id is ignored.
+    UngroupBus(u32),
+    /// Renames a bus (sanitized; empty gives the default name back). Refused for a name with a
+    /// dot, or one a channel or another bus has.
+    RenameBus {
+        /// The bus.
+        bus: u32,
+        /// The new name.
+        name: String,
+    },
+    /// Shows a bus as its lines or as one lane with its value.
+    SetBusMode {
+        /// The bus.
+        bus: u32,
+        /// How it is shown.
+        mode: crate::buses::BusMode,
+    },
+    /// Folds or unfolds the lines of a bus shown as lines.
+    FoldBus {
+        /// The bus.
+        bus: u32,
+        /// Only its header is shown.
+        folded: bool,
+    },
+    /// Recolours a bus or sets the height of its lane. A rename is [`Command::RenameBus`]; hiding
+    /// is ignored, a bus is not hidden.
+    EditBus {
+        /// The bus.
+        bus: u32,
+        /// What changes.
+        edit: crate::presentation::LaneEdit,
+    },
+    /// Changes the selection of lanes a bus can be made from. Ignored for a lane that is not a
+    /// channel lane or a shown virtual lane.
+    SelectLane {
+        /// The position of the lane among the shown lanes (`FramePlan::order()`).
+        lane: usize,
+        /// How the selection changes.
+        how: SelectLaneHow,
+    },
+    /// Empties the selection of lanes.
+    ClearLaneSelection,
+    /// Fills a bus role of an instance from a bus, bit 0 to line 0: a missing line of the bus
+    /// gives `Constant(false)`, the lines past the bus are cleared, and a bus wider than the role
+    /// fills it up to its last line (with a notice). Refused as `SetDecoderChannel`; ignored for a
+    /// role that is not a bus.
+    AssignBus {
+        /// The instance.
+        id: u32,
+        /// The prefix of the bus role (`d`).
+        prefix: String,
+        /// The bus.
+        bus: u32,
     },
     /// Removes a file from the list of recent files.
     RemoveRecentFile(PathBuf),
@@ -627,6 +689,35 @@ pub enum Command {
     TestError(&'static str),
 }
 
+/// What `ScrollToEdge` follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EdgeTarget {
+    /// A channel: of the capture, or a shown virtual channel.
+    Channel(la_decoders::ChannelRef),
+    /// A bus, by id: the nearest change of any of its lines.
+    Bus(u32),
+}
+
+/// The channels `MakeBus` makes a bus of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BusFrom {
+    /// The longest unbroken run of numbers of the channel's prefix that holds the channel.
+    Run(la_decoders::ChannelRef),
+    /// The selected lanes.
+    Selection,
+}
+
+/// How `SelectLane` changes the selection of lanes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectLaneHow {
+    /// The lane alone; it becomes the anchor.
+    Replace,
+    /// Adds or removes the lane; it becomes the anchor.
+    Toggle,
+    /// The channel lanes from the anchor to the lane; the anchor stays.
+    Range,
+}
+
 /// The reason of an ignored save: the capture has no file yet, so a path is needed (the user
 /// interface then asks for one and sends `SaveSessionAs`).
 pub const NEEDS_PATH: &str = "needs_path";
@@ -681,6 +772,13 @@ impl Command {
                 | Command::ShowVirtualChannel { .. }
                 | Command::EditVirtualLane { .. }
                 | Command::PickLane(_)
+                | Command::MakeBus { .. }
+                | Command::UngroupBus(_)
+                | Command::RenameBus { .. }
+                | Command::SetBusMode { .. }
+                | Command::FoldBus { .. }
+                | Command::EditBus { .. }
+                | Command::AssignBus { .. }
                 | Command::RemoveDecoder(_)
                 | Command::StackDecoder { .. }
                 | Command::SetDecoderInput { .. }
@@ -725,6 +823,15 @@ impl Command {
             Command::SetUnsavedChoice(_) => "set_unsaved_choice",
             Command::SetPanelWidth(_) => "set_panel_width",
             Command::ScrollToEdge { .. } => "scroll_to_edge",
+            Command::MakeBus { .. } => "make_bus",
+            Command::UngroupBus(_) => "ungroup_bus",
+            Command::RenameBus { .. } => "rename_bus",
+            Command::SetBusMode { .. } => "set_bus_mode",
+            Command::FoldBus { .. } => "fold_bus",
+            Command::EditBus { .. } => "edit_bus",
+            Command::SelectLane { .. } => "select_lane",
+            Command::ClearLaneSelection => "clear_lane_selection",
+            Command::AssignBus { .. } => "assign_bus",
             Command::RemoveRecentFile(_) => "remove_recent_file",
             Command::ClearRecentFiles => "clear_recent_files",
             Command::BeginPlacement(_) => "begin_placement",

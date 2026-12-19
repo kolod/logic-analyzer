@@ -12,6 +12,18 @@ use crate::problems::ProblemKind;
 const GENERIC_KEY: Key = Key::from_static("error-unexpected");
 
 impl Localizer {
+    /// The message of the refusal with this code that names `text` (a channel): the message
+    /// `refused-{code}` (dots and underscores as hyphens) of `ui.ftl` with the argument `text`, or the message of
+    /// the code when there is none. The messages of `errors.ftl` take no arguments.
+    #[must_use]
+    pub fn error_message_naming(&self, code: &str, text: &str) -> String {
+        let key = Key::owned(format!("refused-{}", code.replace(['.', '_'], "-")));
+        if Key::is_valid(key.as_str()) && self.has_message(&key) {
+            return self.message(&key, &Args::new().text("text", text));
+        }
+        self.error_message_for_code(code)
+    }
+
     /// The user-facing message of `error`: it depends on the error's code and the current language
     /// only (never on its technical detail).
     #[must_use]

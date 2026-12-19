@@ -57,8 +57,8 @@ pub struct ViewState {
 /// The outcome of reading a payload that is not invalid.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Decoded {
-    /// A state this version understands.
-    View(ViewState),
+    /// A state this version understands (boxed: it holds a whole presentation).
+    View(Box<ViewState>),
     /// A newer version of the section: kept as it is, not interpreted.
     Newer,
 }
@@ -414,10 +414,10 @@ pub fn decode(payload: &[u8], bounds: Bounds) -> Result<Decoded> {
     if r.at != payload.len() {
         return invalid("bytes remain after the section");
     }
-    Ok(Decoded::View(ViewState {
+    Ok(Decoded::View(Box::new(ViewState {
         presentation,
         markers,
         window,
         follow_latest,
-    }))
+    })))
 }

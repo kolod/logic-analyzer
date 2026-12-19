@@ -81,6 +81,7 @@ fn write_the_fixtures_of_the_code_before_feature_014() {
             pointer: la_host::markers::Pointer {
                 x: 12.0,
                 lane: None,
+                bus: None,
             },
         },
     );

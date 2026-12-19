@@ -528,6 +528,9 @@ notice-decoders-newer = このファイルには、より新しいバージョ�
 notice-layout-newer = このファイルには、新しいバージョンのアプリケーションが保存した信号の高さが含まれています。そのまま保持され表示されません。取り込みは自動の高さで開きます。
 notice-virtual-lanes-newer = このファイルで表示していた仮想チャンネルは新しいバージョンで保存されたため、表示しません。ファイルにはそのまま残ります。
 notice-virtual-lanes-dropped = このファイルにないデコーダーまたはチャンネルの仮想チャンネル: { $text } 個。表示しません。
+notice-buses-newer = このファイルのバスは新しいバージョンで保存されたため、表示しません。ファイルにはそのまま残ります。
+notice-buses-changed = 保存時のとおりに復元できなかったバス: { $text }。存在しないラインは外し、チャンネル名がバスの規則に合わなくなったバスやラインが2本未満になったバスはグループを解除しました。
+notice-buses-decoder-removed = 削除したデコーダーのチャンネルを次のバスから外しました: { $text }。ラインが2本未満になったバスはグループを解除しました。
 notice-source-removed = { $text } が削除されました。そのチャンネルを読み取っていたデコーダーの役割は空になりました。別のチャンネルを選んでください。
 notice-channel-names-cleared = このファイルの一部のチャンネル名は使えなくなったため（重複した名前、またはドットを含む名前）、次のチャンネルは既定のラベルで表示されます：{ $text }。必要に応じて名前を付け直してください。
 notice-results-outdated = 次のデコーダーの保存済み結果は以前のバージョンで作成されたため、再度デコードしています：{ $text }。
@@ -573,3 +576,26 @@ ann-pcf8574-read-long = 読み出し 0x{ $value } · { $second }
 ann-pcf8574-read = R { $value }
 ann-pcf8574-nak-long = 応答なし
 ann-pcf8574-nak = NAK
+# レーンのコンテキストメニューとバスの見出し（仕様 028）。
+lane-menu-make-bus = バスを作成
+lane-menu-show-value = 値として表示
+lane-menu-show-lines = ラインとして表示
+lane-menu-fold = 折りたたむ
+lane-menu-unfold = 展開する
+lane-menu-rename-bus = 名前を変更
+lane-menu-ungroup = グループを解除
+bus-missing = { $count ->
+   *[other] 欠けているライン：{ $text }
+}
+# バスの名前の規則による拒否（チャンネル名付き、仕様 028）。
+refused-bus-repeat = チャンネル { $text } はバスの別のラインと同じ番号です。番号の異なるラインを選んでください。何も変更されていません。
+refused-bus-other-prefix = チャンネル { $text } の名前はほかのラインと同じ接頭辞で始まっていません。D0 から D7 のように接頭辞が共通のラインを選んでください。何も変更されていません。
+refused-bus-no-number = チャンネル { $text } の名前は数字で終わっていません。D0 から D7 のように番号付きの名前のラインを選ぶか、チャンネル名を変更してください。何も変更されていません。
+refused-bus-in-bus = チャンネル { $text } はすでにバスのラインです。ほかのラインを選ぶか、先にそのバスを解除してください。何も変更されていません。
+refused-bus-too-wide = チャンネル { $text } までのラインは 32 を超える番号にわたります。32 以内の番号にわたるラインを選んでください。何も変更されていません。
+refused-bus-too-few = バスには 2 本以上のラインが必要ですが、チャンネル { $text } の隣に同じ接頭辞のラインがありません。まとめるラインを選択するか、チャンネル名を変更してください。何も変更されていません。
+channel-picker-group-buses = バス
+channel-picker-bus-lines = { $count ->
+   *[other] { FORMAT_NUMBER($count) } 本のライン
+}
+notice-bus-lines-left-out = バスのラインがデコーダーの読める数より多いため、次のラインは使われません: { $text }。

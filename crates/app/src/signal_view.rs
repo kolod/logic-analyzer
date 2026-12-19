@@ -9,6 +9,7 @@
 //! drag on the border below a lane changes its height (`specs/014-gui-improvements`). The geometry
 //! comes from [`crate::lane_layout`], so drawing and hit tests agree.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use iced::alignment::Vertical;
@@ -17,10 +18,12 @@ use iced::widget::canvas::{self, Cache, Frame, Geometry, LineDash, Path, Stroke,
 use iced::{Color, Pixels, Point, Rectangle, Renderer, Size, Theme};
 use la_decoders::ChannelRef;
 use la_host::markers::{End, Kind, Placement, Pointer, Resolved};
-use la_host::plan::{ChannelPlan, FramePlan, FrameState, LanePlan, LaneSlot, PlanShape, Segment};
+use la_host::plan::{
+    BusPlan, BusSegment, ChannelPlan, FramePlan, FrameState, LanePlan, LaneSlot, PlanShape, Segment,
+};
 use la_host::presentation::{Colour, LaneEdit, PALETTE_SIZE};
 use la_host::sample_marks::{DOT_DIAMETER, SIGNAL_WIDTH, SampleMark, sample_marks};
-use la_host::{Command, EdgeDirection, ZoomAnchor, ZoomFactor};
+use la_host::{Command, EdgeDirection, EdgeTarget, SelectLaneHow, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
 
 use crate::app::Message;
@@ -49,6 +52,10 @@ const DOUBLE_CLICK: Duration = Duration::from_millis(400);
 const WAVE_MARGIN: f32 = 7.0;
 /// Far enough above the view that a lane moved there is not drawn.
 const OFF_SCREEN: f32 = 100_000.0;
+/// The width of the fold arrow at the left of the name of a bus shown as lines.
+const FOLD_WIDTH: f32 = 14.0;
+/// The most a side of the shape of a bus value slants at a change.
+const SLANT: f32 = 4.0;
 /// How far one notch of the wheel scrolls the legend.
 const SCROLL_STEP: f32 = 30.0;
 /// The side of a button that scrolls to the next edge.
@@ -83,6 +90,8 @@ pub struct SignalView<'a> {
     pub joining: Option<u32>,
     /// Whether dots mark the places where the signals were measured (spec 018).
     pub sample_marks: bool,
+    /// The lanes selected to make a bus of (`specs/028-channel-buses`), by channel.
+    pub selected: &'a BTreeSet<ChannelRef>,
 }
 
 /// A press in the legend strip that has not been released yet.
@@ -91,6 +100,9 @@ struct Press {
     lane: usize,
     zone: Zone,
     at: Point,
+    /// A plain press on the name of a lane that was already selected: released without a drag,
+    /// it starts the rename (research R7).
+    renames: bool,
 }
 
 /// What a drag in the legend strip is doing.
@@ -266,10 +278,43 @@ impl SignalView<'_> {
     }
 
     /// The channel in lane `lane`, if that lane is a channel.
+    /// The bus whose header or value lane is lane `lane`.
+    fn bus_at(&self, lane: usize) -> Option<&BusPlan> {
+        match self.order().get(lane)? {
+            LaneSlot::Bus(n) => self.plan.buses.get(*n),
+            _ => None,
+        }
+    }
+
+    /// The bus a lane is a line of, if any.
+    fn bus_of_line(&self, lane: usize) -> Option<&BusPlan> {
+        let channel = match self.order().get(lane)? {
+            LaneSlot::Channel(n) => ChannelRef::Physical(self.plan.channels.get(*n)?.channel),
+            LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n)?.channel,
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => return None,
+        };
+        self.plan
+            .buses
+            .iter()
+            .find(|b| b.lines.iter().any(|l| l.channel == channel))
+    }
+
+    /// The lanes a move of lane `lane` carries: a bus header carries the line lanes listed under
+    /// it, any other lane itself.
+    fn carried(&self, lane: usize) -> usize {
+        let Some(bus) = self.bus_at(lane) else {
+            return 1;
+        };
+        let lines = (lane.saturating_add(1)..self.order().len())
+            .take_while(|l| self.bus_of_line(*l).is_some_and(|b| b.id == bus.id))
+            .count();
+        lines.saturating_add(1)
+    }
+
     fn channel_at(&self, lane: usize) -> Option<&ChannelPlan> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n),
-            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -277,7 +322,7 @@ impl SignalView<'_> {
     fn decoder_at(&self, lane: usize) -> Option<&LanePlan> {
         match self.order().get(lane)? {
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n),
-            LaneSlot::Channel(_) | LaneSlot::Virtual(_) => None,
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -312,13 +357,14 @@ impl SignalView<'_> {
                     marks: None,
                 })
             }
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => None,
         }
     }
 
-    /// The lane of each channel and of each decoder lane of the plan.
+    /// The lane of each channel and of each decoder lane of the plan; `usize::MAX` for a channel
+    /// that has no lane (a line of a folded bus, or of a bus shown as a value).
     fn lane_maps(&self) -> (Vec<usize>, Vec<usize>) {
-        let mut channels = vec![0; self.plan.channels.len()];
+        let mut channels = vec![usize::MAX; self.plan.channels.len()];
         let mut decoders = vec![0; self.plan.lanes.len()];
         for (lane, slot) in self.order().iter().enumerate() {
             match slot {
@@ -332,7 +378,7 @@ impl SignalView<'_> {
                         *place = lane;
                     }
                 }
-                LaneSlot::Virtual(_) => {}
+                LaneSlot::Virtual(_) | LaneSlot::Bus(_) => {}
             }
         }
         (channels, decoders)
@@ -374,6 +420,10 @@ impl SignalView<'_> {
                     kind: LaneKind::Channel,
                     height: l.height,
                 }),
+                LaneSlot::Bus(n) => self.plan.buses.get(*n).map(|b| LaneSpec {
+                    kind: LaneKind::Channel,
+                    height: b.height,
+                }),
             })
             .collect()
     }
@@ -382,15 +432,16 @@ impl SignalView<'_> {
         Layout::new(&self.specs(), height, scroll)
     }
 
-    /// The button that scrolls to an edge under the pointer: the channel of the lane, the side and
-    /// where it is drawn. It exists only inside the waveform area of a signal lane (a channel or a
-    /// virtual channel), near the end where the plan says an edge lies beyond the window.
+    /// The button that scrolls to an edge under the pointer: what it follows, the side and where
+    /// it is drawn. It exists only inside the waveform area of a signal lane (a channel or a
+    /// virtual channel) or of a bus lane, near the end where the plan says an edge lies beyond
+    /// the window.
     fn edge_button(
         &self,
         position: Point,
         width: f32,
         layout: &Layout,
-    ) -> Option<(ChannelRef, EdgeDirection, Rectangle)> {
+    ) -> Option<(EdgeTarget, EdgeDirection, Rectangle)> {
         if self.plan.state != FrameState::Ok || position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -400,17 +451,26 @@ impl SignalView<'_> {
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
         let lane = layout.lane(index)?;
-        let channel = self.signal_at(index)?;
+        // A bus follows the changes of its lines.
+        let (target, edge_before, edge_after) = match (self.signal_at(index), self.bus_at(index)) {
+            (Some(signal), _) => (
+                EdgeTarget::Channel(signal.channel),
+                signal.edge_before,
+                signal.edge_after,
+            ),
+            (None, Some(bus)) => (EdgeTarget::Bus(bus.id), bus.edge_before, bus.edge_after),
+            (None, None) => return None,
+        };
         let top = lane.top + (lane.height - EDGE_BUTTON) / 2.0;
-        let (direction, left) = if channel.edge_after && position.x >= width - EDGE_ZONE {
+        let (direction, left) = if edge_after && position.x >= width - EDGE_ZONE {
             (EdgeDirection::Next, width - EDGE_ZONE)
-        } else if channel.edge_before && position.x <= GUTTER + EDGE_ZONE {
+        } else if edge_before && position.x <= GUTTER + EDGE_ZONE {
             (EdgeDirection::Previous, GUTTER + EDGE_MARGIN)
         } else {
             return None;
         };
         Some((
-            channel.channel,
+            target,
             direction,
             Rectangle::new(Point::new(left, top), Size::new(EDGE_BUTTON, EDGE_BUTTON)),
         ))
@@ -428,9 +488,9 @@ impl SignalView<'_> {
         });
     }
 
-    /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
-    /// over a decoder lane or outside the lanes.
-    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
+    /// The lane whose waveform area the pointer is in; `None` over the ruler, the legend, between
+    /// lanes or outside the lanes.
+    fn slot_under(&self, position: Point, layout: &Layout) -> Option<LaneSlot> {
         if position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -439,14 +499,28 @@ impl SignalView<'_> {
                 .lane(*i)
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
-        match self.order().get(lane)? {
+        self.order().get(lane).copied()
+    }
+
+    /// The bus whose lane the pointer is in, if it is in one.
+    fn bus_under(&self, position: Point, layout: &Layout) -> Option<u32> {
+        match self.slot_under(position, layout)? {
+            LaneSlot::Bus(n) => self.plan.buses.get(n).map(|b| b.id),
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) | LaneSlot::Decoder(_) => None,
+        }
+    }
+
+    /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
+    /// over a decoder lane or a bus lane, or outside the lanes.
+    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
+        match &self.slot_under(position, layout)? {
             LaneSlot::Channel(n) => self
                 .plan
                 .channels
                 .get(*n)
                 .map(|c| la_decoders::ChannelRef::Physical(c.channel)),
             LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.channel),
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -457,6 +531,7 @@ impl SignalView<'_> {
         Pointer {
             x: (position.x - GUTTER).max(0.0) / scale,
             lane: self.lane_under(position, layout),
+            bus: self.bus_under(position, layout),
         }
     }
 
@@ -598,7 +673,11 @@ impl SignalView<'_> {
                     .unwrap_or(0)
             }
         };
-        let decoder_top = |virtual_lane: usize| lane_top(real(virtual_lane));
+        // The overlays of a channel with no lane are drawn far above the view.
+        let decoder_top = |virtual_lane: usize| match real(virtual_lane) {
+            usize::MAX => -OFF_SCREEN,
+            lane => lane_top(lane),
+        };
         let decoder_height = |virtual_lane: usize| lane_height(real(virtual_lane));
         let hairline = self.variant.hairline();
 
@@ -629,6 +708,10 @@ impl SignalView<'_> {
             let top = lane_top(index);
             let lane = lane_height(index);
             if top + lane < AXIS_HEIGHT || top > size.height {
+                continue;
+            }
+            if let Some(bus) = self.bus_at(index) {
+                self.draw_bus(frame, bus, top, lane, size.width, scale, hairline);
                 continue;
             }
             let Some(signal) = self.signal_at(index) else {
@@ -783,6 +866,183 @@ impl SignalView<'_> {
         }
     }
 
+    /// A bus: its header (fold arrow, name, short form, missing lines), and, shown as a value, its
+    /// value lane.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_bus(
+        &self,
+        frame: &mut Frame,
+        bus: &BusPlan,
+        top: f32,
+        lane: f32,
+        width: f32,
+        scale: f32,
+        hairline: Color,
+    ) {
+        let colour = self.variant.channel(bus.colour);
+        let value = bus.mode.shows_value();
+        frame.fill_rectangle(Point::new(0.0, top), Size::new(BAR_WIDTH, lane), colour);
+        if !value {
+            // The header: a light band over the width of the view, no waveform.
+            frame.fill_rectangle(
+                Point::new(BAR_WIDTH, top),
+                Size::new(width - BAR_WIDTH, lane),
+                Color { a: 0.07, ..colour },
+            );
+        }
+        let two_lines = lane >= TWO_LINES_FROM;
+        let mut left = BAR_WIDTH + 6.0;
+        let name_y = name_centre(top, lane);
+        if !value {
+            frame.fill_text(Text {
+                content: if bus.folded { "\u{25b8}" } else { "\u{25be}" }.to_owned(),
+                position: Point::new(left, name_y),
+                color: colour,
+                size: Pixels(TEXT_SIZE),
+                align_y: Vertical::Center,
+                ..Text::default()
+            });
+            left += FOLD_WIDTH;
+        }
+        frame.fill_text(Text {
+            content: fit(&bus.name, if two_lines { 11 } else { 6 }),
+            position: Point::new(left, name_y),
+            color: colour,
+            size: Pixels(TEXT_SIZE),
+            align_y: Vertical::Center,
+            ..Text::default()
+        });
+        let (x, y, align) = if two_lines {
+            (
+                left,
+                top + lane / 2.0 + 9.0,
+                iced::alignment::Horizontal::Left,
+            )
+        } else {
+            (
+                GUTTER - 6.0,
+                top + lane / 2.0,
+                iced::alignment::Horizontal::Right,
+            )
+        };
+        frame.fill_text(Text {
+            content: fit(&bus.short, 12),
+            position: Point::new(x, y),
+            color: Color { a: 0.75, ..colour },
+            size: Pixels(NUMBER_SIZE),
+            align_x: align.into(),
+            align_y: Vertical::Center,
+            ..Text::default()
+        });
+        if !bus.missing.is_empty() {
+            // The missing lines, beside the header where its waveform would be, or at the top of
+            // the value lane.
+            let count = u64::try_from(bus.missing.len()).unwrap_or(u64::MAX);
+            let content = self.localizer.message(
+                &Key::from_static("bus-missing"),
+                &Args::new()
+                    .uint("count", count)
+                    .text("text", &bus.missing.join(", ")),
+            );
+            let (y, align_y) = if value {
+                (top + 1.0, Vertical::Top)
+            } else {
+                (top + lane / 2.0, Vertical::Center)
+            };
+            frame.fill_text(Text {
+                content: fit(&content, 80),
+                position: Point::new(GUTTER + 6.0, y),
+                color: Color { a: 0.75, ..colour },
+                size: Pixels(NUMBER_SIZE),
+                align_y,
+                ..Text::default()
+            });
+        }
+        frame.stroke(
+            &Path::line(Point::new(0.0, top + lane), Point::new(width, top + lane)),
+            Stroke::default().with_color(hairline).with_width(1.0),
+        );
+        if value {
+            self.draw_bus_value(frame, bus, top, lane, scale, colour);
+        }
+    }
+
+    /// The value lane of a bus: a shape for each stretch with no change, crossed at each change,
+    /// with the value in hexadecimal inside when it fits; dense, not known and past the end as for a
+    /// channel.
+    fn draw_bus_value(
+        &self,
+        frame: &mut Frame,
+        bus: &BusPlan,
+        top: f32,
+        lane: f32,
+        scale: f32,
+        colour: Color,
+    ) {
+        let bands: Vec<Segment> = bus
+            .segments
+            .iter()
+            .map(|segment| match *segment {
+                BusSegment::Value { from, to, .. } => Segment::Level {
+                    from,
+                    to,
+                    high: false,
+                },
+                BusSegment::Change { column, x } => Segment::Edge {
+                    column,
+                    x,
+                    rising: false,
+                },
+                BusSegment::Dense { column, count } => Segment::Dense { column, count },
+                BusSegment::Unknown { from, to } => Segment::Gap { from, to },
+                BusSegment::Beyond { from, to } => Segment::Beyond { from, to },
+            })
+            .collect();
+        self.draw_bands(frame, &bands, top, lane, scale, colour);
+        let shape = ValueShape {
+            y_top: top + WAVE_MARGIN,
+            y_bottom: top + lane - WAVE_MARGIN,
+            colour,
+            digits: usize::from(bus.width).div_ceil(4).max(1),
+        };
+        let x_of = |column: u32| GUTTER + column as f32 * scale;
+        // The stretch being drawn: where it starts, whether it starts at a change, its value.
+        let mut open: Option<(f32, bool, Option<u32>)> = None;
+        let mut end = GUTTER;
+        for segment in &bus.segments {
+            match *segment {
+                BusSegment::Value { from, to, value } => {
+                    match &mut open {
+                        Some((_, _, held)) => *held = Some(value),
+                        None => open = Some((x_of(from), false, Some(value))),
+                    }
+                    end = x_of(to);
+                }
+                BusSegment::Change { x, .. } => {
+                    let x = GUTTER + x as f32 * scale;
+                    if let Some((start, crossed, value)) = open.take() {
+                        shape.draw(frame, (start, crossed), (x, true), value);
+                    }
+                    open = Some((x, true, None));
+                    end = x;
+                }
+                BusSegment::Dense { column, .. } => {
+                    if let Some((start, crossed, value)) = open.take() {
+                        shape.draw(frame, (start, crossed), (x_of(column), false), value);
+                    }
+                }
+                BusSegment::Unknown { from, .. } | BusSegment::Beyond { from, .. } => {
+                    if let Some((start, crossed, value)) = open.take() {
+                        shape.draw(frame, (start, crossed), (x_of(from), false), value);
+                    }
+                }
+            }
+        }
+        if let Some((start, crossed, value)) = open {
+            shape.draw(frame, (start, crossed), (end, false), value);
+        }
+    }
+
     /// Dense activity, gaps and the part past the end.
     fn draw_bands(
         &self,
@@ -874,6 +1134,83 @@ impl SignalView<'_> {
 fn band_extent(kind: u8, top: f32, lane: f32) -> (f32, f32) {
     let margin = if kind == 0 { WAVE_MARGIN } else { 3.0 };
     (top + margin, lane - 2.0 * margin)
+}
+
+/// How the stretches of a bus value are drawn.
+struct ValueShape {
+    y_top: f32,
+    y_bottom: f32,
+    colour: Color,
+    /// The hexadecimal digits of a value.
+    digits: usize,
+}
+
+impl ValueShape {
+    /// The text of a value that fits in `room` pixels: `0x` and all the digits, or the digits
+    /// alone, or the first digits and an ellipsis; `None` when not even that fits.
+    fn text(&self, value: u32, room: f32) -> Option<String> {
+        let digits = format!("{value:0width$X}", width = self.digits);
+        let full = format!("0x{digits}");
+        if estimated_width(&full, NUMBER_SIZE + 1.0) <= room {
+            return Some(full);
+        }
+        if estimated_width(&digits, NUMBER_SIZE + 1.0) <= room {
+            return Some(digits);
+        }
+        let mut cut = String::new();
+        for c in digits.chars() {
+            let next = format!("{cut}{c}\u{2026}");
+            if estimated_width(&next, NUMBER_SIZE + 1.0) > room {
+                break;
+            }
+            cut.push(c);
+        }
+        (!cut.is_empty()).then(|| format!("{cut}\u{2026}"))
+    }
+
+    /// One stretch from `start` to `end`, each `(x, crossed)`: a side at a change slants to the
+    /// middle, so that two stretches make a cross there.
+    fn draw(&self, frame: &mut Frame, start: (f32, bool), end: (f32, bool), value: Option<u32>) {
+        let (x0, x1) = (start.0, end.0.max(start.0));
+        let half = (x1 - x0) / 2.0;
+        let d0 = if start.1 { SLANT.min(half) } else { 0.0 };
+        let d1 = if end.1 { SLANT.min(half) } else { 0.0 };
+        let middle = (self.y_top + self.y_bottom) / 2.0;
+        let path = Path::new(|p| {
+            p.move_to(Point::new(x0, middle));
+            p.line_to(Point::new(x0 + d0, self.y_top));
+            p.line_to(Point::new(x1 - d1, self.y_top));
+            p.line_to(Point::new(x1, middle));
+            p.line_to(Point::new(x1 - d1, self.y_bottom));
+            p.line_to(Point::new(x0 + d0, self.y_bottom));
+            p.close();
+        });
+        frame.fill(
+            &path,
+            Color {
+                a: 0.12,
+                ..self.colour
+            },
+        );
+        frame.stroke(
+            &path,
+            Stroke::default()
+                .with_color(self.colour)
+                .with_width(SIGNAL_WIDTH),
+        );
+        let room = x1 - x0 - d0 - d1 - 4.0;
+        if let Some(content) = value.and_then(|v| self.text(v, room)) {
+            frame.fill_text(Text {
+                content,
+                position: Point::new((x0 + x1) / 2.0, middle),
+                color: self.colour,
+                size: Pixels(NUMBER_SIZE + 1.0),
+                align_x: iced::alignment::Horizontal::Center.into(),
+                align_y: Vertical::Center,
+                ..Text::default()
+            });
+        }
+    }
 }
 
 /// The y of the middle of the name in a lane at `top` of `height`: the name is the upper line when
@@ -1064,7 +1401,8 @@ impl canvas::Program<Message> for SignalView<'_> {
                 };
                 Some(canvas::Action::publish(Message::Run(command)).and_capture())
             }
-            // The right button cancels a placement; on a marker it opens its actions.
+            // The right button cancels a placement; on the legend of a lane it opens the menu of the
+            // lane, and on a marker its actions.
             canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
                 let position = cursor.position_in(bounds)?;
                 if self.placement.is_some() {
@@ -1072,6 +1410,19 @@ impl canvas::Program<Message> for SignalView<'_> {
                         canvas::Action::publish(Message::Run(Command::CancelPlacement))
                             .and_capture(),
                     );
+                }
+                if position.x < GUTTER && !self.editing && !self.plan.picking {
+                    let layout = self.layout(bounds.height, state.scroll);
+                    let slot = layout
+                        .lane_at(position.y)
+                        .and_then(|lane| self.order().get(lane).copied())
+                        .filter(|slot| !matches!(slot, LaneSlot::Decoder(_)));
+                    if let Some(slot) = slot {
+                        return Some(
+                            canvas::Action::publish(Message::LaneMenu(slot, position))
+                                .and_capture(),
+                        );
+                    }
                 }
                 let scale = (bounds.width - GUTTER).max(1.0) / self.plan.pixels.max(1) as f32;
                 let (id, _) = self.marker_hit(position, scale)?;
@@ -1116,21 +1467,47 @@ impl canvas::Program<Message> for SignalView<'_> {
                             start_y: position.y,
                         });
                     }
+                    // A press on the name of a channel lane selects it: alone, Ctrl toggles it,
+                    // Shift takes the range from the anchor. A plain press on a selected name
+                    // keeps the selection, and its click renames.
+                    let mut renames = false;
+                    let mut select = None;
+                    if zone == Zone::Name
+                        && let Some(signal) = self.signal_at(lane)
+                    {
+                        let how = if state.modifiers.shift() {
+                            Some(SelectLaneHow::Range)
+                        } else if state.modifiers.command() {
+                            Some(SelectLaneHow::Toggle)
+                        } else if self.selected.contains(&signal.channel) {
+                            renames = true;
+                            None
+                        } else {
+                            Some(SelectLaneHow::Replace)
+                        };
+                        select = how.map(|how| Command::SelectLane { lane, how });
+                    }
                     state.press = Some(Press {
                         lane,
                         zone,
                         at: position,
+                        renames,
                     });
-                    return Some(canvas::Action::capture());
+                    return Some(match select {
+                        Some(command) => {
+                            canvas::Action::publish(Message::Run(command)).and_capture()
+                        }
+                        None => canvas::Action::capture(),
+                    });
                 }
                 // A click on the edge button scrolls to the edge and does nothing else.
-                if let Some((channel, direction, rectangle)) =
+                if let Some((target, direction, rectangle)) =
                     self.edge_button(position, bounds.width, &layout)
                     && rectangle.contains(position)
                 {
                     return Some(
                         canvas::Action::publish(Message::Run(Command::ScrollToEdge {
-                            channel,
+                            target,
                             direction,
                         }))
                         .and_capture(),
@@ -1202,7 +1579,9 @@ impl canvas::Program<Message> for SignalView<'_> {
                         let press = state.press?;
                         let far = (position.x - press.at.x).hypot(position.y - press.at.y)
                             > DRAG_THRESHOLD;
-                        if press.zone == Zone::Name && far {
+                        // A line of a bus moves with its bus, never alone.
+                        if press.zone == Zone::Name && far && self.bus_of_line(press.lane).is_none()
+                        {
                             state.shifts =
                                 vec![0.0; layout_count(self, bounds.height, state.scroll)];
                             state.anim_at = None;
@@ -1307,7 +1686,17 @@ impl canvas::Program<Message> for SignalView<'_> {
                     (Some(Drag::Lane { from, y }), _) => {
                         // Released outside the strip: cancelled.
                         let inside = position.is_some_and(|p| p.x < GUTTER);
-                        let to = layout.move_target(from, y);
+                        let mut to = layout.move_target(from, y);
+                        // A bus carries its line lanes: the host counts the target once they are
+                        // all taken out, and a target among them is no move.
+                        let carried = self.carried(from);
+                        if to > from {
+                            to = if to < from.saturating_add(carried) {
+                                from
+                            } else {
+                                to.saturating_add(1).saturating_sub(carried)
+                            };
+                        }
                         if inside && to != from {
                             return Some(
                                 canvas::Action::publish(Message::MoveLane { from, to })
@@ -1318,6 +1707,38 @@ impl canvas::Program<Message> for SignalView<'_> {
                     }
                     (Some(Drag::Resize { .. }), _) => Some(canvas::Action::capture()),
                     (None, Some(press)) => {
+                        // The header of a bus: the colour bar steps its colour, the arrow folds it.
+                        if let Some(bus) = self.bus_at(press.lane) {
+                            let command = match press.zone {
+                                Zone::Bar => Command::EditBus {
+                                    bus: bus.id,
+                                    edit: LaneEdit::Colour(next_colour(bus.colour)),
+                                },
+                                Zone::Name
+                                    if !bus.mode.shows_value()
+                                        && press.at.x < BAR_WIDTH + 6.0 + FOLD_WIDTH =>
+                                {
+                                    Command::FoldBus {
+                                        bus: bus.id,
+                                        folded: !bus.folded,
+                                    }
+                                }
+                                // The name of the header: the editor opens over it.
+                                Zone::Name => {
+                                    let top = layout.lane(press.lane).map_or(AXIS_HEIGHT, |l| {
+                                        name_centre(l.top, l.height) - EDITOR_HALF
+                                    });
+                                    return Some(
+                                        canvas::Action::publish(Message::EditBusName(bus.id, top))
+                                            .and_capture(),
+                                    );
+                                }
+                                Zone::Border => return None,
+                            };
+                            return Some(
+                                canvas::Action::publish(Message::Run(command)).and_capture(),
+                            );
+                        }
                         // A click on the legend of a decoder lane does nothing (it can be dragged).
                         let signal = self.signal_at(press.lane)?;
                         match press.zone {
@@ -1334,6 +1755,8 @@ impl canvas::Program<Message> for SignalView<'_> {
                                 };
                                 Some(canvas::Action::publish(Message::Run(command)).and_capture())
                             }
+                            // A click that only selected (or a Ctrl or Shift click) does not rename.
+                            Zone::Name if !press.renames => None,
                             Zone::Name => {
                                 // The editor opens over the name: its top, for the app to place.
                                 let top = layout.lane(press.lane).map_or(AXIS_HEIGHT, |l| {
@@ -1593,6 +2016,14 @@ impl SignalView<'_> {
         colour: Color,
     ) {
         let left = BAR_WIDTH + 6.0;
+        // A selected lane: its legend is tinted in its colour.
+        if self.selected.contains(&signal.channel) {
+            frame.fill_rectangle(
+                Point::new(BAR_WIDTH, top),
+                Size::new(GUTTER - BAR_WIDTH, height),
+                Color { a: 0.18, ..colour },
+            );
+        }
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
         let number = if two_lines || signal.marks.is_some() {
@@ -1636,6 +2067,35 @@ impl SignalView<'_> {
     /// The lane that is being moved, lifted under the pointer as a whole (its background, its
     /// bands and its signal, the full width of the view), and the line where it will land (the
     /// other lanes make room there, see `shifts`).
+    /// The lane that shows the edges of `channel`: its own lane, or the lane of the bus it is a
+    /// line of when it has none (a bus shown as a value, or folded).
+    fn lane_showing(&self, channel: ChannelRef) -> Option<usize> {
+        let order = self.order();
+        let own = order.iter().position(|slot| match slot {
+            LaneSlot::Channel(n) => self
+                .plan
+                .channels
+                .get(*n)
+                .is_some_and(|c| ChannelRef::Physical(c.channel) == channel),
+            LaneSlot::Virtual(n) => self
+                .plan
+                .virtual_lanes
+                .get(*n)
+                .is_some_and(|l| l.channel == channel),
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => false,
+        });
+        own.or_else(|| {
+            order.iter().position(|slot| match slot {
+                LaneSlot::Bus(n) => self
+                    .plan
+                    .buses
+                    .get(*n)
+                    .is_some_and(|b| b.lines.iter().any(|l| l.channel == channel)),
+                _ => false,
+            })
+        })
+    }
+
     /// The transition the line has snapped to: a ring on its lane and a tick over the lane. Used by
     /// a placement and by the drag of a marker that was placed earlier.
     fn draw_snap(
@@ -1652,13 +2112,9 @@ impl SignalView<'_> {
         let plan = self.plan;
         let scale = (size.width - GUTTER).max(1.0) / plan.pixels.max(1) as f32;
         let layout = self.layout(size.height, scroll);
-        let (lane_of_channel, _) = self.lane_maps();
-        let lane = plan
-            .channels
-            .iter()
-            .position(|c| la_decoders::ChannelRef::Physical(c.channel) == snapped.channel)
-            .and_then(|index| lane_of_channel.get(index))
-            .and_then(|index| layout.lane(*index));
+        let lane = self
+            .lane_showing(snapped.channel)
+            .and_then(|index| layout.lane(index));
         let Some(lane) = lane else {
             return;
         };
@@ -1839,6 +2295,10 @@ impl SignalView<'_> {
                 channel: self.plan.virtual_lanes.get(*n)?.channel,
                 edit: la_host::presentation::LaneEdit::Height(height),
             }),
+            LaneSlot::Bus(n) => self.plan.buses.get(*n).map(|b| Command::EditBus {
+                bus: b.id,
+                edit: LaneEdit::Height(height),
+            }),
         }
     }
 
@@ -1848,6 +2308,7 @@ impl SignalView<'_> {
             LaneSlot::Channel(n) => self.plan.channels.get(*n).map(|c| c.height),
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n).map(|l| l.height),
             LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.height),
+            LaneSlot::Bus(n) => self.plan.buses.get(*n).map(|b| b.height),
         }
     }
 
@@ -1871,7 +2332,10 @@ impl SignalView<'_> {
         };
         let real_again = real.clone();
         (
-            move |v: usize| layout.lane(real(v)).map_or(AXIS_HEIGHT, |l| l.top),
+            move |v: usize| match real(v) {
+                usize::MAX => -OFF_SCREEN,
+                lane => layout.lane(lane).map_or(AXIS_HEIGHT, |l| l.top),
+            },
             move |v: usize| layout.lane(real_again(v)).map_or(AUTO_MAX, |l| l.height),
         )
     }
@@ -2009,6 +2473,9 @@ impl SignalView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No lane selected.
+    static NO_SELECTION: BTreeSet<ChannelRef> = BTreeSet::new();
     use iced::widget::canvas::Program;
     use iced::{Point, Rectangle, mouse};
     use la_host::plan::MarkerPlan;
@@ -2035,6 +2502,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         // The width is reported first, as the view does on its first event.
@@ -2172,6 +2640,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         let at = mouse::Cursor::Available(Point::new(400.0, 200.0));
@@ -2327,6 +2796,16 @@ mod tests {
         state: &mut ViewState,
         events: &[(canvas::Event, Point)],
     ) -> Vec<Message> {
+        drive_selected(plan, &NO_SELECTION, state, events)
+    }
+
+    /// As [`drive`], with the lanes of `selected` selected.
+    fn drive_selected(
+        plan: &FramePlan,
+        selected: &BTreeSet<ChannelRef>,
+        state: &mut ViewState,
+        events: &[(canvas::Event, Point)],
+    ) -> Vec<Message> {
         let cache = Cache::new();
         let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
         let view = SignalView {
@@ -2340,6 +2819,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         state.reported_width = bounds.width - GUTTER;
@@ -2443,6 +2923,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         }
     }
 
@@ -2483,7 +2964,7 @@ mod tests {
         assert_eq!(
             (index, direction),
             (
-                ChannelRef::Physical(plan.channels[0].channel),
+                EdgeTarget::Channel(ChannelRef::Physical(plan.channels[0].channel)),
                 EdgeDirection::Next
             )
         );
@@ -2560,7 +3041,7 @@ mod tests {
         assert!(
             matches!(
                 published.as_slice(),
-                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
+                [Message::Run(Command::ScrollToEdge { target: la_host::EdgeTarget::Channel(c), direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
             ),
             "{published:?}"
         );
@@ -2716,10 +3197,28 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_name_opens_the_editor_over_that_lane() {
+    fn a_click_on_the_name_selects_the_lane_and_a_click_on_a_selected_name_renames_it() {
         let (plan, _shell) = plan_with_channels();
         let at = Point::new(60.0, 120.0); // lane 1 (100..172)
         let published = drive(&plan, &mut ViewState::default(), &[press(at), release(at)]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::SelectLane {
+                    lane: 1,
+                    how: SelectLaneHow::Replace
+                })]
+            ),
+            "{published:?}"
+        );
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[1].channel)].into();
+        let published = drive_selected(
+            &plan,
+            &selected,
+            &mut ViewState::default(),
+            &[press(at), release(at)],
+        );
         assert_eq!(published.len(), 1, "{published:?}");
         let Message::EditChannelName(channel, top) = &published[0] else {
             panic!("{published:?}");
@@ -2739,14 +3238,24 @@ mod tests {
             &mut ViewState::default(),
             &[press(start), moved(down), release(down)],
         );
+        // The press selects the lane, the drag moves it.
         assert!(
-            matches!(published.as_slice(), [Message::MoveLane { from: 0, to: 3 }]),
+            matches!(
+                published.as_slice(),
+                [
+                    Message::Run(Command::SelectLane { lane: 0, .. }),
+                    Message::MoveLane { from: 0, to: 3 }
+                ]
+            ),
             "{published:?}"
         );
-        // A movement under the threshold is a click on the name.
+        // A movement under the threshold is a click on the name: on a selected one, a rename.
         let near = Point::new(62.0, 52.0);
-        let published = drive(
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[0].channel)].into();
+        let published = drive_selected(
             &plan,
+            &selected,
             &mut ViewState::default(),
             &[press(start), moved(near), release(near)],
         );
@@ -2754,14 +3263,20 @@ mod tests {
             matches!(published.as_slice(), [Message::EditChannelName(..)]),
             "{published:?}"
         );
-        // Released outside the strip: cancelled.
+        // Released outside the strip: the move is cancelled (the press selected the lane).
         let outside = Point::new(500.0, 300.0);
         let published = drive(
             &plan,
             &mut ViewState::default(),
             &[press(start), moved(outside), release(outside)],
         );
-        assert!(published.is_empty(), "{published:?}");
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::SelectLane { .. })]
+            ),
+            "{published:?}"
+        );
     }
 
     /// The plan of four channels with a decoder lane put between the first and the second one.
@@ -2849,7 +3364,7 @@ mod tests {
         let button = view.edge_button(Point::new(890.0, 130.0), 900.0, &layout);
         assert_eq!(
             button.map(|(c, d, _)| (c, d)),
-            Some((signal.channel, EdgeDirection::Next))
+            Some((EdgeTarget::Channel(signal.channel), EdgeDirection::Next))
         );
     }
 
@@ -2874,8 +3389,10 @@ mod tests {
             "{published:?}"
         );
         let name = Point::new(60.0, 120.0);
-        let published = drive(
+        let selected: BTreeSet<ChannelRef> = [channel].into();
+        let published = drive_selected(
             &plan,
+            &selected,
             &mut ViewState::default(),
             &[press(name), release(name)],
         );
@@ -3468,5 +3985,202 @@ mod tests {
         assert!(message.is_none());
         assert_eq!(state.drag_marker, None);
         assert!(state.drag_from.is_some());
+    }
+
+    /// The plan of four channels made one bus (their default labels share a prefix), shown as
+    /// lines: the header is lane 0 (28..100), the lines lanes 1 to 4.
+    fn plan_with_a_bus() -> (FramePlan, Shell) {
+        let (_, mut shell) = plan_with_channels();
+        let outcome = shell.apply(Command::MakeBus {
+            from: la_host::BusFrom::Run(ChannelRef::Physical(0)),
+        });
+        assert!(matches!(outcome, la_host::Outcome::Done(_)), "{outcome:?}");
+        let plan = shell.frame_plan(ViewSize {
+            pixels: 788,
+            scale: 1.0,
+        });
+        assert_eq!(plan.order().first(), Some(&LaneSlot::Bus(0)));
+        (plan, shell)
+    }
+
+    #[test]
+    fn a_bus_lane_has_the_arrows_of_its_lines_and_attracts_the_pointer() {
+        let (mut plan, _shell) = plan_with_a_bus();
+        plan.buses[0].edge_before = false;
+        plan.buses[0].edge_after = true;
+        let id = plan.buses[0].id;
+        let (cache, localizer) = (Cache::new(), Localizer::new(la_i18n::Language::En));
+        let view = view_of(&plan, &cache, &localizer);
+        let layout = view.layout(500.0, 0.0);
+        let right = view.edge_button(Point::new(890.0, 60.0), 900.0, &layout);
+        assert_eq!(
+            right.map(|(target, direction, _)| (target, direction)),
+            Some((EdgeTarget::Bus(id), EdgeDirection::Next))
+        );
+        assert!(
+            view.edge_button(Point::new(120.0, 60.0), 900.0, &layout)
+                .is_none()
+        );
+        // Over the bus the pointer names the bus, over a line its channel.
+        let pointer = view.host_pointer(Point::new(GUTTER + 100.0, 60.0), 900.0, &layout);
+        assert_eq!((pointer.lane, pointer.bus), (None, Some(id)));
+        let pointer = view.host_pointer(Point::new(GUTTER + 100.0, 120.0), 900.0, &layout);
+        assert_eq!(pointer.bus, None);
+        assert!(pointer.lane.is_some());
+    }
+
+    fn right_press(at: Point) -> (canvas::Event, Point) {
+        (
+            canvas::Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)),
+            at,
+        )
+    }
+
+    #[test]
+    fn a_right_click_on_the_legend_opens_the_menu_of_that_lane() {
+        let (plan, _shell) = plan_with_a_bus();
+        let header = Point::new(60.0, 50.0);
+        let published = drive(&plan, &mut ViewState::default(), &[right_press(header)]);
+        assert!(
+            matches!(published.as_slice(), [Message::LaneMenu(LaneSlot::Bus(0), at)] if *at == header),
+            "{published:?}"
+        );
+        let line = Point::new(60.0, 120.0);
+        let published = drive(&plan, &mut ViewState::default(), &[right_press(line)]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::LaneMenu(LaneSlot::Channel(_), _)]
+            ),
+            "{published:?}"
+        );
+        // Over the waveforms it is not the menu of a lane.
+        let waves = Point::new(GUTTER + 100.0, 120.0);
+        let published = drive(&plan, &mut ViewState::default(), &[right_press(waves)]);
+        assert!(published.is_empty(), "{published:?}");
+    }
+
+    #[test]
+    fn the_arrow_folds_a_bus_and_its_bar_steps_its_colour() {
+        let (plan, _shell) = plan_with_a_bus();
+        let bus = plan.buses[0].clone();
+        let arrow = Point::new(BAR_WIDTH + 8.0, 50.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(arrow), release(arrow)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::Run(Command::FoldBus { bus: id, folded: true })] if *id == bus.id),
+            "{published:?}"
+        );
+        let bar = Point::new(3.0, 50.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(bar), release(bar)],
+        );
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::EditBus { edit: LaneEdit::Colour(c), .. })] if *c == next_colour(bus.colour)
+            ),
+            "{published:?}"
+        );
+    }
+
+    #[test]
+    fn a_line_of_a_bus_is_not_carried_and_the_header_carries_the_bus() {
+        let (plan, _shell) = plan_with_a_bus();
+        let line = Point::new(60.0, 120.0);
+        let down = Point::new(60.0, 400.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(line), moved(down), release(down)],
+        );
+        assert!(
+            !published
+                .iter()
+                .any(|m| matches!(m, Message::MoveLane { .. })),
+            "{published:?}"
+        );
+        // The header carries its four lines: there is nowhere else to put them, so no move.
+        let header = Point::new(60.0, 50.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(header), moved(down), release(down)],
+        );
+        assert!(published.is_empty(), "{published:?}");
+    }
+
+    #[test]
+    fn a_value_is_written_whole_then_without_its_prefix_then_cut_then_left_out() {
+        let shape = ValueShape {
+            y_top: 0.0,
+            y_bottom: 20.0,
+            colour: Color::WHITE,
+            digits: 2,
+        };
+        assert_eq!(shape.text(0xA5, 100.0).as_deref(), Some("0xA5"));
+        assert_eq!(shape.text(0x5, 100.0).as_deref(), Some("0x05"));
+        let digits = estimated_width("A5", NUMBER_SIZE + 1.0);
+        assert_eq!(shape.text(0xA5, digits).as_deref(), Some("A5"));
+        let cut = estimated_width("A\u{2026}", NUMBER_SIZE + 1.0);
+        assert_eq!(shape.text(0xA5, cut).as_deref(), Some("A\u{2026}"));
+        assert_eq!(shape.text(0xA5, 2.0), None);
+        let wide = ValueShape { digits: 8, ..shape };
+        assert_eq!(wide.text(0x1234, 500.0).as_deref(), Some("0x00001234"));
+    }
+
+    fn modifiers(modifiers: iced::keyboard::Modifiers) -> (canvas::Event, Point) {
+        (
+            canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)),
+            Point::ORIGIN,
+        )
+    }
+
+    #[test]
+    fn shift_takes_a_range_and_ctrl_toggles_and_neither_renames() {
+        let (plan, _shell) = plan_with_channels();
+        let at = Point::new(60.0, 200.0); // lane 2 (172..244)
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[2].channel)].into();
+        for (held, how) in [
+            (iced::keyboard::Modifiers::SHIFT, SelectLaneHow::Range),
+            (iced::keyboard::Modifiers::CTRL, SelectLaneHow::Toggle),
+        ] {
+            // Even on a selected lane, a click with Shift or Ctrl only selects.
+            let published = drive_selected(
+                &plan,
+                &selected,
+                &mut ViewState::default(),
+                &[modifiers(held), press(at), release(at)],
+            );
+            assert!(
+                matches!(
+                    published.as_slice(),
+                    [Message::Run(Command::SelectLane { lane: 2, how: h })] if *h == how
+                ),
+                "{published:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_name_of_a_bus_header_renames_the_bus() {
+        let (plan, _shell) = plan_with_a_bus();
+        let id = plan.buses[0].id;
+        let name = Point::new(60.0, 50.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(name), release(name)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::EditBusName(b, _)] if *b == id),
+            "{published:?}"
+        );
     }
 }

@@ -305,7 +305,7 @@ fn a_cut_that_does_not_fit_the_memory_budget_fails_and_changes_nothing() {
         .notices
         .iter()
         .filter_map(|n| match &n.content {
-            NoticeContent::Error { code } => Some(code.as_str()),
+            NoticeContent::Error { code, .. } => Some(code.as_str()),
             NoticeContent::Info { .. } => None,
         })
         .collect();
@@ -382,6 +382,7 @@ fn a_cut_is_not_possible_while_a_capture_runs() {
             pointer: Pointer {
                 x: 400.0,
                 lane: None,
+                bus: None,
             },
         },
     );

@@ -717,6 +717,9 @@ notice-decoders-newer = This file has decoders from a newer version of the appli
 notice-layout-newer = This file holds signal heights saved by a newer version of the application. They are kept as they are and not shown; the capture opens with automatic heights.
 notice-virtual-lanes-newer = The virtual channels shown in this file come from a newer version and were not shown. They stay in the file as they are.
 notice-virtual-lanes-dropped = Shown virtual channels whose decoder or channel is not in this file: { $text }. They are not shown.
+notice-buses-newer = The buses in this file come from a newer version and were not shown. They stay in the file as they are.
+notice-buses-changed = Buses that could not be restored as saved: { $text }. Their missing lines were dropped, and a bus whose channel names no longer form it, or that has fewer than two lines left, was ungrouped.
+notice-buses-decoder-removed = The removed decoder took its channels out of these buses: { $text }. A bus left with fewer than two lines was ungrouped.
 notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
 notice-channel-names-cleared = Some channel names of this file are no longer allowed (a name used twice, or one with a dot), so these channels show their default labels: { $text }. Rename them if you want.
 notice-results-outdated = The saved results of these decoders were made by an earlier version of them, so they are being decoded again: { $text }.
@@ -789,3 +792,28 @@ ann-pcf8574-read-long = read 0x{ $value } · { $second }
 ann-pcf8574-read = R { $value }
 ann-pcf8574-nak-long = not acknowledged
 ann-pcf8574-nak = NAK
+# The context menu of a lane and the header of a bus (spec 028).
+lane-menu-make-bus = Make a bus
+lane-menu-show-value = Show as a value
+lane-menu-show-lines = Show as lines
+lane-menu-fold = Fold
+lane-menu-unfold = Unfold
+lane-menu-rename-bus = Rename
+lane-menu-ungroup = Ungroup
+bus-missing = { $count ->
+    [one] missing line: { $text }
+   *[other] missing lines: { $text }
+}
+# The refusals of the rule of names of buses, naming the channel (spec 028).
+refused-bus-repeat = The channel { $text } has the same number as another line of the bus. Choose lines with different numbers. Nothing was changed.
+refused-bus-other-prefix = The name of channel { $text } does not start like the names of the other lines. Choose lines whose names share a prefix, such as D0 to D7. Nothing was changed.
+refused-bus-no-number = The name of channel { $text } does not end with a number. Choose lines named with a number, such as D0 to D7, or rename the channel. Nothing was changed.
+refused-bus-in-bus = The channel { $text } is already a line of a bus. Choose other lines, or ungroup that bus first. Nothing was changed.
+refused-bus-too-wide = The lines up to channel { $text } span more than 32 numbers. Choose lines that span at most 32 numbers. Nothing was changed.
+refused-bus-too-few = A bus needs at least two lines, and channel { $text } has no line next to it with the same prefix. Select the lines to group, or rename the channels. Nothing was changed.
+channel-picker-group-buses = Buses
+channel-picker-bus-lines = { $count ->
+    [one] { FORMAT_NUMBER($count) } line
+   *[other] { FORMAT_NUMBER($count) } lines
+}
+notice-bus-lines-left-out = The bus has more lines than the decoder reads; these were left out: { $text }.
