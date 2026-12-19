@@ -530,6 +530,7 @@ notice-virtual-lanes-newer = Die in dieser Datei gezeigten virtuellen Kanäle st
 notice-virtual-lanes-dropped = Gezeigte virtuelle Kanäle, deren Decoder oder Kanal in dieser Datei fehlt: { $text }. Sie werden nicht gezeigt.
 notice-buses-newer = Die Busse in dieser Datei stammen aus einer neueren Version und werden nicht gezeigt. Sie bleiben unverändert in der Datei.
 notice-buses-changed = Busse, die nicht wie gespeichert wiederhergestellt werden konnten: { $text }. Fehlende Leitungen wurden entfernt, und ein Bus, den die Kanalnamen nicht mehr bilden oder der weniger als zwei Leitungen hat, wurde aufgelöst.
+notice-buses-decoder-removed = Der entfernte Decoder hat seine Kanäle aus diesen Bussen genommen: { $text }. Ein Bus mit weniger als zwei Leitungen wurde aufgelöst.
 notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
 notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
 notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.

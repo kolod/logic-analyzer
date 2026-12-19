@@ -1060,9 +1060,27 @@ impl Shell {
             self.decoders.channels.remove(gone);
         }
         state.decoders.instances.retain(|i| !doomed.contains(&i.id));
+        // The buses that lose lines with them, by the names they show, for one notice.
+        let buses_before: Vec<(u32, usize, String)> = state
+            .presentation
+            .buses
+            .iter()
+            .zip(self.bus_names(state))
+            .map(|(b, name)| (b.id, b.lines.len(), name))
+            .collect();
         for gone in &doomed {
             state.presentation.forget_decoder(*gone);
         }
+        let touched: Vec<String> = buses_before
+            .into_iter()
+            .filter(|(bus, lines, _)| {
+                state
+                    .presentation
+                    .bus(*bus)
+                    .is_none_or(|b| b.lines.len() != *lines)
+            })
+            .map(|(_, _, name)| name)
+            .collect();
         if state
             .decoders
             .selection
@@ -1102,6 +1120,17 @@ impl Shell {
                 view.fault = Some(la_decoders::error::SOURCE_REMOVED);
                 view.incomplete = true;
             }
+        }
+        if !touched.is_empty() {
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-buses-decoder-removed",
+                    text: Some(touched.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
         }
         if !sources.is_empty() {
             sources.sort_unstable();
@@ -1917,6 +1946,14 @@ impl Shell {
             instance: id,
             channel,
         };
+        // A line of a bus stays shown: the bus is ungrouped first (`specs/028-channel-buses`).
+        if !shown && state.presentation.bus_of(reference).is_some() {
+            let error = crate::error::bus_refused(
+                crate::error::BUS_LINE_IN_BUS,
+                format!("virtual channel {channel} of instance {id} is a line of a bus"),
+            );
+            return Ok(Self::refuse(state, &error));
+        }
         let lanes = &mut state.presentation.virtual_lanes;
         let existing = lanes.iter().position(|l| l.channel == reference);
         if !shown {

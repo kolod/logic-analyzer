@@ -719,6 +719,7 @@ notice-virtual-lanes-newer = The virtual channels shown in this file come from a
 notice-virtual-lanes-dropped = Shown virtual channels whose decoder or channel is not in this file: { $text }. They are not shown.
 notice-buses-newer = The buses in this file come from a newer version and were not shown. They stay in the file as they are.
 notice-buses-changed = Buses that could not be restored as saved: { $text }. Their missing lines were dropped, and a bus whose channel names no longer form it, or that has fewer than two lines left, was ungrouped.
+notice-buses-decoder-removed = The removed decoder took its channels out of these buses: { $text }. A bus left with fewer than two lines was ungrouped.
 notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
 notice-channel-names-cleared = Some channel names of this file are no longer allowed (a name used twice, or one with a dot), so these channels show their default labels: { $text }. Rename them if you want.
 notice-results-outdated = The saved results of these decoders were made by an earlier version of them, so they are being decoded again: { $text }.

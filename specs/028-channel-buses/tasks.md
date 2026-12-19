@@ -413,7 +413,7 @@ of the bytes written.
 
 ### Tests for User Story 5
 
-- [ ] T036 [P] [US5] Add tests to `crates/host/tests/buses.rs`, on a finished I2C + PCF8574 shell (helpers of
+- [X] T036 [P] [US5] Add tests to `crates/host/tests/buses.rs`, on a finished I2C + PCF8574 shell (helpers of
   `crates/host/tests/virtual_channels.rs` moved to `crates/host/tests/common/`):
   - a bus of `pcf8574_1.P4`–`P7` is named `pcf8574_1.P`, with P4 as bit 0;
   - its value equals the high nibble of each byte written;
@@ -424,10 +424,10 @@ of the bytes written.
 
 ### Implementation for User Story 5
 
-- [ ] T037 [US5] Implement the refusal of `ShowVirtualChannel` and the removal of lines on `RemoveDecoder` (with the
+- [X] T037 [US5] Implement the refusal of `ShowVirtualChannel` and the removal of lines on `RemoveDecoder` (with the
   rule of fewer than two lines and one notice) in `crates/host/src/decoders.rs` and `crates/host/src/shell.rs`. Make
   the decoder menu of `crates/app/src/app.rs` show the refusal. T036 passes.
-- [ ] T038 [P] [US5] Add the keys `bus.line_in_bus` and the notice of buses removed with a decoder to
+- [X] T038 [P] [US5] Add the keys `bus.line_in_bus` and the notice of buses removed with a decoder to
   `resources/i18n/{en,de,fr,es,ja,uk}/`.
 
 **Checkpoint**: buses work for the chain of 029–031.

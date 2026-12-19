@@ -1621,3 +1621,191 @@ fn a_bus_given_to_a_decoder_is_the_same_as_its_lines_and_later_changes_leave_the
     done(&mut shell, Command::UngroupBus(bus));
     assert_eq!(channels(&shell, by_bus), before);
 }
+
+// ---- A bus of virtual channels (user story 5, T036) --------------------------------------------
+
+/// Waits until no instance is decoding.
+fn settle(shell: &mut Shell) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    loop {
+        shell.poll(std::time::Instant::now());
+        let busy = shell.state().decoders.instances.iter().any(|i| {
+            i.state == la_host::decoders::InstanceState::Running
+                || (i.state == la_host::decoders::InstanceState::Waiting && i.ready)
+        });
+        if !busy && shell.state().operation.is_none() {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "did not settle");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+/// The bytes written to the expander, one write each.
+const WRITES: [u8; 3] = [0x5A, 0xC3, 0xF0];
+
+/// A capture of the writes of [`WRITES`], I2C on channels 0 and 1 with the expander stacked on
+/// it and its `P4` to `P7` shown: (shell, expander).
+fn expander(dir: &TempDir) -> (Shell, u32) {
+    let writes: Vec<Vec<u8>> = WRITES.iter().map(|b| vec![*b]).collect();
+    let path = common::expander_file(dir, &writes);
+    let mut shell = open(dir, "home", &path);
+    let i2c = add_decoder(&mut shell, "i2c");
+    for (role, channel) in [("scl", 0), ("sda", 1)] {
+        done(
+            &mut shell,
+            Command::SetDecoderChannel {
+                id: i2c,
+                role: role.into(),
+                channel: Some(ChannelRef::Physical(channel)),
+            },
+        );
+    }
+    let expander = add_decoder(&mut shell, la_decoders::decoders::pcf8574::ID);
+    done(
+        &mut shell,
+        Command::StackDecoder {
+            id: expander,
+            source: la_decoders::setup::Source::Instance(i2c),
+        },
+    );
+    settle(&mut shell);
+    for channel in 4..8_u8 {
+        done(
+            &mut shell,
+            Command::ShowVirtualChannel {
+                id: expander,
+                channel,
+                shown: true,
+            },
+        );
+    }
+    (shell, expander)
+}
+
+fn virt(instance: u32, channel: u8) -> ChannelRef {
+    ChannelRef::Virtual { instance, channel }
+}
+
+#[test]
+fn a_bus_of_expander_pins_reads_the_high_nibble_of_each_write() {
+    let dir = TempDir::new("bus-virtual");
+    let (mut shell, expander) = expander(&dir);
+    let p4 = lanes(&shell)
+        .into_iter()
+        .find(|l| l.ends_with(".P4"))
+        .unwrap();
+    let prefix = p4.trim_end_matches('4').to_owned();
+    assert!(matches!(
+        shell.apply(Command::MakeBus {
+            from: BusFrom::Run(virt(expander, 6)),
+        }),
+        Outcome::Done(_)
+    ));
+    let bus = shell.state().presentation.buses[0].clone();
+    assert_eq!(shell.frame_plan(SIZE).buses[0].name, prefix);
+    assert_eq!(bus.low, 4);
+    assert_eq!(
+        (bus.lines[0].bit, bus.lines[0].channel),
+        (0, virt(expander, 4))
+    );
+    assert_eq!(bus.width, 4);
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus: bus.id,
+            mode: BusMode::Hex,
+        },
+    );
+    let plan = shell.frame_plan(SIZE);
+    let segments = &plan.buses[0].segments;
+    let values: Vec<u32> = segments
+        .iter()
+        .filter_map(|s| match s {
+            BusSegment::Value { value, .. } => Some(*value),
+            _ => None,
+        })
+        .collect();
+    let nibbles: Vec<u32> = WRITES.iter().map(|b| u32::from(b >> 4)).collect();
+    assert_eq!(values, nibbles);
+    // Before the first write the pins are not known.
+    assert!(
+        matches!(segments.first(), Some(BusSegment::Unknown { .. })),
+        "{segments:?}"
+    );
+}
+
+#[test]
+fn a_line_of_a_bus_stays_shown_and_goes_with_its_decoder() {
+    let dir = TempDir::new("bus-virtual-lines");
+    let (mut shell, expander) = expander(&dir);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(virt(expander, 4)),
+        },
+    );
+    // Unchecking a line is refused, in the decoder panel, and the lane stays.
+    let before = lanes(&shell);
+    let _ = shell.apply(Command::ShowVirtualChannel {
+        id: expander,
+        channel: 5,
+        shown: false,
+    });
+    let refusal = shell.state().decoders.refusal.as_ref().unwrap();
+    assert_eq!(refusal.code, "bus.line_in_bus");
+    assert_eq!(lanes(&shell), before);
+    // So is hiding it from its lane.
+    assert!(matches!(
+        shell.apply(Command::EditVirtualLane {
+            channel: virt(expander, 5),
+            edit: LaneEdit::Visible(false),
+        }),
+        Outcome::Failed(_)
+    ));
+    assert_eq!(last_notice(&shell).0, "bus.line_in_bus");
+    assert_eq!(shell.state().presentation.buses.len(), 1);
+    // Removing the expander takes the bus with one notice.
+    let _ = shell.apply(Command::RemoveDecoder(expander));
+    if shell
+        .state()
+        .decoders
+        .instances
+        .iter()
+        .any(|i| i.id == expander)
+    {
+        done(&mut shell, Command::Decide(la_host::Decision::Discard));
+    }
+    assert!(shell.state().presentation.buses.is_empty());
+    let removed = notices(&shell)
+        .into_iter()
+        .filter(|n| n == "notice-buses-decoder-removed")
+        .count();
+    assert_eq!(removed, 1);
+}
+
+#[test]
+fn a_physical_and_a_virtual_line_are_of_other_prefixes() {
+    let dir = TempDir::new("bus-virtual-prefix");
+    let (mut shell, expander) = expander(&dir);
+    done(
+        &mut shell,
+        Command::RenameChannel {
+            channel: 0,
+            name: "P4".into(),
+        },
+    );
+    let p5 = shell.channel_identifier(virt(expander, 5));
+    let _ = select(&mut shell, "P4", SelectLaneHow::Replace);
+    let _ = select(&mut shell, &p5, SelectLaneHow::Toggle);
+    assert!(matches!(
+        shell.apply(Command::MakeBus {
+            from: BusFrom::Selection,
+        }),
+        Outcome::Failed(_)
+    ));
+    let (code, text) = last_notice(&shell);
+    assert_eq!(code, "bus.other_prefix");
+    assert_eq!(text.as_deref(), Some(p5.as_str()));
+    assert!(shell.state().presentation.buses.is_empty());
+}

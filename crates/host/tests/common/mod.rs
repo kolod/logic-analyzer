@@ -301,3 +301,82 @@ pub fn shell_showing(dir: &TempDir, snapshot: Snapshot, shown: u8) -> Shell {
     }));
     shell
 }
+
+/// An I2C bus under construction, `(sda, scl)` per sample, 16 samples to a clock period.
+#[derive(Default)]
+pub struct I2cBus(pub Vec<(bool, bool)>);
+
+impl I2cBus {
+    pub fn raw(&mut self, sda: bool, scl: bool, n: usize) {
+        self.0.extend(std::iter::repeat_n((sda, scl), n));
+    }
+
+    pub fn bit(&mut self, bit: bool) {
+        self.raw(bit, false, 4);
+        self.raw(bit, true, 8);
+        self.raw(bit, false, 4);
+    }
+
+    pub fn byte(&mut self, value: u8) {
+        for i in 0..8 {
+            self.bit(value >> (7 - i) & 1 != 0);
+        }
+        self.bit(false);
+    }
+
+    /// One write of `data` to the expander at 0x20.
+    pub fn write(&mut self, data: &[u8]) {
+        self.raw(true, true, 64);
+        self.raw(false, true, 4);
+        self.byte(0x20 << 1);
+        for value in data {
+            self.byte(*value);
+        }
+        self.raw(false, false, 4);
+        self.raw(false, true, 4);
+        self.raw(true, true, 64);
+    }
+}
+
+/// A file `bus.lasession` in `dir` of a closed capture on two channels (SCL 0, SDA 1) holding one
+/// I2C write to the PCF8574 at 0x20 for each entry of `writes`.
+pub fn expander_file(dir: &TempDir, writes: &[Vec<u8>]) -> std::path::PathBuf {
+    let mut bus = I2cBus::default();
+    for data in writes {
+        bus.write(data);
+    }
+    bus.raw(true, true, 64);
+    let words: Vec<u32> = bus
+        .0
+        .iter()
+        .map(|(sda, scl)| u32::from(*scl) | (u32::from(*sda) << 1))
+        .collect();
+    let mut capture = la_storage::Capture::new(la_storage::CaptureConfig {
+        channels: 2,
+        sample_rate_hz: 1_000_000,
+        limits: la_storage::Limits::default(),
+    })
+    .unwrap();
+    capture.append(0, &words).unwrap();
+    capture.close().unwrap();
+    let description = la_devices::CaptureDescription::restore(la_devices::SavedDescription {
+        device_id: "test:bus".to_owned(),
+        device_name: "Test bus".to_owned(),
+        simulated: false,
+        seed: None,
+        requested_sample_rate_hz: 1_000_000,
+        sample_rate_hz: 1_000_000,
+        channels: 2,
+        enabled_mask: la_devices::ChannelSet::from_u32(0b11),
+        trigger: None,
+        samples_before_trigger: 0,
+        pattern: None,
+        pre_trigger_samples: 0,
+        started_at: std::time::SystemTime::UNIX_EPOCH,
+    })
+    .unwrap();
+    let path = dir.path().join("bus.lasession");
+    let data = la_session::SessionData::new(description, capture.reader().snapshot());
+    la_session::save_blocking(&path, &data, &la_session::Control::new()).unwrap();
+    path
+}

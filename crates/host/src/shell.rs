@@ -1102,6 +1102,15 @@ impl Shell {
                 changed(Changes::DECODERS)
             }
             Command::EditVirtualLane { channel, edit } => {
+                // A line of a bus stays shown: the bus is ungrouped first.
+                if matches!(edit, crate::presentation::LaneEdit::Visible(false))
+                    && state.presentation.bus_of(channel).is_some()
+                {
+                    return Err(Reject::Failed(error::bus_refused(
+                        error::BUS_LINE_IN_BUS,
+                        "hide a virtual lane that is a line of a bus",
+                    )));
+                }
                 if !state.presentation.edit_virtual_lane(channel, &edit) {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
                 }
