@@ -23,6 +23,10 @@ pub const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 pub const PANEL_WIDTH_RANGE: (u32, u32) = (220, 480);
 /// The width of the panel until the user changes it.
 pub const DEFAULT_PANEL_WIDTH: u32 = 280;
+/// The narrowest and the widest the legend at the left of the signals may be, in logical pixels.
+pub const LEGEND_WIDTH_RANGE: (u32, u32) = (80, 480);
+/// The width of the legend until the user changes it.
+pub const DEFAULT_LEGEND_WIDTH: u32 = 112;
 
 /// The most recent files that are remembered.
 pub const MAX_RECENT_FILES: usize = 15;
@@ -140,6 +144,9 @@ pub struct Settings {
     /// The width of the panel at the right edge in logical pixels (kept within
     /// [`PANEL_WIDTH_RANGE`]); absent means [`DEFAULT_PANEL_WIDTH`].
     pub panel_width: Option<u32>,
+    /// The width of the legend at the left of the signals in logical pixels (kept within
+    /// [`LEGEND_WIDTH_RANGE`]); absent means [`DEFAULT_LEGEND_WIDTH`].
+    pub legend_width: Option<u32>,
     /// The chains of boards the user defined; one board is in at most one of them.
     pub chains: Vec<ChainSetting>,
     /// Fields written by a newer version, kept as they are.
@@ -167,6 +174,7 @@ impl Default for Settings {
             side_panel: None,
             unsaved_choice: None,
             panel_width: None,
+            legend_width: None,
             chains: Vec::new(),
             unknown: BTreeMap::new(),
         }
@@ -225,6 +233,9 @@ impl Settings {
         self.panel_width = self
             .panel_width
             .map(|w| w.clamp(PANEL_WIDTH_RANGE.0, PANEL_WIDTH_RANGE.1));
+        self.legend_width = self
+            .legend_width
+            .map(|w| w.clamp(LEGEND_WIDTH_RANGE.0, LEGEND_WIDTH_RANGE.1));
         if self.window.is_some_and(|w| !w.is_usable()) {
             self.window = None;
         }

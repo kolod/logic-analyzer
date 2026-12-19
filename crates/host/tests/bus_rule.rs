@@ -46,9 +46,13 @@ fn eight_lines_named_alike_make_a_bus_with_the_lowest_number_as_bit_0() {
 }
 
 #[test]
-fn the_prefix_ignores_case() {
+fn the_prefix_keeps_its_case() {
     let input = physical(&["d0", "D1"]);
-    assert_eq!(bus_rule(&input, free).unwrap().width, 2);
+    let refusal = bus_rule(&input, free).unwrap_err();
+    assert_eq!(refusal.channel, Some(ChannelRef::Physical(1)));
+    assert!(matches!(refusal.reason, BusRefusalReason::OtherPrefix));
+    let input = physical(&["d0", "d1"]);
+    assert_eq!(bus_rule(&input, free).unwrap().prefix, "d");
 }
 
 #[test]

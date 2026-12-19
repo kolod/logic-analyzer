@@ -342,6 +342,9 @@ pub enum Command {
     /// Sets the width of the panel at the right edge in logical pixels, kept within
     /// `settings::PANEL_WIDTH_RANGE`. Saved in the settings.
     SetPanelWidth(u32),
+    /// Sets the width of the legend at the left of the signals in logical pixels, kept within
+    /// `settings::LEGEND_WIDTH_RANGE`. Saved in the settings.
+    SetLegendWidth(u32),
     /// Remembers the answer to the question about an unsaved capture (`Some(Save)` or
     /// `Some(Discard)`: the question is not asked again and the answer is applied) or goes back to
     /// asking (`None`). `Cancel` cannot be remembered and is ignored. Saved in the settings.
@@ -822,6 +825,7 @@ impl Command {
             Command::SetSidePanel(_) => "set_side_panel",
             Command::SetUnsavedChoice(_) => "set_unsaved_choice",
             Command::SetPanelWidth(_) => "set_panel_width",
+            Command::SetLegendWidth(_) => "set_legend_width",
             Command::ScrollToEdge { .. } => "scroll_to_edge",
             Command::MakeBus { .. } => "make_bus",
             Command::UngroupBus(_) => "ungroup_bus",

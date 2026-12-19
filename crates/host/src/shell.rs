@@ -1473,6 +1473,12 @@ impl Shell {
                 let saved = self.persist_settings(state);
                 changed(Changes::SETTINGS | saved)
             }
+            Command::SetLegendWidth(width) => {
+                let (low, high) = crate::settings::LEGEND_WIDTH_RANGE;
+                state.settings.legend_width = Some(width.clamp(low, high));
+                let saved = self.persist_settings(state);
+                changed(Changes::SETTINGS | saved)
+            }
             Command::SetUnsavedChoice(choice) => {
                 if choice == Some(Decision::Cancel) {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));

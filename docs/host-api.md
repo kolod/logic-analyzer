@@ -1,6 +1,6 @@
 # Host API
 
-Version: 5.0
+Version: 5.1
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -102,7 +102,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `ResetPresentation` | defaults for names, colours, order, heights and visibility; since 5.0 it also removes every bus and clears the lane selection |
 | Buses (5.0) | `MakeBus { from }` | makes a bus (`specs/028-channel-buses`): `BusFrom::Run(channel)` takes the longest unbroken run of numbers of the channel's prefix that holds it, `BusFrom::Selection` the selected lanes (gaps in the numbers are missing lines). The bus is shown as lines, unfolded, in the colour of its bit 0; its lines move together after its bit 0, and the selection is cleared. Refused with `bus.repeat`, `bus.other_prefix`, `bus.no_number`, `bus.in_bus`, `bus.too_wide` or `bus.too_few`, each naming the channel it failed on |
 | | `UngroupBus(bus)` | removes the bus; its lines stay where they are, as separate lanes; an unknown id is ignored |
-| | `RenameBus { bus, name }` | sanitized, at most 64 characters; empty gives the default name back (derived each time it is shown); refused with `bus.name_has_dot` or `bus.name_taken` (a channel or another bus has the name, ignoring case) |
+| | `RenameBus { bus, name }` | sanitized, at most 64 characters; empty gives the default name back (derived each time it is shown); refused with `bus.name_has_dot` or `bus.name_taken` (a channel or another bus has the name; since 5.1 the case counts) |
 | | `SetBusMode { bus, mode }` | `BusMode::Lines` (a header and its lines) or `BusMode::Hex` (one lane with the value in hexadecimal) |
 | | `FoldBus { bus, folded }` | folds or unfolds the lines of a bus shown as lines |
 | | `EditBus { bus, edit }` | `LaneEdit::Colour` or `LaneEdit::Height` of the bus lane; `Rename` is `RenameBus`, and `Visible` is ignored: a bus is not hidden |
@@ -111,6 +111,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Side panel | `SetSidePanel(SidePanel)` | the view of the panel at the right edge: `Capture` (the default), `Decoders`, `Markers` or `Hidden`; kept in the settings |
 | | `ScrollToEdge { target, direction }` | `target` is `EdgeTarget::Channel(ChannelRef)` or, since 5.0, `EdgeTarget::Bus(id)` (the nearest change of any shown line of the bus); the window moves, zoom unchanged, so that the first real edge of the channel beyond the window on that side (`Next`: at or after its end; `Previous`: before its start) is a quarter of the window from the side it came from; follow-latest turns off; ignored when there is no such edge |
 | | `SetPanelWidth(u32)` | the width of the panel in logical pixels, kept within 220 to 480 (the default is 280); kept in the settings (`panel_width`) |
+| | `SetLegendWidth(u32)` | the width of the legend at the left of the signals in logical pixels (5.1), kept within `settings::LEGEND_WIDTH_RANGE`, 80 to 480 (the default is 112); kept in the settings (`legend_width`) |
 | Unsaved data | `SetUnsavedChoice(Option<Decision>)` | remembers the answer to the question about an unsaved capture (`Some(Save)` or `Some(Discard)`: the question is no longer asked and the answer is applied as if it had been given; `None`: ask every time; `Some(Cancel)` is ignored, since a remembered Cancel would silently stop quitting and opening); kept in the settings (`unsaved_choice`: `save` or `discard`; any other word asks). A remembered Save of a capture that has no file yet still asks for a name (`needs_path`); the question about removing a decoder is always asked |
 | Recent files | `RemoveRecentFile(path)` / `ClearRecentFiles` | edit the list of the 15 most recent files |
 | Markers | `BeginPlacement(Kind)` | starts placing a single or a pair marker with the mouse; nothing is added until `FixPlacement`; the same kind again cancels, the other kind switches; ignored without a capture, at 64 markers, or while saving, loading or cropping |
@@ -348,10 +349,12 @@ channel is in at most one bus. A bus is part of the presentation: no decoder rea
 from a bus refers to its channels.
 
 The rule of names (`buses::bus_rule`): each identifier is split into a prefix and a trailing decimal
-number; the channels must share the prefix (ignoring case), have distinct numbers, and span at most 32
-numbers; a gap in the numbers is a missing line, which counts as 0 in the value. Renaming a line of a bus
-so that it breaks the rule is refused with `bus.line_rename` (a change of case passes), and
-`RenameChannel` refuses a name a bus has with `bus.name_taken`. The default name is the prefix without
+number; the channels must share the prefix (case included since 5.1), have distinct numbers, and span
+at most 32 numbers; a gap in the numbers is a missing line, which counts as 0 in the value. Renaming a
+line of a bus so that it breaks the rule is refused with `bus.line_rename` (since 5.1 a change of case
+of the prefix breaks it too), and `RenameChannel` refuses a name a bus has with `bus.name_taken`; since
+5.1 the case of a bus name counts there and in `RenameBus`. Channel names among themselves are still
+compared ignoring case. The default name is the prefix without
 a trailing space, `_` or `-`; when a channel or another bus has it, `{prefix}[{high}:{low}]`, then that
 followed by ` 2`, ` 3` …
 
@@ -515,6 +518,11 @@ text), capture and operation lifecycle, and every failure with its code and tech
 signal data, channel names or marker names.
 
 ## Compatibility
+
+Version 5.1 adds `SetLegendWidth` and `Settings::legend_width`, and makes the names of buses
+case-sensitive: the rule of names compares prefixes with their case (`d0` and `D1` are of other
+prefixes, and renaming a line `D3` to `d3` is refused with `bus.line_rename`), and a bus name clashes only
+with a channel or bus name of the same case. A shell needs no change.
 
 Version 5.0 (channel buses, spec 028) breaks 4.x: `LaneSlot` gains `Bus(usize)`, so a shell that
 matches on it must handle it; `ScrollToEdge` takes `target: EdgeTarget` instead of `channel`;

@@ -478,13 +478,18 @@ the lines' edges.
   Rewrite "Editing a channel in the legend" for the click that selects and the second click that renames (FR-032).
 - [X] T042 [P] Check every new key in the six languages with the localization tests of `crates/i18n` (plurals where
   counts appear). Check that long German entries fit the lane menu.
-- [ ] T043 Run the whole check:
+- [X] T043 Run the whole check:
   - `cargo fmt --all --check`;
   - `cargo clippy --workspace --all-targets -- -D warnings`;
   - `cargo +1.85 check --workspace --exclude la-app --all-targets --all-features`;
   - `cargo test --workspace`, locally (`--exclude la-app` plus the la-app binary tests on Windows) and on Cubie
     through the pre-push hook;
   - `cargo bench -p la-host --bench frame_plan`, compared with the baseline (SC-003).
+- [X] T046 Feedback from the manual run (FR-033, FR-034, case-sensitive buses): bus names and the prefix of the
+  rule keep their case in `crates/host/src/buses.rs`; `SetLegendWidth` and `Settings::legend_width` in
+  `crates/host/src/{command,shell,settings}.rs` (host API 5.1); the legend's edge is dragged, Tab goes on to the next
+  channel and a click on another name switches the edit in `crates/app/src/{signal_view,app,lane_layout,decoder_view}.rs`;
+  tests in `crates/host/tests/{buses,bus_rule,side_panel}.rs` and the app; `docs/user-guide.md`, `docs/host-api.md`.
 - [ ] T044 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
   `specs/028-channel-buses/quickstart.md`.
 - [ ] T045 After the merge, mark 028 as merged in `roadmap.md`.

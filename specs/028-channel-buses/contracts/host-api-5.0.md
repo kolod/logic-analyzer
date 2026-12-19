@@ -25,7 +25,7 @@ the repository, `la-app`, is updated in the same merge.
 | `MoveLane` | a `Bus` position moves the whole bus; a line of a bus cannot be moved alone (`bus.line_moved`) |
 | `ScrollToEdge { target, direction }` | `target: EdgeTarget = Channel(ChannelRef) \| Bus(u32)`; for a bus, the nearest change of any line |
 | `PickLane(LaneSlot::Bus(n))` | for the first line of a bus role it fills the role from the bus; for any other role it is refused with `bus.pick_value_lane` when the bus is shown as a value |
-| `RenameChannel` | refused with `bus.name_taken` when a bus has the name. For a line of a bus, refused with `bus.line_rename` when the new name breaks the rule; a change of case passes |
+| `RenameChannel` | refused with `bus.name_taken` when a bus has the name. For a line of a bus, refused with `bus.line_rename` when the new name breaks the rule; since 5.1 a change of case breaks it too |
 | `ShowVirtualChannel { shown: false }` | refused with `bus.line_in_bus` for a channel in a bus |
 | `BeginPlacement`, `FixPlacement`, marker drags | `Pointer` gains `bus: Option<u32>`, the bus whose lane the pointer is over. It snaps to the nearest change of any line of that bus, and `Snapped::channel` names the line |
 | `RemoveDecoder` | its virtual lines leave their buses. A bus with fewer than two lines left is ungrouped, and one notice names it |

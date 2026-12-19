@@ -2,7 +2,8 @@
 //! and the landing place of a dragged lane. Pure functions, so that drawing, hit tests and the
 //! in-place editor all read the same numbers (`specs/014-gui-improvements/research.md` R4).
 
-/// Width of the legend strip (the column left of the waveforms), in logical pixels.
+/// Width of the legend strip (the column left of the waveforms), in logical pixels, until the
+/// user drags its edge (`settings::DEFAULT_LEGEND_WIDTH`).
 pub const GUTTER: f32 = 112.0;
 /// Height of the time axis, in logical pixels.
 pub const AXIS_HEIGHT: f32 = 28.0;
@@ -86,6 +87,8 @@ pub struct Layout {
     area: f32,
     offset: f32,
     total: f32,
+    /// The width of the legend strip.
+    gutter: f32,
 }
 
 impl Layout {
@@ -135,7 +138,15 @@ impl Layout {
             area: area_height,
             offset,
             total,
+            gutter: GUTTER,
         }
+    }
+
+    /// The same layout with a legend strip `gutter` pixels wide.
+    #[must_use]
+    pub fn with_gutter(mut self, gutter: f32) -> Self {
+        self.gutter = gutter;
+        self
     }
 
     /// The place of a lane.
@@ -167,7 +178,7 @@ impl Layout {
     /// bar (all of it is its name).
     #[must_use]
     pub fn zone_at(&self, x: f32, y: f32) -> Option<Hit> {
-        if !(0.0..GUTTER).contains(&x) || y < AXIS_HEIGHT {
+        if !(0.0..self.gutter).contains(&x) || y < AXIS_HEIGHT {
             return None;
         }
         for (index, lane) in self.lanes.iter().enumerate() {
