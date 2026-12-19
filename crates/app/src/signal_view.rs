@@ -9,6 +9,7 @@
 //! drag on the border below a lane changes its height (`specs/014-gui-improvements`). The geometry
 //! comes from [`crate::lane_layout`], so drawing and hit tests agree.
 
+use std::collections::BTreeSet;
 use std::time::{Duration, Instant};
 
 use iced::alignment::Vertical;
@@ -22,7 +23,7 @@ use la_host::plan::{
 };
 use la_host::presentation::{Colour, LaneEdit, PALETTE_SIZE};
 use la_host::sample_marks::{DOT_DIAMETER, SIGNAL_WIDTH, SampleMark, sample_marks};
-use la_host::{Command, EdgeDirection, ZoomAnchor, ZoomFactor};
+use la_host::{Command, EdgeDirection, SelectLaneHow, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
 
 use crate::app::Message;
@@ -89,6 +90,8 @@ pub struct SignalView<'a> {
     pub joining: Option<u32>,
     /// Whether dots mark the places where the signals were measured (spec 018).
     pub sample_marks: bool,
+    /// The lanes selected to make a bus of (`specs/028-channel-buses`), by channel.
+    pub selected: &'a BTreeSet<ChannelRef>,
 }
 
 /// A press in the legend strip that has not been released yet.
@@ -97,6 +100,9 @@ struct Press {
     lane: usize,
     zone: Zone,
     at: Point,
+    /// A plain press on the name of a lane that was already selected: released without a drag,
+    /// it starts the rename (research R7).
+    renames: bool,
 }
 
 /// What a drag in the legend strip is doing.
@@ -1436,12 +1442,38 @@ impl canvas::Program<Message> for SignalView<'_> {
                             start_y: position.y,
                         });
                     }
+                    // A press on the name of a channel lane selects it: alone, Ctrl toggles it,
+                    // Shift takes the range from the anchor. A plain press on a selected name
+                    // keeps the selection, and its click renames.
+                    let mut renames = false;
+                    let mut select = None;
+                    if zone == Zone::Name
+                        && let Some(signal) = self.signal_at(lane)
+                    {
+                        let how = if state.modifiers.shift() {
+                            Some(SelectLaneHow::Range)
+                        } else if state.modifiers.command() {
+                            Some(SelectLaneHow::Toggle)
+                        } else if self.selected.contains(&signal.channel) {
+                            renames = true;
+                            None
+                        } else {
+                            Some(SelectLaneHow::Replace)
+                        };
+                        select = how.map(|how| Command::SelectLane { lane, how });
+                    }
                     state.press = Some(Press {
                         lane,
                         zone,
                         at: position,
+                        renames,
                     });
-                    return Some(canvas::Action::capture());
+                    return Some(match select {
+                        Some(command) => {
+                            canvas::Action::publish(Message::Run(command)).and_capture()
+                        }
+                        None => canvas::Action::capture(),
+                    });
                 }
                 // A click on the edge button scrolls to the edge and does nothing else.
                 if let Some((channel, direction, rectangle)) =
@@ -1666,7 +1698,17 @@ impl canvas::Program<Message> for SignalView<'_> {
                                         folded: !bus.folded,
                                     }
                                 }
-                                Zone::Name | Zone::Border => return None,
+                                // The name of the header: the editor opens over it.
+                                Zone::Name => {
+                                    let top = layout.lane(press.lane).map_or(AXIS_HEIGHT, |l| {
+                                        name_centre(l.top, l.height) - EDITOR_HALF
+                                    });
+                                    return Some(
+                                        canvas::Action::publish(Message::EditBusName(bus.id, top))
+                                            .and_capture(),
+                                    );
+                                }
+                                Zone::Border => return None,
                             };
                             return Some(
                                 canvas::Action::publish(Message::Run(command)).and_capture(),
@@ -1688,6 +1730,8 @@ impl canvas::Program<Message> for SignalView<'_> {
                                 };
                                 Some(canvas::Action::publish(Message::Run(command)).and_capture())
                             }
+                            // A click that only selected (or a Ctrl or Shift click) does not rename.
+                            Zone::Name if !press.renames => None,
                             Zone::Name => {
                                 // The editor opens over the name: its top, for the app to place.
                                 let top = layout.lane(press.lane).map_or(AXIS_HEIGHT, |l| {
@@ -1947,6 +1991,14 @@ impl SignalView<'_> {
         colour: Color,
     ) {
         let left = BAR_WIDTH + 6.0;
+        // A selected lane: its legend is tinted in its colour.
+        if self.selected.contains(&signal.channel) {
+            frame.fill_rectangle(
+                Point::new(BAR_WIDTH, top),
+                Size::new(GUTTER - BAR_WIDTH, height),
+                Color { a: 0.18, ..colour },
+            );
+        }
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
         let number = if two_lines || signal.marks.is_some() {
@@ -2371,6 +2423,9 @@ impl SignalView<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No lane selected.
+    static NO_SELECTION: BTreeSet<ChannelRef> = BTreeSet::new();
     use iced::widget::canvas::Program;
     use iced::{Point, Rectangle, mouse};
     use la_host::plan::MarkerPlan;
@@ -2397,6 +2452,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         // The width is reported first, as the view does on its first event.
@@ -2534,6 +2590,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         let at = mouse::Cursor::Available(Point::new(400.0, 200.0));
@@ -2689,6 +2746,16 @@ mod tests {
         state: &mut ViewState,
         events: &[(canvas::Event, Point)],
     ) -> Vec<Message> {
+        drive_selected(plan, &NO_SELECTION, state, events)
+    }
+
+    /// As [`drive`], with the lanes of `selected` selected.
+    fn drive_selected(
+        plan: &FramePlan,
+        selected: &BTreeSet<ChannelRef>,
+        state: &mut ViewState,
+        events: &[(canvas::Event, Point)],
+    ) -> Vec<Message> {
         let cache = Cache::new();
         let localizer = la_i18n::Localizer::new(la_i18n::Language::En);
         let view = SignalView {
@@ -2702,6 +2769,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected,
         };
         let bounds = Rectangle::new(Point::ORIGIN, iced::Size::new(900.0, 500.0));
         state.reported_width = bounds.width - GUTTER;
@@ -2805,6 +2873,7 @@ mod tests {
             drag_end: None,
             joining: None,
             sample_marks: false,
+            selected: &NO_SELECTION,
         }
     }
 
@@ -3078,10 +3147,28 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_the_name_opens_the_editor_over_that_lane() {
+    fn a_click_on_the_name_selects_the_lane_and_a_click_on_a_selected_name_renames_it() {
         let (plan, _shell) = plan_with_channels();
         let at = Point::new(60.0, 120.0); // lane 1 (100..172)
         let published = drive(&plan, &mut ViewState::default(), &[press(at), release(at)]);
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::SelectLane {
+                    lane: 1,
+                    how: SelectLaneHow::Replace
+                })]
+            ),
+            "{published:?}"
+        );
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[1].channel)].into();
+        let published = drive_selected(
+            &plan,
+            &selected,
+            &mut ViewState::default(),
+            &[press(at), release(at)],
+        );
         assert_eq!(published.len(), 1, "{published:?}");
         let Message::EditChannelName(channel, top) = &published[0] else {
             panic!("{published:?}");
@@ -3101,14 +3188,24 @@ mod tests {
             &mut ViewState::default(),
             &[press(start), moved(down), release(down)],
         );
+        // The press selects the lane, the drag moves it.
         assert!(
-            matches!(published.as_slice(), [Message::MoveLane { from: 0, to: 3 }]),
+            matches!(
+                published.as_slice(),
+                [
+                    Message::Run(Command::SelectLane { lane: 0, .. }),
+                    Message::MoveLane { from: 0, to: 3 }
+                ]
+            ),
             "{published:?}"
         );
-        // A movement under the threshold is a click on the name.
+        // A movement under the threshold is a click on the name: on a selected one, a rename.
         let near = Point::new(62.0, 52.0);
-        let published = drive(
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[0].channel)].into();
+        let published = drive_selected(
             &plan,
+            &selected,
             &mut ViewState::default(),
             &[press(start), moved(near), release(near)],
         );
@@ -3116,14 +3213,20 @@ mod tests {
             matches!(published.as_slice(), [Message::EditChannelName(..)]),
             "{published:?}"
         );
-        // Released outside the strip: cancelled.
+        // Released outside the strip: the move is cancelled (the press selected the lane).
         let outside = Point::new(500.0, 300.0);
         let published = drive(
             &plan,
             &mut ViewState::default(),
             &[press(start), moved(outside), release(outside)],
         );
-        assert!(published.is_empty(), "{published:?}");
+        assert!(
+            matches!(
+                published.as_slice(),
+                [Message::Run(Command::SelectLane { .. })]
+            ),
+            "{published:?}"
+        );
     }
 
     /// The plan of four channels with a decoder lane put between the first and the second one.
@@ -3236,8 +3339,10 @@ mod tests {
             "{published:?}"
         );
         let name = Point::new(60.0, 120.0);
-        let published = drive(
+        let selected: BTreeSet<ChannelRef> = [channel].into();
+        let published = drive_selected(
             &plan,
+            &selected,
             &mut ViewState::default(),
             &[press(name), release(name)],
         );
@@ -3951,5 +4056,55 @@ mod tests {
         assert_eq!(shape.text(0xA5, 2.0), None);
         let wide = ValueShape { digits: 8, ..shape };
         assert_eq!(wide.text(0x1234, 500.0).as_deref(), Some("0x00001234"));
+    }
+
+    fn modifiers(modifiers: iced::keyboard::Modifiers) -> (canvas::Event, Point) {
+        (
+            canvas::Event::Keyboard(iced::keyboard::Event::ModifiersChanged(modifiers)),
+            Point::ORIGIN,
+        )
+    }
+
+    #[test]
+    fn shift_takes_a_range_and_ctrl_toggles_and_neither_renames() {
+        let (plan, _shell) = plan_with_channels();
+        let at = Point::new(60.0, 200.0); // lane 2 (172..244)
+        let selected: BTreeSet<ChannelRef> =
+            [ChannelRef::Physical(plan.channels[2].channel)].into();
+        for (held, how) in [
+            (iced::keyboard::Modifiers::SHIFT, SelectLaneHow::Range),
+            (iced::keyboard::Modifiers::CTRL, SelectLaneHow::Toggle),
+        ] {
+            // Even on a selected lane, a click with Shift or Ctrl only selects.
+            let published = drive_selected(
+                &plan,
+                &selected,
+                &mut ViewState::default(),
+                &[modifiers(held), press(at), release(at)],
+            );
+            assert!(
+                matches!(
+                    published.as_slice(),
+                    [Message::Run(Command::SelectLane { lane: 2, how: h })] if *h == how
+                ),
+                "{published:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_click_on_the_name_of_a_bus_header_renames_the_bus() {
+        let (plan, _shell) = plan_with_a_bus();
+        let id = plan.buses[0].id;
+        let name = Point::new(60.0, 50.0);
+        let published = drive(
+            &plan,
+            &mut ViewState::default(),
+            &[press(name), release(name)],
+        );
+        assert!(
+            matches!(published.as_slice(), [Message::EditBusName(b, _)] if *b == id),
+            "{published:?}"
+        );
     }
 }

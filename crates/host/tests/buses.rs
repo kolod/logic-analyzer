@@ -11,12 +11,14 @@ mod common;
 
 use common::{TempDir, finished_shell, shell_showing, snapshot_with_edges};
 use la_decoders::ChannelRef;
+use la_host::Activity;
 use la_host::buses::{BusMode, LaneAction};
 use la_host::notices::NoticeContent;
 use la_host::plan::{BusSegment, LaneSlot};
 use la_host::presentation::{Colour, LaneEdit};
 use la_host::window::ViewSize;
 use la_host::{BusFrom, Command, Outcome, Shell};
+use la_host::{ConfigEdit, SelectLaneHow};
 
 const SIZE: ViewSize = ViewSize {
     pixels: 800,
@@ -438,4 +440,523 @@ fn shown_as_a_value_a_port_reads_its_bytes_at_every_zoom() {
             .count();
         assert_eq!(changes, BYTES.len() - 1, "{pixels} px");
     }
+}
+
+/// The position of the lane `name` (as [`lanes`] writes it) among the shown lanes.
+fn at(shell: &Shell, name: &str) -> usize {
+    let lanes = lanes(shell);
+    lanes
+        .iter()
+        .position(|l| l == name)
+        .unwrap_or_else(|| panic!("no lane {name} in {lanes:?}"))
+}
+
+fn select(shell: &mut Shell, name: &str, how: SelectLaneHow) -> Outcome {
+    let lane = at(shell, name);
+    shell.apply(Command::SelectLane { lane, how })
+}
+
+/// The selected lanes, by identifier, in channel order.
+fn selected(shell: &Shell) -> Vec<String> {
+    shell
+        .state()
+        .lane_selection
+        .lanes
+        .iter()
+        .map(|c| shell.channel_identifier(*c))
+        .collect()
+}
+
+/// The style of channel `index`.
+fn style(shell: &Shell, index: u8) -> &la_host::presentation::ChannelStyle {
+    let channels = &shell.state().presentation.channels;
+    channels.iter().find(|s| s.index == index).unwrap()
+}
+
+/// Records again, with the channels of `mask`.
+fn capture(shell: &mut Shell, mask: u32) {
+    done(
+        shell,
+        Command::EditConfig(ConfigEdit::Channels(la_devices::ChannelSet::from_u32(mask))),
+    );
+    if let Outcome::NeedsDecision(_) = shell.apply(Command::StartCapture) {
+        done(shell, Command::Decide(la_host::Decision::Discard));
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while shell.state().activity != Activity::Idle {
+        shell.poll(std::time::Instant::now());
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the capture did not end"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn lanes_are_selected_alone_toggled_and_by_range_over_channel_lanes_only() {
+    let dir = TempDir::new("bus-select");
+    let mut shell = named(
+        &dir,
+        ["X0", "X1", "Y0", "Y1", "Y2", "Z", "W", "Q", "R", "S"],
+    );
+    assert!(matches!(make_run(&mut shell, "Y1"), Outcome::Done(_)));
+    assert_eq!(
+        lanes(&shell),
+        ["X0", "X1", "[Y]", "Y0", "Y1", "Y2", "Z", "W", "Q", "R", "S"]
+    );
+    for (descriptor, create) in la_decoders::testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    done(
+        &mut shell,
+        Command::AddDecoder {
+            decoder: "i2c".into(),
+        },
+    );
+    let i2c = shell.state().decoders.instances[0].id;
+    for (role, index) in [("scl", 8), ("sda", 9)] {
+        done(
+            &mut shell,
+            Command::SetDecoderChannel {
+                id: i2c,
+                role: role.into(),
+                channel: Some(ChannelRef::Physical(index)),
+            },
+        );
+    }
+    // Its lane is shown once it has decoded.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while shell
+        .state()
+        .decoders
+        .instances
+        .iter()
+        .any(|i| i.state == la_host::decoders::InstanceState::Running)
+    {
+        shell.poll(std::time::Instant::now());
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let decoder = format!("decoder {i2c}");
+    // The decoder lane between W and Q.
+    let (from, to) = (at(&shell, &decoder), at(&shell, "Q"));
+    done(&mut shell, Command::MoveLane { from, to });
+    assert_eq!(at(&shell, &decoder) + 1, at(&shell, "Q"));
+
+    assert!(matches!(
+        select(&mut shell, "X1", SelectLaneHow::Replace),
+        Outcome::Done(_)
+    ));
+    assert_eq!(selected(&shell), ["X1"]);
+    // A range from the anchor skips the header of the bus and the decoder lane.
+    assert!(matches!(
+        select(&mut shell, "Q", SelectLaneHow::Range),
+        Outcome::Done(_)
+    ));
+    assert_eq!(selected(&shell), ["X1", "Y0", "Y1", "Y2", "Z", "W", "Q"]);
+    assert_eq!(
+        shell.state().lane_selection.anchor,
+        Some(channel(&shell, "X1"))
+    );
+    // Backwards from the same anchor.
+    assert!(matches!(
+        select(&mut shell, "X0", SelectLaneHow::Range),
+        Outcome::Done(_)
+    ));
+    assert_eq!(selected(&shell), ["X0", "X1"]);
+    // Toggle takes a lane out and puts one in, and moves the anchor.
+    assert!(matches!(
+        select(&mut shell, "X0", SelectLaneHow::Toggle),
+        Outcome::Done(_)
+    ));
+    assert!(matches!(
+        select(&mut shell, "S", SelectLaneHow::Toggle),
+        Outcome::Done(_)
+    ));
+    assert_eq!(selected(&shell), ["X1", "S"]);
+    assert_eq!(
+        shell.state().lane_selection.anchor,
+        Some(channel(&shell, "S"))
+    );
+    // The header of a bus and a decoder lane are not selected; the same selection is no change.
+    for name in ["[Y]", decoder.as_str()] {
+        assert!(matches!(
+            select(&mut shell, name, SelectLaneHow::Toggle),
+            Outcome::Ignored(_)
+        ));
+    }
+    assert!(matches!(
+        shell.apply(Command::SelectLane {
+            lane: 99,
+            how: SelectLaneHow::Replace
+        }),
+        Outcome::Ignored(_)
+    ));
+    assert_eq!(selected(&shell), ["X1", "S"]);
+    done(&mut shell, Command::ClearLaneSelection);
+    assert!(selected(&shell).is_empty());
+    assert!(matches!(
+        shell.apply(Command::ClearLaneSelection),
+        Outcome::Ignored(_)
+    ));
+
+    // Cleared by a reset, by hiding a lane it holds, and by a capture.
+    let _ = select(&mut shell, "Z", SelectLaneHow::Replace);
+    done(&mut shell, Command::ResetPresentation);
+    assert!(selected(&shell).is_empty());
+    let _ = select(&mut shell, "Channel 5", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "Channel 6", SelectLaneHow::Toggle);
+    done(
+        &mut shell,
+        Command::SetChannelVisible {
+            channel: 6,
+            visible: false,
+        },
+    );
+    assert!(selected(&shell).is_empty());
+    let _ = select(&mut shell, "Channel 5", SelectLaneHow::Replace);
+    // Hiding a lane it does not hold keeps it.
+    done(
+        &mut shell,
+        Command::SetChannelVisible {
+            channel: 7,
+            visible: false,
+        },
+    );
+    assert_eq!(selected(&shell), ["Channel 5"]);
+    capture(&mut shell, 0x3FF);
+    assert!(selected(&shell).is_empty());
+}
+
+#[test]
+fn a_bus_from_the_selection_holds_exactly_it_with_missing_bits_at_0() {
+    let dir = TempDir::new("bus-selection");
+    let mut shell = finished_shell(&dir, 0x7FFF, 2_000, 11);
+    let names: Vec<String> = (0..=12)
+        .map(|n| format!("A{n}"))
+        .chain(["A14".to_owned(), "CLK".to_owned()])
+        .collect();
+    for (channel, name) in names.iter().enumerate() {
+        done(
+            &mut shell,
+            Command::RenameChannel {
+                channel: u8::try_from(channel).unwrap(),
+                name: name.clone(),
+            },
+        );
+    }
+    // A4 to A7 among A0 to A12: exactly those four.
+    let _ = select(&mut shell, "A4", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "A7", SelectLaneHow::Range);
+    // The menu of a selected lane makes the bus of the selection; of another lane, its run.
+    let menu = |shell: &Shell, name: &str| {
+        let plan = shell.frame_plan(SIZE);
+        shell.lane_menu(plan.order()[at(shell, name)])[0].action
+    };
+    assert_eq!(menu(&shell, "A5"), LaneAction::MakeBus(BusFrom::Selection));
+    assert_eq!(
+        menu(&shell, "A9"),
+        LaneAction::MakeBus(BusFrom::Run(channel(&shell, "A9")))
+    );
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Selection,
+        },
+    );
+    assert!(selected(&shell).is_empty());
+    let plan = shell.frame_plan(SIZE);
+    assert_eq!(plan.buses[0].short, "A[7:4]");
+    assert_eq!(plan.buses[0].lines.len(), 4);
+    let id = plan.buses[0].id;
+    done(&mut shell, Command::UngroupBus(id));
+
+    // A0 to A12 and A14: fifteen bits, bit 13 missing and read as 0.
+    let _ = select(&mut shell, "A0", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "A14", SelectLaneHow::Range);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Selection,
+        },
+    );
+    let bus = shell.state().presentation.buses[0].clone();
+    assert_eq!((bus.low, bus.width, bus.lines.len()), (0, 15, 14));
+    assert!(bus.lines.iter().all(|l| l.bit != 13));
+    let plan = shell.frame_plan(SIZE);
+    assert_eq!(plan.buses[0].missing, ["A13"]);
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus: bus.id,
+            mode: BusMode::Hex,
+        },
+    );
+    done(&mut shell, Command::ZoomToRange { start: 0, end: 50 });
+    let plan = shell.frame_plan(SIZE);
+    let values: Vec<u32> = plan.buses[0]
+        .segments
+        .iter()
+        .filter_map(|s| match s {
+            BusSegment::Value { value, .. } => Some(*value),
+            _ => None,
+        })
+        .collect();
+    assert!(!values.is_empty());
+    assert!(values.iter().all(|v| v & (1 << 13) == 0 && *v < 1 << 15));
+
+    // A selection the rule refuses names the channel.
+    done(&mut shell, Command::UngroupBus(bus.id));
+    let _ = select(&mut shell, "A3", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "CLK", SelectLaneHow::Toggle);
+    assert!(matches!(
+        shell.apply(Command::MakeBus {
+            from: BusFrom::Selection
+        }),
+        Outcome::Failed(_)
+    ));
+    assert_eq!(
+        last_notice(&shell),
+        ("bus.no_number".to_owned(), Some("CLK".to_owned()))
+    );
+    let plan = shell.frame_plan(SIZE);
+    let entry = &shell.lane_menu(plan.order()[at(&shell, "CLK")])[0];
+    assert!(!entry.enabled);
+    // An empty selection makes nothing.
+    done(&mut shell, Command::ClearLaneSelection);
+    assert!(matches!(
+        shell.apply(Command::MakeBus {
+            from: BusFrom::Selection
+        }),
+        Outcome::Ignored(_)
+    ));
+}
+
+#[test]
+fn ungrouped_the_lines_keep_their_place_names_colours_and_heights() {
+    let dir = TempDir::new("bus-ungroup");
+    let mut shell = named(&dir, SCATTERED);
+    done(
+        &mut shell,
+        Command::SetChannelColour {
+            channel: 2,
+            colour: Colour::Palette(5),
+        },
+    );
+    done(
+        &mut shell,
+        Command::SetChannelHeight {
+            channel: 3,
+            height: 90,
+        },
+    );
+    let _ = select(&mut shell, "D1", SelectLaneHow::Replace);
+    let _ = select(&mut shell, "D3", SelectLaneHow::Range);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Selection,
+        },
+    );
+    assert_eq!(
+        lanes(&shell),
+        [
+            "D0", "A", "[D]", "D1", "D2", "D3", "D4", "D5", "D6", "B", "D7"
+        ]
+    );
+    let id = shell.state().presentation.buses[0].id;
+    done(&mut shell, Command::UngroupBus(id));
+    assert_eq!(
+        lanes(&shell),
+        ["D0", "A", "D1", "D2", "D3", "D4", "D5", "D6", "B", "D7"]
+    );
+    let d1 = style(&shell, 2);
+    assert_eq!((d1.name.as_str(), d1.colour), ("D1", Colour::Palette(5)));
+    assert_eq!(style(&shell, 3).height, 90);
+}
+
+#[test]
+fn a_line_not_recorded_stays_in_its_bus_as_missing_and_comes_back() {
+    let dir = TempDir::new("bus-not-recorded");
+    let mut shell = finished_shell(&dir, 0b1111, 2_000, 5);
+    for channel in 0..4_u8 {
+        done(
+            &mut shell,
+            Command::RenameChannel {
+                channel,
+                name: format!("D{channel}"),
+            },
+        );
+    }
+    assert!(matches!(make_run(&mut shell, "D0"), Outcome::Done(_)));
+    let id = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus: id,
+            mode: BusMode::Hex,
+        },
+    );
+    // D2 is not recorded.
+    capture(&mut shell, 0b1011);
+    let bus = &shell.state().presentation.buses[0];
+    assert_eq!((bus.width, bus.lines.len()), (4, 4));
+    done(&mut shell, Command::ZoomToRange { start: 0, end: 50 });
+    let plan = shell.frame_plan(SIZE);
+    assert_eq!(plan.buses[0].missing, ["D2"]);
+    assert!(plan.buses[0].segments.iter().all(|s| match s {
+        BusSegment::Value { value, .. } => value & 0b100 == 0,
+        _ => true,
+    }));
+    // Recorded again, it is a line again.
+    capture(&mut shell, 0b1111);
+    let plan = shell.frame_plan(SIZE);
+    assert!(plan.buses[0].missing.is_empty());
+    assert_eq!(plan.buses[0].lines.len(), 4);
+}
+
+#[test]
+fn renames_keep_bus_and_channel_names_apart_and_lines_inside_the_rule() {
+    let dir = TempDir::new("bus-renames");
+    let mut shell = named(&dir, SCATTERED);
+    assert!(matches!(make_run(&mut shell, "D0"), Outcome::Done(_)));
+    let id = shell.state().presentation.buses[0].id;
+    let rename = |shell: &mut Shell, channel: u8, name: &str| {
+        shell.apply(Command::RenameChannel {
+            channel,
+            name: name.to_owned(),
+        })
+    };
+    // D3 is channel 4: a line keeps a name the rule allows.
+    assert!(matches!(rename(&mut shell, 4, "CLK"), Outcome::Failed(_)));
+    assert_eq!(last_notice(&shell).0, "bus.line_rename");
+    assert_eq!(style(&shell, 4).name, "D3");
+    assert!(matches!(rename(&mut shell, 4, "E3"), Outcome::Failed(_)));
+    assert!(matches!(rename(&mut shell, 4, "D2"), Outcome::Failed(_)));
+    assert!(matches!(rename(&mut shell, 4, "d3"), Outcome::Done(_)));
+    assert_eq!(shell.frame_plan(SIZE).buses[0].missing.len(), 0);
+
+    // Bus names.
+    let rename_bus = |shell: &mut Shell, name: &str| {
+        shell.apply(Command::RenameBus {
+            bus: id,
+            name: name.to_owned(),
+        })
+    };
+    assert!(matches!(rename_bus(&mut shell, "Data"), Outcome::Done(_)));
+    assert_eq!(shell.frame_plan(SIZE).buses[0].name, "Data");
+    assert!(matches!(
+        rename_bus(&mut shell, "Data"),
+        Outcome::Ignored(_)
+    ));
+    // A channel cannot take it, ignoring case.
+    assert!(matches!(rename(&mut shell, 1, "DATA"), Outcome::Failed(_)));
+    assert_eq!(last_notice(&shell).0, "bus.name_taken");
+    assert_eq!(style(&shell, 1).name, "A");
+    // It cannot take a channel's name, nor a dot.
+    assert!(matches!(rename_bus(&mut shell, "b"), Outcome::Failed(_)));
+    assert_eq!(last_notice(&shell).0, "bus.name_taken");
+    assert!(matches!(
+        rename_bus(&mut shell, "Data.x"),
+        Outcome::Failed(_)
+    ));
+    assert_eq!(last_notice(&shell).0, "bus.name_has_dot");
+    assert_eq!(shell.frame_plan(SIZE).buses[0].name, "Data");
+    // Empty gives the default back.
+    assert!(matches!(rename_bus(&mut shell, "  "), Outcome::Done(_)));
+    assert_eq!(shell.frame_plan(SIZE).buses[0].name, "D");
+    assert!(matches!(
+        shell.apply(Command::RenameBus {
+            bus: 999,
+            name: "X".into()
+        }),
+        Outcome::Ignored(_)
+    ));
+}
+
+#[test]
+fn a_bus_of_default_labels_is_named_in_the_language_shown() {
+    let dir = TempDir::new("bus-language");
+    let mut shell = finished_shell(&dir, 0b1111, 2_000, 5);
+    let first = ChannelRef::Physical(0);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(first),
+        },
+    );
+    let english = shell.frame_plan(SIZE).buses[0].name.clone();
+    done(&mut shell, Command::SetLanguage(la_i18n::Language::De));
+    let german = shell.frame_plan(SIZE).buses[0].name.clone();
+    assert_ne!(english, german);
+    assert_eq!(english, "Channel");
+}
+
+#[test]
+fn the_selection_is_cleared_when_a_virtual_lane_it_holds_goes() {
+    let dir = TempDir::new("bus-select-virtual");
+    let mut shell = finished_shell(&dir, 0b1111, 10_000, 3);
+    for (descriptor, create) in la_decoders::testing::fixtures() {
+        shell.register_decoder(descriptor, create).unwrap();
+    }
+    let add = |shell: &mut Shell, decoder: &str| {
+        done(
+            shell,
+            Command::AddDecoder {
+                decoder: decoder.into(),
+            },
+        );
+        shell.state().decoders.instances.last().unwrap().id
+    };
+    let i2c = add(&mut shell, "i2c");
+    let expander = add(&mut shell, "pcf8574");
+    done(
+        &mut shell,
+        Command::StackDecoder {
+            id: expander,
+            source: la_decoders::setup::Source::Instance(i2c),
+        },
+    );
+    for channel in 0..2_u8 {
+        done(
+            &mut shell,
+            Command::ShowVirtualChannel {
+                id: expander,
+                channel,
+                shown: true,
+            },
+        );
+    }
+    let p0 = lanes(&shell)
+        .into_iter()
+        .find(|l| l.ends_with(".P0"))
+        .unwrap();
+    let p1 = p0.replace(".P0", ".P1");
+    let _ = select(&mut shell, &p0, SelectLaneHow::Replace);
+    let _ = select(&mut shell, &p1, SelectLaneHow::Toggle);
+    assert_eq!(selected(&shell).len(), 2);
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: expander,
+            channel: 1,
+            shown: false,
+        },
+    );
+    assert!(selected(&shell).is_empty());
+    // A removed instance takes its lanes, and the selection, with it.
+    let _ = select(&mut shell, &p0, SelectLaneHow::Replace);
+    assert_eq!(selected(&shell), [p0]);
+    let _ = shell.apply(Command::RemoveDecoder(expander));
+    if !shell
+        .state()
+        .decoders
+        .instances
+        .iter()
+        .all(|i| i.id != expander)
+    {
+        done(&mut shell, Command::Decide(la_host::Decision::Discard));
+    }
+    assert!(selected(&shell).is_empty());
 }

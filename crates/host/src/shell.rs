@@ -812,6 +812,9 @@ impl Shell {
                 // A marker that is gone cannot be dragged any more.
                 let mut changes = changes | marker_ops::drop_stale_drag(&mut working);
                 changes.insert(self.refresh_tabs(&mut working));
+                // The selection of lanes holds only lanes that are shown, of the tab shown.
+                let tab_changed = working.shown_tab != self.state.shown_tab;
+                changes.insert(self.drop_stale_selection(&mut working, tab_changed));
                 if !changes.is_empty() {
                     working.version = working.version.saturating_add(1);
                     working.versions.bump(changes);
@@ -1392,6 +1395,22 @@ impl Shell {
                     &default_label,
                 )
                 .map_err(Reject::Failed)?;
+                // A name a bus has is taken; a line keeps its bus whole (research R5).
+                let shown = if name.is_empty() {
+                    default_label(channel)
+                } else {
+                    name.clone()
+                };
+                let regrouped = self
+                    .check_channel_rename(state, channel, &shown)
+                    .map_err(Reject::Failed)?;
+                if let Some((id, lines)) = regrouped
+                    && let Some(bus) = state.presentation.bus_mut(id)
+                {
+                    bus.low = lines.low;
+                    bus.width = lines.width;
+                    bus.lines = lines.lines;
+                }
                 edit_presentation(state, |p| p.rename(channel, &name))
             }
             Command::SetChannelColour { channel, colour } => {
@@ -1528,11 +1547,18 @@ impl Shell {
                 Self::change_bus(state, bus, BusChange::Fold(folded))
             }
             Command::EditBus { bus, edit } => Self::change_bus(state, bus, BusChange::Edit(edit)),
+            Command::SelectLane { lane, how } => self.select_lane(state, lane, how),
+            Command::ClearLaneSelection => {
+                if state.lane_selection.lanes.is_empty() {
+                    return Err(Reject::Ignored(error::INVALID_COMMAND));
+                }
+                state.lane_selection.clear();
+                changed(Changes::PRESENTATION)
+            }
             // The bus commands of the next user stories (`specs/028-channel-buses`).
-            Command::RenameBus { .. }
-            | Command::SelectLane { .. }
-            | Command::ClearLaneSelection
-            | Command::AssignBus { .. } => Err(Reject::Ignored(error::INVALID_COMMAND)),
+            Command::RenameBus { bus, name } => self.rename_bus(state, bus, &name),
+            // The bus command of user story 3 (`specs/028-channel-buses`).
+            Command::AssignBus { .. } => Err(Reject::Ignored(error::INVALID_COMMAND)),
             Command::RemoveRecentFile(path) => self
                 .remove_recent(state, &path)
                 .map(Executed::Changed)
@@ -1751,6 +1777,7 @@ impl Shell {
             planned: Some(state.config.length),
         });
         sync_presentation(state);
+        state.lane_selection.clear();
         state.markers = Markers::new();
         state.placement = None;
         state.snap_zoom = None;

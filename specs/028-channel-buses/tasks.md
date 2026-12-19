@@ -250,7 +250,7 @@ that the four lanes are separate and in place.
 
 ### Tests for User Story 2
 
-- [ ] T020 [P] [US2] Add tests to `crates/host/tests/buses.rs`:
+- [X] T020 [P] [US2] Add tests to `crates/host/tests/buses.rs`:
   - **`SelectLane`**:
     - `Replace`, `Toggle` and `Range` across decoder lanes and bus headers, which are skipped;
     - the anchor;
@@ -264,7 +264,7 @@ that the four lanes are separate and in place.
   - **`UngroupBus`**: the lines stay in place and order, with their own names, colours and heights;
   - **a physical line not recorded at run time** (its channel switched off, then a capture): it stays in the bus as
     missing, its bit counts 0, and the next capture that records it brings it back (FR-027).
-- [ ] T021 [P] [US2] Add tests to `crates/host/tests/buses.rs` for renames:
+- [X] T021 [P] [US2] Add tests to `crates/host/tests/buses.rs` for renames:
   - `RenameChannel` of a line to `CLK` is refused with `bus.line_rename`, and the name stays;
   - `D3` to `d3` passes;
   - a channel renamed to a bus name is refused with `bus.name_taken`;
@@ -275,18 +275,18 @@ that the four lanes are separate and in place.
 
 ### Implementation for User Story 2
 
-- [ ] T022 [US2] Implement in `crates/host/src/shell.rs` and `crates/host/src/buses.rs`:
+- [X] T022 [US2] Implement in `crates/host/src/shell.rs` and `crates/host/src/buses.rs`:
   - `SelectLane` and `ClearLaneSelection`, and clearing the selection where T020 says;
   - `MakeBus { from: Selection }`;
   - `UngroupBus`.
 
   T020 passes.
-- [ ] T023 [US2] Implement `RenameBus`, and the bus checks of `RenameChannel` (R5), in `crates/host/src/channels.rs`
+- [X] T023 [US2] Implement `RenameBus`, and the bus checks of `RenameChannel` (R5), in `crates/host/src/channels.rs`
   and `crates/host/src/shell.rs`. T021 passes.
-- [ ] T024 [P] [US2] Add the message keys of US2 to `resources/i18n/{en,de,fr,es,ja,uk}/`:
+- [X] T024 [P] [US2] Add the message keys of US2 to `resources/i18n/{en,de,fr,es,ja,uk}/`:
   - Ungroup and Rename;
   - `bus.line_rename`, `bus.name_taken` and `bus.name_has_dot`.
-- [ ] T025 [US2] Selection in the legend in `crates/app/src/signal_view.rs` (R7, FR-032):
+- [X] T025 [US2] Selection in the legend in `crates/app/src/signal_view.rs` (R7, FR-032):
   - follow the modifiers from `keyboard::Event::ModifiersChanged`;
   - a press on a name sends `SelectLane` with `Replace`, `Toggle` (Ctrl) or `Range` (Shift);
   - a second plain click on a selected name starts the rename, and Ctrl and Shift never do;
@@ -295,7 +295,7 @@ that the four lanes are separate and in place.
   - Escape clears the selection when no placement or pick is running.
 
   The header of a bus starts its rename in place (`RenameBus`).
-- [ ] T026 [US2] Update the `iced_test` tests in `crates/app/src/app.rs` and `crates/app/src/signal_view.rs` that
+- [X] T026 [US2] Update the `iced_test` tests in `crates/app/src/app.rs` and `crates/app/src/signal_view.rs` that
   rename by a single click: they now click twice. Add tests:
   - Shift+click selects a range;
   - Ctrl+click toggles a lane;

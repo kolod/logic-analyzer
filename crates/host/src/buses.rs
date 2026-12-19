@@ -618,8 +618,17 @@ impl crate::shell::Shell {
         let Some(channel) = layout.channel_of(state, slot) else {
             return Vec::new();
         };
-        let action = LaneAction::MakeBus(crate::command::BusFrom::Run(channel));
-        match self.run_rule(state, &layout, channel) {
+        let from = if state.lane_selection.contains(channel) {
+            crate::command::BusFrom::Selection
+        } else {
+            crate::command::BusFrom::Run(channel)
+        };
+        let action = LaneAction::MakeBus(from);
+        let rule = match from {
+            crate::command::BusFrom::Selection => self.selection_rule(state, &layout),
+            crate::command::BusFrom::Run(_) => self.run_rule(state, &layout, channel),
+        };
+        match rule {
             Ok(_) => vec![LaneMenuEntry::enabled(action)],
             Err(refusal) => {
                 let text = self.channel_identifier(refusal.channel.unwrap_or(channel));
@@ -659,6 +668,213 @@ impl crate::shell::Shell {
         bus_rule(&run, in_bus)
     }
 
+    /// The rule of names on the selected lanes, in the order they are shown.
+    fn selection_rule(
+        &self,
+        state: &crate::state::State,
+        layout: &crate::decoders::GroupedLayout,
+    ) -> Result<BusLines, BusRefusal> {
+        let selected: Vec<(ChannelRef, String)> = layout
+            .flat
+            .iter()
+            .filter_map(|slot| layout.channel_of(state, *slot))
+            .filter(|c| state.lane_selection.contains(*c))
+            .map(|c| (c, self.channel_identifier(c)))
+            .collect();
+        bus_rule(&selected, |c| state.presentation.bus_of(c).is_some())
+    }
+
+    /// `Command::SelectLane` (data-model.md): `Replace` and `Toggle` set the anchor; `Range` takes
+    /// the channel lanes from the anchor to the lane in the shown order, skipping decoder lanes and
+    /// bus headers, and keeps the anchor. A lane that is not a channel lane or a shown virtual lane
+    /// is ignored.
+    pub(crate) fn select_lane(
+        &self,
+        state: &mut crate::state::State,
+        lane: usize,
+        how: crate::command::SelectLaneHow,
+    ) -> Result<crate::shell::Executed, crate::shell::Reject> {
+        use crate::command::SelectLaneHow;
+        let layout = self.grouped_layout(state);
+        let channel = layout
+            .grouped
+            .get(lane)
+            .and_then(|slot| layout.channel_of(state, *slot))
+            .ok_or(crate::shell::Reject::Ignored(crate::error::INVALID_COMMAND))?;
+        let before = state.lane_selection.clone();
+        let anchor_at = state.lane_selection.anchor.and_then(|anchor| {
+            layout
+                .grouped
+                .iter()
+                .position(|slot| layout.channel_of(state, *slot) == Some(anchor))
+        });
+        let selection = &mut state.lane_selection;
+        match (how, anchor_at) {
+            (SelectLaneHow::Range, Some(from)) => {
+                let (low, high) = (from.min(lane), from.max(lane));
+                let lanes = layout
+                    .grouped
+                    .get(low..=high)
+                    .unwrap_or_default()
+                    .iter()
+                    .filter_map(|slot| layout.channel_of(state, *slot))
+                    .collect();
+                state.lane_selection.lanes = lanes;
+            }
+            (SelectLaneHow::Toggle, _) => {
+                if !selection.lanes.remove(&channel) {
+                    selection.lanes.insert(channel);
+                }
+                selection.anchor = Some(channel);
+            }
+            // A range with no anchor shown is the lane alone.
+            (SelectLaneHow::Replace | SelectLaneHow::Range, _) => {
+                selection.lanes = std::iter::once(channel).collect();
+                selection.anchor = Some(channel);
+            }
+        }
+        if state.lane_selection == before {
+            return Err(crate::shell::Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        Ok(crate::shell::Executed::Changed(
+            crate::command::Changes::PRESENTATION,
+        ))
+    }
+
+    /// Empties the selection when a lane it holds is no longer shown (a hidden channel, a removed
+    /// virtual lane or instance) or another tab is shown.
+    pub(crate) fn drop_stale_selection(
+        &self,
+        state: &mut crate::state::State,
+        tab_changed: bool,
+    ) -> crate::command::Changes {
+        if state.lane_selection.lanes.is_empty() {
+            return crate::command::Changes::NONE;
+        }
+        let stale = tab_changed || {
+            let layout = self.grouped_layout(state);
+            let shown: std::collections::BTreeSet<ChannelRef> = layout
+                .flat
+                .iter()
+                .filter_map(|slot| layout.channel_of(state, *slot))
+                .collect();
+            !state.lane_selection.lanes.is_subset(&shown)
+        };
+        if !stale {
+            return crate::command::Changes::NONE;
+        }
+        state.lane_selection.clear();
+        crate::command::Changes::PRESENTATION
+    }
+
+    /// The bus checks of `RenameChannel` (research R5) for the physical channel `channel` that is to
+    /// be shown as `shown`: a name a bus has is taken; for a line of a bus, the rule of names runs
+    /// on the bus with the new name. Gives the bus and its lines as the new name makes them.
+    pub(crate) fn check_channel_rename(
+        &self,
+        state: &crate::state::State,
+        channel: u8,
+        shown: &str,
+    ) -> Result<Option<(u32, BusLines)>, la_core::Error> {
+        let key = name_key(shown);
+        let presentation = &state.presentation;
+        if presentation
+            .buses
+            .iter()
+            .any(|b| !b.name.is_empty() && name_key(&b.name) == key)
+        {
+            return Err(crate::error::bus_refused(
+                crate::error::BUS_NAME_TAKEN,
+                format!("channel {channel}"),
+            ));
+        }
+        let me = ChannelRef::Physical(channel);
+        let Some(bus) = presentation
+            .bus_of(me)
+            .and_then(|id| presentation.buses.iter().find(|b| b.id == id))
+        else {
+            return Ok(None);
+        };
+        let lines: Vec<(ChannelRef, String)> = bus
+            .lines
+            .iter()
+            .map(|l| {
+                let identifier = if l.channel == me {
+                    shown.to_owned()
+                } else {
+                    self.channel_identifier(l.channel)
+                };
+                (l.channel, identifier)
+            })
+            .collect();
+        let others = |c: ChannelRef| presentation.bus_of(c).is_some_and(|id| id != bus.id);
+        bus_rule(&lines, others)
+            .map(|lines| Some((bus.id, lines)))
+            .map_err(|_| {
+                crate::error::bus_refused(
+                    crate::error::BUS_LINE_RENAME,
+                    format!("channel {channel} of bus {}", bus.id),
+                )
+            })
+    }
+
+    /// `Command::RenameBus` (research R5): sanitized; empty gives the default name back; refused
+    /// for a name with a dot, or one that a channel or another bus has (ignoring case).
+    pub(crate) fn rename_bus(
+        &self,
+        state: &mut crate::state::State,
+        id: u32,
+        name: &str,
+    ) -> Result<crate::shell::Executed, crate::shell::Reject> {
+        use crate::shell::Reject;
+        let name = crate::sanitize::sanitize_text(name, crate::sanitize::MAX_NAME_CHARS);
+        let Some(bus) = state.presentation.buses.iter().find(|b| b.id == id) else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        if bus.name == name {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        }
+        if name.contains('.') {
+            return Err(Reject::Failed(crate::error::bus_refused(
+                crate::error::BUS_NAME_HAS_DOT,
+                format!("bus {id}"),
+            )));
+        }
+        if !name.is_empty() {
+            let key = name_key(&name);
+            let channels = state
+                .presentation
+                .channels
+                .iter()
+                .map(|s| ChannelRef::Physical(s.index))
+                .chain(state.presentation.virtual_lanes.iter().map(|l| l.channel));
+            let taken = channels
+                .map(|c| self.channel_identifier(c))
+                .chain(
+                    state
+                        .presentation
+                        .buses
+                        .iter()
+                        .filter(|b| b.id != id)
+                        .map(|b| b.name.clone()),
+                )
+                .any(|other| name_key(&other) == key);
+            if taken {
+                return Err(Reject::Failed(crate::error::bus_refused(
+                    crate::error::BUS_NAME_TAKEN,
+                    format!("bus {id}"),
+                )));
+            }
+        }
+        if let Some(bus) = state.presentation.bus_mut(id) {
+            bus.name = name;
+        }
+        crate::shell::mark_dirty(state);
+        Ok(crate::shell::Executed::Changed(
+            crate::command::Changes::PRESENTATION,
+        ))
+    }
+
     /// `Command::MakeBus`: the bus is shown as lines, unfolded, in the colour of its bit 0; its
     /// lines are put together after its bit 0, and the selection is cleared.
     pub(crate) fn make_bus(
@@ -688,9 +904,21 @@ impl crate::shell::Shell {
                     )
                 })?
             }
-            // The selection (user story 2).
             crate::command::BusFrom::Selection => {
-                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+                if state.lane_selection.lanes.is_empty() {
+                    return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+                }
+                self.selection_rule(state, &layout)
+                    .map_err(|refusal| match refusal.channel {
+                        Some(named) => Reject::Named(
+                            crate::error::bus_refused(
+                                refusal.reason.code(),
+                                format!("make a bus from the selection at {named:?}"),
+                            ),
+                            self.channel_identifier(named),
+                        ),
+                        None => Reject::Ignored(crate::error::INVALID_COMMAND),
+                    })?
             }
         };
         let id = state.presentation.next_bus_id.max(1);
