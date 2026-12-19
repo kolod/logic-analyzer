@@ -451,43 +451,61 @@ enum Column {
     Beyond,
 }
 
-/// The value of a bus over the window (research R4): its segments, combined column by column from
-/// the lane segments of its present lines (`(bit, segments)`), with a missing line at 0. A column
-/// is beyond the end when a line's is, not known when a line's is (a gap of the capture, a range
-/// not known or not decoded yet), dense when a line is dense there or lines change at different
-/// positions, a change when they all change at one position (lines that change in the same
-/// sample make one change), and a value otherwise. The result is contiguous, sorted and merged,
-/// and covers `pixels` columns; it costs O(n·W) for n lines and W columns.
+/// The value of a bus over the window (research R4): its segments, combined from the lane segments
+/// of its present lines (`(bit, segments)`), with a missing line at 0. A column is beyond the end
+/// when a line's is, not known when a line's is (a gap of the capture, a range not known or not
+/// decoded yet), dense when a line is dense there or lines change at different positions, a change
+/// when they all change at one position (lines that change in the same sample make one change),
+/// and a value otherwise. The result is contiguous, sorted and merged, and covers `pixels` columns.
+/// It steps from one boundary of the lines' segments to the next, so it costs O(n·S) for n lines
+/// and S segments in all, at most O(n·W) for W columns.
 #[must_use]
 pub fn bus_segments(lines: &[(u8, &[Segment])], pixels: u32) -> Vec<BusSegment> {
     let mut out: Vec<BusSegment> = Vec::new();
+    if lines.is_empty() {
+        if pixels > 0 {
+            out.push(BusSegment::Unknown {
+                from: 0,
+                to: pixels,
+            });
+        }
+        return out;
+    }
     // The index of the segment of each line that holds the current column.
     let mut cursors = vec![0_usize; lines.len()];
-    for column in 0..pixels {
-        let kind = if lines.is_empty() {
-            Column::Unknown
-        } else {
-            bus_column(lines, &mut cursors, column)
-        };
-        push_column(&mut out, column, kind);
+    let mut column = 0_u32;
+    while column < pixels {
+        let (kind, next) = bus_run(lines, &mut cursors, column);
+        // Every line keeps its segment up to `next`, so the bus keeps what it shows there.
+        let next = next.clamp(column.saturating_add(1), pixels);
+        push_run(&mut out, column, next, kind);
+        column = next;
     }
     out
 }
 
-/// The column `column` of a bus; moves each line's cursor to the segment that holds it.
-fn bus_column(lines: &[(u8, &[Segment])], cursors: &mut [usize], column: u32) -> Column {
+/// What the bus shows from column `column` on, and the first column where a line's segment
+/// changes; moves each line's cursor to the segment that holds `column`.
+fn bus_run(lines: &[(u8, &[Segment])], cursors: &mut [usize], column: u32) -> (Column, u32) {
     let mut value = 0_u32;
     let mut beyond = false;
     let mut unknown = false;
     let mut dense = false;
     let mut count = 0_u32;
     let mut change: Option<f64> = None;
+    let mut next = u32::MAX;
     for ((bit, segments), cursor) in lines.iter().zip(cursors.iter_mut()) {
         while segments.get(*cursor).is_some_and(|s| s.range().1 <= column) {
             *cursor = cursor.saturating_add(1);
         }
-        // A line whose segments do not reach the column is not known there.
-        let segment = segments.get(*cursor).filter(|s| s.range().0 <= column);
+        let current = segments.get(*cursor);
+        // A line whose segments do not reach the column is not known there, up to its next one.
+        let segment = current.filter(|s| s.range().0 <= column);
+        next = next.min(match (segment, current) {
+            (Some(s), _) => s.range().1,
+            (None, Some(later)) => later.range().0,
+            (None, None) => u32::MAX,
+        });
         match segment.copied() {
             Some(Segment::Level { high, .. }) => {
                 if high {
@@ -509,7 +527,7 @@ fn bus_column(lines: &[(u8, &[Segment])], cursors: &mut [usize], column: u32) ->
             Some(Segment::Gap { .. }) | None => unknown = true,
         }
     }
-    if beyond {
+    let kind = if beyond {
         Column::Beyond
     } else if unknown {
         Column::Unknown
@@ -519,12 +537,13 @@ fn bus_column(lines: &[(u8, &[Segment])], cursors: &mut [usize], column: u32) ->
         Column::Change(x)
     } else {
         Column::Value(value)
-    }
+    };
+    (kind, next)
 }
 
-/// Adds column `column` to the segments, merging it with the last one when they are alike.
-fn push_column(out: &mut Vec<BusSegment>, column: u32, kind: Column) {
-    let next = column.saturating_add(1);
+/// Adds the columns `column..next` to the segments, merging them with the last one when they are
+/// alike. A change or a dense column is one column wide (it comes from a segment one column wide).
+fn push_run(out: &mut Vec<BusSegment>, column: u32, next: u32, kind: Column) {
     match (kind, out.last_mut()) {
         (Column::Value(v), Some(BusSegment::Value { to, value, .. })) if *value == v => *to = next,
         (Column::Unknown, Some(BusSegment::Unknown { to, .. }))
@@ -1002,11 +1021,30 @@ impl crate::shell::Shell {
     /// one (research R5), which takes no name of a channel or of a bus before it.
     pub(crate) fn bus_names(&self, state: &crate::state::State) -> Vec<String> {
         let presentation = &state.presentation;
+        // The names of the named channels. An unnamed channel's default label ends with its number
+        // in every language, so a name can clash with it only through that number: one label is
+        // formatted for the check, not one for each channel at each frame.
         let mut taken: Vec<String> = presentation
             .channels
             .iter()
-            .map(|s| name_key(&self.channel_identifier_in(state, ChannelRef::Physical(s.index))))
+            .filter(|s| !s.name.is_empty())
+            .map(|s| name_key(&s.name))
             .collect();
+        let unnamed: Vec<u8> = presentation
+            .channels
+            .iter()
+            .filter(|s| s.name.is_empty())
+            .map(|s| s.index)
+            .collect();
+        let a_default_label = |name: &str| {
+            split_number(name)
+                .and_then(|(_, number)| u8::try_from(number).ok())
+                .filter(|index| unnamed.contains(index))
+                .is_some_and(|index| {
+                    name_key(&self.channel_identifier_in(state, ChannelRef::Physical(index)))
+                        == name_key(name)
+                })
+        };
         taken.extend(
             presentation
                 .buses
@@ -1027,7 +1065,7 @@ impl crate::shell::Shell {
                 .and_then(|i| split_number(&i).map(|(prefix, _)| prefix.to_owned()))
                 .unwrap_or_default();
             let name = default_bus_name(&prefix, bus.low, bus.width, |n| {
-                taken.contains(&name_key(n))
+                taken.contains(&name_key(n)) || a_default_label(n)
             });
             taken.push(name_key(&name));
             names.push(name);
@@ -1046,29 +1084,24 @@ impl crate::shell::Shell {
         let names = self.bus_names(self.state());
         let mut plans = Vec::with_capacity(presentation.buses.len());
         for (bus, name) in presentation.buses.iter().zip(names) {
-            let identifiers: Vec<String> = bus
+            // Only the first line's identifier is formatted for the prefix, and a line's own only
+            // when it is missing: the default labels go through the localizer.
+            let prefix = bus
                 .lines
-                .iter()
-                .map(|l| self.channel_identifier(l.channel))
-                .collect();
-            let prefix = identifiers
                 .first()
-                .and_then(|i| split_number(i))
-                .map_or_else(String::new, |(prefix, _)| prefix.to_owned());
+                .map(|l| self.channel_identifier(l.channel))
+                .and_then(|i| split_number(&i).map(|(prefix, _)| prefix.to_owned()))
+                .unwrap_or_default();
             let mut lines = Vec::with_capacity(bus.lines.len());
             let mut value_lines: Vec<(u8, &[Segment])> = Vec::new();
             let mut missing = Vec::new();
             let mut colour = None;
             let (mut edge_before, mut edge_after) = (false, false);
             for bit in 0..bus.width {
-                let line = bus
-                    .lines
-                    .iter()
-                    .zip(&identifiers)
-                    .find(|(l, _)| l.bit == bit);
-                let lane = line.and_then(|(l, _)| lane_of(plan, l.channel));
+                let line = bus.lines.iter().find(|l| l.bit == bit);
+                let lane = line.and_then(|l| lane_of(plan, l.channel));
                 match (line, lane) {
-                    (Some((line, _)), Some(lane)) => {
+                    (Some(line), Some(lane)) => {
                         lines.push(BusLinePlan {
                             bit,
                             channel: line.channel,
@@ -1078,7 +1111,7 @@ impl crate::shell::Shell {
                         edge_before |= lane.edge_before;
                         edge_after |= lane.edge_after;
                     }
-                    (Some((_, identifier)), None) => missing.push(identifier.clone()),
+                    (Some(line), None) => missing.push(self.channel_identifier(line.channel)),
                     (None, _) => missing.push(format!(
                         "{prefix}{}",
                         bus.low.saturating_add(u32::from(bit))

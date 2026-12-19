@@ -467,7 +467,7 @@ the lines' edges.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T041 [P] Document buses in `docs/user-guide.md`:
+- [X] T041 [P] Document buses in `docs/user-guide.md`:
   - making a bus from one lane and from a selection;
   - the rule and missing lines;
   - showing as lines or as a value;
@@ -476,7 +476,7 @@ the lines' edges.
   - the session.
 
   Rewrite "Editing a channel in the legend" for the click that selects and the second click that renames (FR-032).
-- [ ] T042 [P] Check every new key in the six languages with the localization tests of `crates/i18n` (plurals where
+- [X] T042 [P] Check every new key in the six languages with the localization tests of `crates/i18n` (plurals where
   counts appear). Check that long German entries fit the lane menu.
 - [ ] T043 Run the whole check:
   - `cargo fmt --all --check`;

@@ -1413,12 +1413,13 @@ impl Shell {
                 let regrouped = self
                     .check_channel_rename(state, channel, &shown)
                     .map_err(Reject::Failed)?;
-                if let Some((id, lines)) = regrouped
-                    && let Some(bus) = state.presentation.bus_mut(id)
-                {
-                    bus.low = lines.low;
-                    bus.width = lines.width;
-                    bus.lines = lines.lines;
+                // No let chain: la-host builds on Rust 1.85.
+                if let Some((id, lines)) = regrouped {
+                    if let Some(bus) = state.presentation.bus_mut(id) {
+                        bus.low = lines.low;
+                        bus.width = lines.width;
+                        bus.lines = lines.lines;
+                    }
                 }
                 edit_presentation(state, |p| p.rename(channel, &name))
             }
