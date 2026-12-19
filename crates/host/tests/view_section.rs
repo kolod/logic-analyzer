@@ -251,7 +251,7 @@ fn maximal() -> (Payload, Bounds) {
 
 fn view(decoded: Decoded) -> ViewState {
     match decoded {
-        Decoded::View(v) => v,
+        Decoded::View(v) => *v,
         Decoded::Newer => panic!("a newer section"),
     }
 }

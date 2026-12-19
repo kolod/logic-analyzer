@@ -8,7 +8,8 @@ The decisions below were taken against `main` at a4271cf (027 merged). They rest
   - the `EdgeSource` queries and `snap`;
   - the channel picker (`channels.rs`);
   - the `VIEW`, `LAYT` and `VLAN` sections.
-- `la-storage`: the per-column `PixelSummary` of a viewport query.
+- `la-storage`: the per-column `PixelSummary` of a viewport query, folded into the lane segments the bus value is
+  combined from.
 - `la-app`:
   - the signal view canvas with its legend strip;
   - the tab menu, a menu drawn over the window on a right click;
@@ -95,9 +96,12 @@ lines, the bus still draws them together.
 
 ## R4. The value of a bus over the window (Principle VIII)
 
-**Decision**: `bus_segments(lines: &[(bit, &[PixelSummary])], width_bits, pixels) -> Vec<BusSegment>`. For each
-present line it uses the summaries of one viewport query, the same query a line lane makes (`Snapshot::viewport`, or
-`DerivedSnapshot::viewport` for a virtual line). Column by column:
+**Decision**: `bus_segments(lines: &[(bit, &[Segment])], width_bits, pixels) -> Vec<BusSegment>`. For each present
+line it takes the segments its lane already has in the frame plan (`ChannelPlan::segments` or
+`VirtualLanePlan::segments`): every present line has a lane in the plan, even when the bus is folded or shown as a
+value, so the bus makes no query of its own. (Changed during implementation: the first plan made one more viewport
+query per line; the lane segments are the result of that same query, already folded into levels, edges with their
+`x`, dense columns, gaps and the part beyond the end.) Column by column:
 
 - **Unknown**: the column has missing data or a level that is not known in any line.
 - **Dense**: a line reports `Activity::Many`, or two lines report `Activity::One` at different positions.
@@ -110,7 +114,7 @@ same value merge into one segment. `Beyond` covers the columns past the end. The
 `Value { from, to, value: u32 }`, `Change { column, x }`, `Dense { column, count }`, `Unknown { from, to }` and
 `Beyond { from, to }`.
 
-**Cost**: n viewport queries, the same as n line lanes, plus O(n·W) to combine them, so it is bounded by lines and
+**Cost**: no query beyond those of the n line lanes, plus O(n·W) to combine them, so it is bounded by lines and
 width (FR-016, SC-003). It does not depend on the samples. As lines, the bus costs exactly its lines. As a value, it
 costs the same queries without drawing the lines.
 

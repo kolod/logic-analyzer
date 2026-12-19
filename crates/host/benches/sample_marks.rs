@@ -79,6 +79,7 @@ fn plan(length: u64, channels: usize) -> FramePlan {
         lanes: Vec::new(),
         overlays: Vec::new(),
         virtual_lanes: Vec::new(),
+        buses: Vec::new(),
         picking: false,
         stats: PlanStats::default(),
     }

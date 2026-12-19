@@ -721,7 +721,7 @@ fn random_action(rng: &mut Lcg, files: &Files, shell: &Shell) -> Command {
             ][rng.below(4) as usize],
         ),
         55..=57 => Command::ScrollToEdge {
-            channel: la_decoders::ChannelRef::Physical(channel),
+            target: la_host::EdgeTarget::Channel(la_decoders::ChannelRef::Physical(channel)),
             direction: if rng.below(2) == 0 {
                 la_host::EdgeDirection::Next
             } else {

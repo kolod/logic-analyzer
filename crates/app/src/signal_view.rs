@@ -269,7 +269,7 @@ impl SignalView<'_> {
     fn channel_at(&self, lane: usize) -> Option<&ChannelPlan> {
         match self.order().get(lane)? {
             LaneSlot::Channel(n) => self.plan.channels.get(*n),
-            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Virtual(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -277,7 +277,7 @@ impl SignalView<'_> {
     fn decoder_at(&self, lane: usize) -> Option<&LanePlan> {
         match self.order().get(lane)? {
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n),
-            LaneSlot::Channel(_) | LaneSlot::Virtual(_) => None,
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -312,7 +312,7 @@ impl SignalView<'_> {
                     marks: None,
                 })
             }
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -332,7 +332,7 @@ impl SignalView<'_> {
                         *place = lane;
                     }
                 }
-                LaneSlot::Virtual(_) => {}
+                LaneSlot::Virtual(_) | LaneSlot::Bus(_) => {}
             }
         }
         (channels, decoders)
@@ -373,6 +373,10 @@ impl SignalView<'_> {
                 LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| LaneSpec {
                     kind: LaneKind::Channel,
                     height: l.height,
+                }),
+                LaneSlot::Bus(n) => self.plan.buses.get(*n).map(|b| LaneSpec {
+                    kind: LaneKind::Channel,
+                    height: b.height,
                 }),
             })
             .collect()
@@ -446,7 +450,7 @@ impl SignalView<'_> {
                 .get(*n)
                 .map(|c| la_decoders::ChannelRef::Physical(c.channel)),
             LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.channel),
-            LaneSlot::Decoder(_) => None,
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => None,
         }
     }
 
@@ -1130,7 +1134,7 @@ impl canvas::Program<Message> for SignalView<'_> {
                 {
                     return Some(
                         canvas::Action::publish(Message::Run(Command::ScrollToEdge {
-                            channel,
+                            target: la_host::EdgeTarget::Channel(channel),
                             direction,
                         }))
                         .and_capture(),
@@ -1839,6 +1843,7 @@ impl SignalView<'_> {
                 channel: self.plan.virtual_lanes.get(*n)?.channel,
                 edit: la_host::presentation::LaneEdit::Height(height),
             }),
+            LaneSlot::Bus(_) => None,
         }
     }
 
@@ -1848,6 +1853,7 @@ impl SignalView<'_> {
             LaneSlot::Channel(n) => self.plan.channels.get(*n).map(|c| c.height),
             LaneSlot::Decoder(n) => self.plan.lanes.get(*n).map(|l| l.height),
             LaneSlot::Virtual(n) => self.plan.virtual_lanes.get(*n).map(|l| l.height),
+            LaneSlot::Bus(n) => self.plan.buses.get(*n).map(|b| b.height),
         }
     }
 
@@ -2560,7 +2566,7 @@ mod tests {
         assert!(
             matches!(
                 published.as_slice(),
-                [Message::Run(Command::ScrollToEdge { channel: c, direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
+                [Message::Run(Command::ScrollToEdge { target: la_host::EdgeTarget::Channel(c), direction: EdgeDirection::Next })] if *c == la_decoders::ChannelRef::Physical(channel)
             ),
             "{published:?}"
         );

@@ -229,6 +229,7 @@ impl Shell {
             capture: None,
             progress: None,
             presentation: Presentation::default(),
+            lane_selection: crate::state::LaneSelection::default(),
             markers: Markers::new(),
             placement: None,
             snap_zoom: None,
@@ -454,6 +455,7 @@ impl Shell {
                     self.virtual_lane_plans(&capture.snapshot, &window, pixels, &mut probes);
                 plan.stats.probes = plan.stats.probes.saturating_add(probes);
             }
+            plan.buses = self.bus_plans(&plan);
         }
         if capture.is_some() && window.length > 0 {
             let scale = f64::from(pixels) / window.length as f64;
@@ -1423,14 +1425,14 @@ impl Shell {
                 let saved = self.persist_settings(state);
                 changed(Changes::SETTINGS | saved)
             }
-            Command::ScrollToEdge { channel, direction } => {
+            Command::ScrollToEdge { target, direction } => {
                 let limits =
                     capture_limits_of(state).ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                 let capture = state
                     .capture
                     .as_ref()
                     .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
-                let shown = match channel {
+                let shown = |channel: ChannelRef| match channel {
                     ChannelRef::Physical(index) => {
                         capture.description.enabled_mask().contains(index)
                             && state
@@ -1445,22 +1447,39 @@ impl Shell {
                         .is_some_and(|lane| lane.visible),
                     ChannelRef::Constant(_) => false,
                 };
-                if !shown {
+                // A bus follows its shown lines: the nearest change of any of them.
+                let channels: Vec<ChannelRef> = match target {
+                    crate::command::EdgeTarget::Channel(channel) => vec![channel],
+                    crate::command::EdgeTarget::Bus(id) => state
+                        .presentation
+                        .bus(id)
+                        .map(|bus| bus.lines.iter().map(|l| l.channel).collect())
+                        .unwrap_or_default(),
+                };
+                let channels: Vec<ChannelRef> =
+                    channels.into_iter().filter(|c| shown(*c)).collect();
+                if channels.is_empty() {
                     return Err(Reject::Ignored(error::INVALID_COMMAND));
                 }
                 let current = current_window(state, &limits);
-                let edge = crate::snap::with_lane(
-                    &capture.snapshot,
-                    &self.decoders.channels,
-                    channel,
-                    |source| match direction {
-                        EdgeDirection::Next => {
-                            real_edge_after(source, current.end().saturating_sub(1))
-                        }
-                        EdgeDirection::Previous => real_edge_before(source, current.start),
-                    },
-                )
-                .flatten()
+                let edges = channels.iter().filter_map(|channel| {
+                    crate::snap::with_lane(
+                        &capture.snapshot,
+                        &self.decoders.channels,
+                        *channel,
+                        |source| match direction {
+                            EdgeDirection::Next => {
+                                real_edge_after(source, current.end().saturating_sub(1))
+                            }
+                            EdgeDirection::Previous => real_edge_before(source, current.start),
+                        },
+                    )
+                    .flatten()
+                });
+                let edge = match direction {
+                    EdgeDirection::Next => edges.min(),
+                    EdgeDirection::Previous => edges.max(),
+                }
                 .ok_or(Reject::Ignored(error::INVALID_COMMAND))?;
                 let window = match direction {
                     EdgeDirection::Next => current.with_edge_at(&limits, edge, current.length / 4),
@@ -1473,6 +1492,16 @@ impl Shell {
                 state.follow_latest = false;
                 changed(Changes::WINDOW)
             }
+            // The bus commands (`specs/028-channel-buses`) are filled in by the next tasks.
+            Command::MakeBus { .. }
+            | Command::UngroupBus(_)
+            | Command::RenameBus { .. }
+            | Command::SetBusMode { .. }
+            | Command::FoldBus { .. }
+            | Command::EditBus { .. }
+            | Command::SelectLane { .. }
+            | Command::ClearLaneSelection
+            | Command::AssignBus { .. } => Err(Reject::Ignored(error::INVALID_COMMAND)),
             Command::RemoveRecentFile(path) => self
                 .remove_recent(state, &path)
                 .map(Executed::Changed)
@@ -1481,6 +1510,7 @@ impl Shell {
             Command::ResetPresentation => {
                 // The shown virtual lanes stay, with their default look.
                 let mut lanes = std::mem::take(&mut state.presentation.virtual_lanes);
+                let next_bus_id = state.presentation.next_bus_id;
                 for lane in &mut lanes {
                     lane.name.clear();
                     lane.colour = crate::presentation::virtual_lane_colour(lane.channel);
@@ -1492,6 +1522,8 @@ impl Shell {
                     state.config.enabled_channels,
                 );
                 state.presentation.virtual_lanes = lanes;
+                // The buses go; their ids are not given again.
+                state.presentation.next_bus_id = next_bus_id;
                 sync_visibility(state);
                 mark_dirty(state);
                 changed(Changes::PRESENTATION)
@@ -1815,7 +1847,8 @@ pub(crate) fn presentation_channels(state: &State) -> u8 {
 pub(crate) fn sync_presentation(state: &mut State) {
     let count = presentation_channels(state);
     let mask = state.config.enabled_channels;
-    state.presentation.resize(count, mask);
+    // A bus that loses its lines with the channels past the count is ungrouped with them.
+    let _ungrouped = state.presentation.resize(count, mask);
 }
 
 /// The pixel width the window limits use.

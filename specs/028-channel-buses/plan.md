@@ -18,8 +18,8 @@ The technical approach (details in [research.md](research.md)):
    lane uses it too (R2).
 3. **The place of a bus is derived from its lines**: `FramePlan::order()` groups them at bit 0's place, so the saved
    channel order (`VIEW`) and virtual slots (`VLAN`) are unchanged (R3).
-4. **The value lane is combined from the per-column summaries** of its lines, the same viewport queries a line lane
-   makes. The cost is bounded by lines × width (Principle VIII), and a brute-force test checks every column (R4).
+4. **The value lane is combined from the segments of its line lanes**, already in the frame plan, so it makes no
+   query of its own (R4, changed during implementation). The cost is bounded by lines × width (Principle VIII), and a brute-force test checks every column (R4).
 5. **Markers and the jump to the next change** over all the lines, with n indexed lookups (R6).
 6. **A lane selection and a lane menu**:
    - the selection is host state; the menu's entries are computed by the host;

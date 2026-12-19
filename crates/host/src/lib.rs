@@ -12,6 +12,8 @@
 #![deny(missing_docs)]
 
 pub mod axis;
+pub mod buses;
+pub mod buss_section;
 pub mod capture;
 pub mod channels;
 mod closing;
@@ -45,17 +47,18 @@ pub mod vlan_section;
 pub mod window;
 
 pub use command::{
-    AnnotationTarget, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision, FillBy, Guarded,
-    NEEDS_PATH, Outcome, PanStep, Tick, ZoomAnchor, ZoomDirection, ZoomFactor,
+    AnnotationTarget, BusFrom, Changes, Command, ConfigEdit, CropPlan, CropSide, Decision,
+    EdgeTarget, FillBy, Guarded, NEEDS_PATH, Outcome, PanStep, SelectLaneHow, Tick, ZoomAnchor,
+    ZoomDirection, ZoomFactor,
 };
 pub use devices::SignalProfile;
 pub use sessions::RecentFile;
 pub use shell::{Shell, ShellConfig};
 pub use state::{
-    Activity, EdgeDirection, OperationKind, OperationView, PickState, SidePanel, State, Unsaved,
-    Versions,
+    Activity, EdgeDirection, LaneSelection, OperationKind, OperationView, PickState, SidePanel,
+    State, Unsaved, Versions,
 };
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,
 /// events or their meaning changes this value together with the document.
-pub const HOST_API_VERSION: &str = "4.0";
+pub const HOST_API_VERSION: &str = "5.0";

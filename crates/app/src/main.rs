@@ -19,6 +19,7 @@ mod frame_log;
 mod icons;
 mod instance;
 mod lane_layout;
+mod lane_menu;
 mod marker_marks;
 mod marker_view;
 mod side_panel;

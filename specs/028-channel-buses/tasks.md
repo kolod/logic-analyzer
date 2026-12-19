@@ -34,11 +34,11 @@ All paths are relative to the repository root.
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the module skeletons with module doc comments only:
+- [X] T001 Create the module skeletons with module doc comments only:
   - `crates/host/src/buses.rs` (`pub mod buses;` in `crates/host/src/lib.rs`);
   - `crates/host/src/buss_section.rs` (`pub mod buss_section;`);
   - `crates/app/src/lane_menu.rs` (`mod lane_menu;` in `crates/app/src/main.rs`).
-- [ ] T002 [P] Create the test files as empty modules with doc comments, in `crates/host/tests/`:
+- [X] T002 [P] Create the test files as empty modules with doc comments, in `crates/host/tests/`:
   - `bus_rule.rs`;
   - `bus_segments.rs`;
   - `bus_order.rs`;
@@ -52,7 +52,7 @@ drawing belong to US1, and the section to US4.
 
 ### The rule of names (R2)
 
-- [ ] T003 [P] Write `crates/host/tests/bus_rule.rs`. It calls `bus_rule` on `(ChannelRef, identifier)` lists and
+- [X] T003 [P] Write `crates/host/tests/bus_rule.rs`. It calls `bus_rule` on `(ChannelRef, identifier)` lists and
   checks:
   - **accepted**:
     - `D0`–`D7`, low 0 and width 8;
@@ -77,14 +77,14 @@ drawing belong to US1, and the section to US4.
   - `D3` among `D0`–`D3` and `D5`–`D7` gives `D0`–`D3`;
   - a run stops at a span of 32;
   - a run leaves out a channel in a bus.
-- [ ] T004 Implement in `crates/host/src/buses.rs`:
+- [X] T004 Implement in `crates/host/src/buses.rs`:
   - `Bus`, `BusLine`, `BusMode` (`Lines`, `Hex`, `Other(u8)`), `BusLines`, `BusRefusal` and `BusRefusalReason` (data-model.md);
   - `split_number(identifier) -> Option<(prefix, u32)>`, a checked parse;
   - `bus_rule(&[(ChannelRef, String)], in_bus: impl Fn(ChannelRef) -> bool)`;
   - `run_of(clicked, shown: &[(ChannelRef, String)], in_bus)`.
 
   Use the name key of `crates/host/src/channels.rs` for prefixes. T003 passes.
-- [ ] T005 [P] Implement `default_bus_name(prefix, low, width, taken: impl Fn(&str) -> bool)` in
+- [X] T005 [P] Implement `default_bus_name(prefix, low, width, taken: impl Fn(&str) -> bool)` in
   `crates/host/src/buses.rs` (R5):
   - strip a trailing space, `_` or `-`;
   - on a clash, use `{prefix}[{high}:{low}]`;
@@ -94,7 +94,7 @@ drawing belong to US1, and the section to US4.
 
 ### Buses in the presentation and the order (R1, R3)
 
-- [ ] T006 [P] Write `crates/host/tests/bus_order.rs`. On a hand-built `Presentation` with buses, it checks
+- [X] T006 [P] Write `crates/host/tests/bus_order.rs`. On a hand-built `Presentation` with buses, it checks
   `FramePlan::order()`:
   - a bus as lines and unfolded is at the place of its lowest-numbered present line, with its lines after it in bit
     order, even when another lane was moved between them;
@@ -102,12 +102,12 @@ drawing belong to US1, and the section to US4.
   - as a value, only `LaneSlot::Bus`;
   - a bus with its bit 0 missing (channel flag off) sits at its next present line;
   - two buses, decoder lanes and virtual lanes keep their places.
-- [ ] T007 Add `buses: Vec<Bus>` and `next_bus_id: u32` to `Presentation` in `crates/host/src/presentation.rs`:
+- [X] T007 Add `buses: Vec<Bus>` and `next_bus_id: u32` to `Presentation` in `crates/host/src/presentation.rs`:
   - `ResetPresentation` clears them;
   - `resize` drops physical lines past the channel count, then ungroups buses with fewer than two lines and reports
     their ids;
   - add `Presentation::bus_of(ChannelRef) -> Option<u32>` and `bus_mut(id)`.
-- [ ] T008 Add the plan types to `crates/host/src/plan.rs`:
+- [X] T008 Add the plan types to `crates/host/src/plan.rs`:
   - `LaneSlot::Bus(usize)`;
   - `BusPlan` and `BusSegment` (data-model.md);
   - `FramePlan::buses`.
@@ -122,7 +122,7 @@ drawing belong to US1, and the section to US4.
 
 ### Commands, state and the API version (R9)
 
-- [ ] T009 Add to `crates/host/src/command.rs`:
+- [X] T009 Add to `crates/host/src/command.rs`:
   - the new commands of contracts/host-api-5.0.md, with their doc comments;
   - `BusFrom`, `SelectLaneHow` and `EdgeTarget`.
 
@@ -134,7 +134,7 @@ drawing belong to US1, and the section to US4.
   Update `crates/host/tests/shortcut_coverage.rs`:
   - `AssignBus` joins `FOCUSABLE_CONTROLS`;
   - the other new commands join `MOUSE_ONLY_BY_DESIGN`, with the reason of R13.
-- [ ] T010 Raise `docs/host-api.md` to version 5.0. Document:
+- [X] T010 Raise `docs/host-api.md` to version 5.0. Document:
   - every new and changed command, from contracts/host-api-5.0.md;
   - `Shell::lane_menu`, `Shell::bus_choices`, `LaneSelection`, `Presentation::buses`, `BusPlan` and `LaneSlot::Bus`;
   - the compatibility paragraph of 5.0.
@@ -157,7 +157,7 @@ value with crossed changes.
 ### Tests for User Story 1
 
 - [ ] T011 [P] [US1] Write `crates/host/tests/bus_segments.rs`, a model test of `bus_segments`:
-  - **inputs**: per-line `PixelSummary` columns from random levels, with:
+  - **inputs**: per-line lane segments (`Segment`, as `build_plan` makes them) from random levels, with:
     - gaps of the capture;
     - not-known ranges;
     - lines that change in the same sample and in different samples of one column;
@@ -190,12 +190,11 @@ value with crossed changes.
 ### Implementation for User Story 1
 
 - [ ] T014 [US1] Implement `bus_segments` in `crates/host/src/buses.rs` (R4):
-  - it takes one viewport result per present line;
+  - it takes the segments of the lane of each present line, already in the frame plan (R4, as changed);
   - it uses checked arithmetic only.
 
-  In `Shell::frame_plan`, for a bus shown as a value:
-  - query each present line with the existing viewport calls (`Snapshot::viewport` or `virtual_segments`'s query);
-  - fill `BusPlan::segments`, `edge_before` and `edge_after`.
+  In `Shell::frame_plan`, for a bus shown as a value, fill `BusPlan::segments` from them (`edge_before` and
+  `edge_after` are filled by T008).
 
   T011 passes.
 - [ ] T015 [US1] Implement in `crates/host/src/shell.rs`, with helpers in `crates/host/src/buses.rs`:

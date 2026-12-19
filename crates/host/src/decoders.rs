@@ -629,7 +629,7 @@ fn pin_lanes(
                     lane.slot = place;
                 }
             }
-            crate::plan::LaneSlot::Channel(_) => {}
+            crate::plan::LaneSlot::Channel(_) | crate::plan::LaneSlot::Bus(_) => {}
         }
     }
 }
@@ -1633,7 +1633,9 @@ impl Shell {
             .iter()
             .filter_map(|slot| match slot {
                 crate::plan::LaneSlot::Channel(n) => channels.get(*n).copied(),
-                crate::plan::LaneSlot::Decoder(_) | crate::plan::LaneSlot::Virtual(_) => None,
+                crate::plan::LaneSlot::Decoder(_)
+                | crate::plan::LaneSlot::Virtual(_)
+                | crate::plan::LaneSlot::Bus(_) => None,
             })
             .collect();
         let styles = &mut state.presentation.channels;
@@ -1707,6 +1709,9 @@ impl Shell {
                     "channels.{role}: a decoder lane shows no channel"
                 ));
                 return Ok(Self::refuse(state, &error));
+            }
+            crate::plan::LaneSlot::Bus(_) => {
+                return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
             }
         };
         let Some(channel) = channel else {
@@ -1841,7 +1846,7 @@ impl Shell {
                         matches!(l.channel, ChannelRef::Virtual { instance, channel: c }
                             if instance == id && c < channel)
                     }),
-                crate::plan::LaneSlot::Channel(_) => false,
+                crate::plan::LaneSlot::Channel(_) | crate::plan::LaneSlot::Bus(_) => false,
             };
             // After the instance's lane and its lower channels; at the end when its lane is not shown.
             let at = order

@@ -4514,6 +4514,7 @@ mod tests {
                 la_host::plan::LaneSlot::Channel(n) => format!("C{}", plan.channels[*n].channel),
                 la_host::plan::LaneSlot::Decoder(n) => format!("D{}", plan.lanes[*n].instance),
                 la_host::plan::LaneSlot::Virtual(n) => plan.virtual_lanes[*n].identifier.clone(),
+                la_host::plan::LaneSlot::Bus(n) => format!("B{}", plan.buses[*n].id),
             })
             .collect()
     }

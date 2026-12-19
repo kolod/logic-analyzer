@@ -128,6 +128,31 @@ impl SidePanel {
     }
 }
 
+/// The lanes selected to make a bus of (`specs/028-channel-buses`): channel lanes and shown
+/// virtual lanes only. Not saved; cleared by a capture, `ResetPresentation`, `MakeBus`, the removal
+/// of a lane it holds and `ClearLaneSelection`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaneSelection {
+    /// The selected lanes, by channel.
+    pub lanes: std::collections::BTreeSet<la_decoders::ChannelRef>,
+    /// Where a range selection starts: the lane last selected alone or toggled.
+    pub anchor: Option<la_decoders::ChannelRef>,
+}
+
+impl LaneSelection {
+    /// Whether `channel` is selected.
+    #[must_use]
+    pub fn contains(&self, channel: la_decoders::ChannelRef) -> bool {
+        self.lanes.contains(&channel)
+    }
+
+    /// Empties the selection.
+    pub fn clear(&mut self) {
+        self.lanes.clear();
+        self.anchor = None;
+    }
+}
+
 /// The side of a signal on which `ScrollToEdge` looks for an edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EdgeDirection {
@@ -213,6 +238,8 @@ pub struct State {
     pub progress: Option<ProgressView>,
     /// How the channels of the capture are shown.
     pub presentation: Presentation,
+    /// The lanes selected to make a bus of; not saved.
+    pub lane_selection: LaneSelection,
     /// The markers of the capture.
     pub markers: Markers,
     /// The marker being placed with the mouse, if any.

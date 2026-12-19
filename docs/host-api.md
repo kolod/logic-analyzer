@@ -1,6 +1,6 @@
 # Host API
 
-Version: 4.0
+Version: 5.0
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -98,10 +98,18 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `MoveChannel { from, to }` | changes the order |
 | | `SetChannelHeight { channel, height }` | the height of the signal of a channel in logical pixels: 0 is automatic, anything else is clamped into 24 to 240; allowed at any time; saved with the session in the optional `LAYT` section |
 | | `SetDecoderLaneHeight { instance, height }` | the same for the lane of a decoder instance (2.1); an instance that does not exist is refused; saved in `LAYT` version 2 |
-| | `MoveLane { from, to }` | moves a lane among the shown lanes, channels and decoder lanes together, as `FramePlan::order` lists them (2.1); `to` counts positions after the lane was taken out; a channel changes its place in the order of the channels (a hidden channel stays where it is), a decoder lane its place among the lanes; not saved |
-| | `ResetPresentation` | defaults for names, colours, order, heights and visibility |
+| | `MoveLane { from, to }` | moves a lane among the shown lanes, channels and decoder lanes together, as `FramePlan::order` lists them (2.1); `to` counts positions after the lane was taken out; a channel changes its place in the order of the channels (a hidden channel stays where it is), a decoder lane its place among the lanes; not saved. Since 5.0 a bus header (`LaneSlot::Bus`) moves the whole bus, and a line of a bus cannot be moved alone (`bus.line_moved`) |
+| | `ResetPresentation` | defaults for names, colours, order, heights and visibility; since 5.0 it also removes every bus and clears the lane selection |
+| Buses (5.0) | `MakeBus { from }` | makes a bus (`specs/028-channel-buses`): `BusFrom::Run(channel)` takes the longest unbroken run of numbers of the channel's prefix that holds it, `BusFrom::Selection` the selected lanes (gaps in the numbers are missing lines). The bus is shown as lines, unfolded, in the colour of its bit 0; its lines move together after its bit 0, and the selection is cleared. Refused with `bus.repeat`, `bus.other_prefix`, `bus.no_number`, `bus.in_bus`, `bus.too_wide` or `bus.too_few`, each naming the channel it failed on |
+| | `UngroupBus(bus)` | removes the bus; its lines stay where they are, as separate lanes; an unknown id is ignored |
+| | `RenameBus { bus, name }` | sanitized, at most 64 characters; empty gives the default name back (derived each time it is shown); refused with `bus.name_has_dot` or `bus.name_taken` (a channel or another bus has the name, ignoring case) |
+| | `SetBusMode { bus, mode }` | `BusMode::Lines` (a header and its lines) or `BusMode::Hex` (one lane with the value in hexadecimal) |
+| | `FoldBus { bus, folded }` | folds or unfolds the lines of a bus shown as lines |
+| | `EditBus { bus, edit }` | `LaneEdit::Colour` or `LaneEdit::Height` of the bus lane; `Rename` is `RenameBus`, and `Visible` is ignored: a bus is not hidden |
+| | `SelectLane { lane, how }` | changes `State::lane_selection`: `SelectLaneHow::Replace` (the lane alone; it becomes the anchor), `Toggle` (adds or removes it; it becomes the anchor) or `Range` (the channel lanes from the anchor to it in `FramePlan::order()`, decoder lanes and bus headers skipped; the anchor stays); ignored for a lane that is not a channel lane or a shown virtual lane |
+| | `ClearLaneSelection` | empties the selection |
 | Side panel | `SetSidePanel(SidePanel)` | the view of the panel at the right edge: `Capture` (the default), `Decoders`, `Markers` or `Hidden`; kept in the settings |
-| | `ScrollToEdge { channel, direction }` | the window moves, zoom unchanged, so that the first real edge of the channel beyond the window on that side (`Next`: at or after its end; `Previous`: before its start) is a quarter of the window from the side it came from; follow-latest turns off; ignored when there is no such edge |
+| | `ScrollToEdge { target, direction }` | `target` is `EdgeTarget::Channel(ChannelRef)` or, since 5.0, `EdgeTarget::Bus(id)` (the nearest change of any shown line of the bus); the window moves, zoom unchanged, so that the first real edge of the channel beyond the window on that side (`Next`: at or after its end; `Previous`: before its start) is a quarter of the window from the side it came from; follow-latest turns off; ignored when there is no such edge |
 | | `SetPanelWidth(u32)` | the width of the panel in logical pixels, kept within 220 to 480 (the default is 280); kept in the settings (`panel_width`) |
 | Unsaved data | `SetUnsavedChoice(Option<Decision>)` | remembers the answer to the question about an unsaved capture (`Some(Save)` or `Some(Discard)`: the question is no longer asked and the answer is applied as if it had been given; `None`: ask every time; `Some(Cancel)` is ignored, since a remembered Cancel would silently stop quitting and opening); kept in the settings (`unsaved_choice`: `save` or `discard`; any other word asks). A remembered Save of a capture that has no file yet still asks for a name (`needs_path`); the question about removing a decoder is always asked |
 | Recent files | `RemoveRecentFile(path)` / `ClearRecentFiles` | edit the list of the 15 most recent files |
@@ -141,16 +149,17 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options and no channels yet; refused with `decoder.too_many_instances` at eight instances |
 | | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass |
 | | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect. For a bus line `{prefix}{n}`, `n` is at most the number of lines assigned (equal appends) and only the last line can be cleared, so a bus has no gap; anything else is refused with `decoder.bus_size` |
-| | `FillBus { id, prefix, by }` | fills the bus `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
+| | `FillBus { id, prefix, by }` | fills the bus role `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
+| | `AssignBus { id, prefix, bus }` | fills the bus role `prefix` from the bus `bus` of the capture (5.0), bit 0 to line 0: a missing line of the bus gives `Constant(false)`, and the lines after the bus's width are cleared; a bus wider than the role's `max` fills it up to its last line, with the notice `bus-lines-left-out`. Refused as `SetDecoderChannel`; ignored for a role that is not a bus |
 | | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
-| | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare |
-| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane; the lanes are saved in the `VLAN` section |
+| | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare. Since 5.0 `shown: false` is refused with `bus.line_in_bus` for a channel that is a line of a bus |
+| | `EditVirtualLane { channel, edit }` | renames (`LaneEdit::Rename`, sanitized; empty gives the channel's own name back), recolours, hides or shows, or sets the height of the lane of a virtual channel (4.0); ignored when the channel has no lane; the lanes are saved in the `VLAN` section. Since 5.0 `Visible(false)` is refused with `bus.line_in_bus` for a channel that is a line of a bus |
 | | `BeginChannelPick { id, role }` | enters pick mode (4.0): `State::pick` becomes `PickState::Picking { instance, role }` and `FramePlan::picking` is true; ignored for an unknown instance or role (`role` may be a bus line, `d3`) |
-| | `PickLane(LaneSlot)` | in pick mode, assigns the channel of that lane (as `FramePlan::order` gives it: a channel or a virtual lane) to the waiting role as `SetDecoderChannel` would, and leaves pick mode; a decoder's lane is refused with `decoder.pick_not_a_channel`, and a channel the role cannot take with its own refusal, and pick mode then stays; ignored outside pick mode |
+| | `PickLane(LaneSlot)` | in pick mode, assigns the channel of that lane (as `FramePlan::order` gives it: a channel or a virtual lane) to the waiting role as `SetDecoderChannel` would, and leaves pick mode; a decoder's lane is refused with `decoder.pick_not_a_channel`, and a channel the role cannot take with its own refusal, and pick mode then stays; ignored outside pick mode. Since 5.0 a bus header (`LaneSlot::Bus`) fills the role from the bus, as `AssignBus`, when the role is the first line of a bus role; for any other role it is refused with `bus.pick_value_lane` when the bus is shown as a value, and ignored otherwise |
 | | `CancelChannelPick` | leaves pick mode; a change of tab or of capture leaves it too; ignored outside pick mode |
-| | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances read its items (stacked on it) the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything that reads its items, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched. Roles that read a virtual channel of a removed instance are unassigned instead (4.0): those setups become incomplete with `fault` `decoder.source_removed`, their results are cleared, and one warning `notice-source-removed` names the removed instances. A pass cut short by a source of its channels ends with `fault` `decoder.source_incomplete` |
+| | `RemoveDecoder(id)` | removes the instance, its pass and its results; when instances read its items (stacked on it) the answer is `NeedsDecision(Guarded::RemoveDecoder(id))`: `Decide(Discard)` removes it and everything that reads its items, `Decide(Cancel)` keeps all, `Decide(Save)` is ignored; the capture is not touched. Roles that read a virtual channel of a removed instance are unassigned instead (4.0): those setups become incomplete with `fault` `decoder.source_removed`, their results are cleared, and one warning `notice-source-removed` names the removed instances. A pass cut short by a source of its channels ends with `fault` `decoder.source_incomplete`. Since 5.0 the virtual lines of a removed instance leave their buses; a bus left with fewer than two lines is ungrouped, and one notice names the buses ungrouped |
 | | `SetDecoderInput { id, role, source }` | sets (`Some(instance)`) or clears (`None`) the input `role` of a decoder with several item inputs (`CatalogueEntry::inputs` lists the roles; `Shell::decoder_inputs(id, role)` lists what it could read); refused like `StackDecoder` (in `decoders.refusal`, with `inputs.<role>` in the detail); a valid change starts a new pass |
 | | `StackDecoder { id, source }` | makes `source` (the capture or another instance) the input of `id`; refused with `decoder.stack_incompatible`, `decoder.stack_cycle` or `decoder.stack_too_deep` (in `decoders.refusal`); a valid change starts a new pass, and the instances stacked on `id` start again after it |
 | | `RunDecoder(id)` | starts a new pass of an instance that is not running (finished, cancelled, failed) |
@@ -163,7 +172,7 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Tabs | `KeepCapture` | the `>>` button: the capture of the Capture tab (with its names, markers, view, decoders, file and unsaved mark) moves into a new tab right after the Capture tab; the Capture tab becomes empty, keeps the channel names and the decoder setups for the next capture, and stays shown; only when the Capture tab is shown, holds a capture and nothing runs |
 | | `ShowTab(id)` | shows that tab: its capture, view, markers and decoders replace those on screen (the decoders of the hidden tab stop; those of the shown one run again); ignored while `tabs_locked` or a question is open |
 | | `NextTab`, `PreviousTab` | shows the next or previous tab, wrapping at the ends; as `ShowTab` |
-| | `CopyToTab { from, to, what }` | `what` is `CopyWhat::ChannelSettings` (names, colours, heights and order, matched by analyzer input; the visibility only of channels both captures recorded), `Decoders` (the source's setups replace the target's decoders and run on its capture; since 4.0 the copies take the target's next ids and ordinals, so `pcf8574_1` may become `pcf8574_2` there, references to virtual channels and sources are rewritten to the copies, references to instances not copied become unassigned, and the shown virtual lanes of the copied instances are copied) or `All`; the target is shown (read first when its capture is not in memory: the copy is applied when it is read) and becomes unsaved; markers, view and samples do not change; ignored when `from == to`, for an unknown tab, while `tabs_locked`, or when the source was restored at start and never shown |
+| | `CopyToTab { from, to, what }` | `what` is `CopyWhat::ChannelSettings` (names, colours, heights and order, matched by analyzer input; the visibility only of channels both captures recorded), `Decoders` (the source's setups replace the target's decoders and run on its capture; since 4.0 the copies take the target's next ids and ordinals, so `pcf8574_1` may become `pcf8574_2` there, references to virtual channels and sources are rewritten to the copies, references to instances not copied become unassigned, and the shown virtual lanes of the copied instances are copied; since 5.0 `ChannelSettings` copies the buses too, their virtual lines mapped like the virtual lanes) or `All`; the target is shown (read first when its capture is not in memory: the copy is applied when it is read) and becomes unsaved; markers, view and samples do not change; ignored when `from == to`, for an unknown tab, while `tabs_locked`, or when the source was restored at start and never shown |
 | | `CloseTab(id)` | closes the tab (never the Capture tab); an unsaved tab is shown first and the command returns `NeedsDecision(Guarded::CloseTab(id))`; when the shown tab closes, its left neighbour is shown; its temporary file is deleted |
 | App | `RequestClose` | the window close button; never asks: see "Closing" below |
 | | `Quit` | as `RequestClose`; the shell closes only when `Done` or `poll` carries `QUIT` |
@@ -294,6 +303,20 @@ lane. `Shell::virtual_channels(instance)` lists an instance's virtual channels (
 index, name, whether it is shown, and the colour of its lane, or the colour its lane gets when it is
 shown) for the decoder's menu; the picker's rows of virtual channels carry the same colour. Removing an instance removes its virtual lanes.
 
+Since 5.0 it carries `buses`: one `BusPlan` per bus of `Presentation::buses`, with the name to show
+(the user's, or the default name), the short form of its lines (`D[7:0]`), the identifiers of its
+missing lines (no channel has their number, or the channel is not recorded or not shown), its lines
+that have a lane (`BusLinePlan { bit, channel }`), mode, folded, colour (the user's, or that of its
+lowest present line), height, width, and `edge_before` / `edge_after` (any line has a real edge there).
+Shown as a value it carries `segments`: contiguous, sorted `BusSegment`s covering every column
+(`Value { from, to, value }`, `Change { column, x }` where lines that change in one sample make one
+change, `Dense { column, count }`, `Unknown { from, to }` where a present line is not known, and
+`Beyond { from, to }`), combined from the segments of its line lanes, with a missing line at 0; a value
+is never drawn where a present line is not known. `FramePlan::order()` groups the buses after the lanes
+are ordered: each bus is listed once, as `LaneSlot::Bus(n)`, at the place of its lowest-numbered
+present line; shown as lines and unfolded, its line lanes follow it in bit order, and otherwise no line
+lane of it is listed. `FramePlan::lane_channel(slot)` gives the channel a lane shows.
+
 ### `ScrollToEdge`, exactly
 
 Let the window be `[start, start + length)` over a capture of `capture_length` samples; an edge at
@@ -310,6 +333,38 @@ position `p` is the change between `p - 1` and `p`.
 - Since 4.0 `channel` is a `ChannelRef`: a virtual channel with a shown lane works the same way over
   what its instance has published; an edge next to a not-known range or beyond the watermark is not
   real.
+- Since 5.0 the target is `EdgeTarget::Channel(channel)` or `EdgeTarget::Bus(id)`. For a bus, the edge
+  is the nearest one over its shown lines (the earliest for `Next`, the latest for `Previous`); a bus
+  with no shown line is ignored.
+
+## Buses
+
+Since 5.0 (`specs/028-channel-buses`) a capture has buses: `Presentation::buses`, each a `buses::Bus`
+with an `id` (from `Presentation::next_bus_id`, never reused in the capture), the user's `name` (empty:
+the default), `low` (the number of bit 0), `width` (1 to 32 bits), its `lines` (`BusLine { bit, channel }`,
+physical or virtual, at least two), `mode` (`BusMode::Lines`, `Hex`, or `Other(u8)` of a later version,
+drawn as `Hex` and written back as read), `folded`, `colour` (`None`: that of bit 0) and `height`. A
+channel is in at most one bus. A bus is part of the presentation: no decoder reads it, and a setup filled
+from a bus refers to its channels.
+
+The rule of names (`buses::bus_rule`): each identifier is split into a prefix and a trailing decimal
+number; the channels must share the prefix (ignoring case), have distinct numbers, and span at most 32
+numbers; a gap in the numbers is a missing line, which counts as 0 in the value. Renaming a line of a bus
+so that it breaks the rule is refused with `bus.line_rename` (a change of case passes), and
+`RenameChannel` refuses a name a bus has with `bus.name_taken`. The default name is the prefix without
+a trailing space, `_` or `-`; when a channel or another bus has it, `{prefix}[{high}:{low}]`, then that
+followed by ` 2`, ` 3` …
+
+`State::lane_selection` (`LaneSelection { lanes, anchor }`) holds the channel lanes and shown virtual
+lanes selected to make a bus of. It is not saved, and a capture, `ResetPresentation`, `MakeBus`, the
+removal of a lane it holds and `ClearLaneSelection` clear it.
+
+`Shell::lane_menu(LaneSlot) -> Vec<LaneMenuEntry>` gives the context menu of a lane: each entry an
+action (`LaneAction::MakeBus(BusFrom)`, `ShowAsValue`, `ShowAsLines`, `Fold`, `Unfold`, `RenameBus`,
+`Ungroup`), whether it is enabled, and the reason when it is not. `Shell::bus_choices(id, prefix) ->
+Vec<BusChoice>` lists the buses of the capture for the picker of the first line of a bus role
+(`BusChoice { bus, name, lines, width, colour }`, `lines` counting the present ones); it is empty for any
+other role.
 
 ## Seconds and samples
 
@@ -460,6 +515,18 @@ text), capture and operation lifecycle, and every failure with its code and tech
 signal data, channel names or marker names.
 
 ## Compatibility
+
+Version 5.0 (channel buses, spec 028) breaks 4.x: `LaneSlot` gains `Bus(usize)`, so a shell that
+matches on it must handle it; `ScrollToEdge` takes `target: EdgeTarget` instead of `channel`; and
+`MoveLane`, `PickLane`, `RenameChannel`, `ShowVirtualChannel` and `EditVirtualLane` gain refusals. It
+adds the buses (`Presentation::buses`, `next_bus_id`, `FramePlan::buses`, `BusPlan`, `BusSegment`), the
+commands `MakeBus`, `UngroupBus`, `RenameBus`, `SetBusMode`, `FoldBus`, `EditBus`, `SelectLane`,
+`ClearLaneSelection` and `AssignBus`, `State::lane_selection`, `Shell::lane_menu` and
+`Shell::bus_choices`. `RemoveDecoder` takes the virtual lines of the instance out of their buses,
+`ResetPresentation` removes the buses, and `CopyToTab` copies them with the channel settings. The new
+codes are `bus.repeat`, `bus.other_prefix`, `bus.no_number`, `bus.in_bus`, `bus.too_wide`,
+`bus.too_few`, `bus.name_has_dot`, `bus.name_taken`, `bus.line_rename`, `bus.line_moved`,
+`bus.line_in_bus` and `bus.pick_value_lane`.
 
 Version 4.0 (virtual channels, spec 027) breaks 3.x: a setup assigns `ChannelRef`s instead of
 channel numbers (decoder API 2.0), `SetDecoderChannel` takes an `Option<ChannelRef>`, and
