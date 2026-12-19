@@ -35,6 +35,7 @@ fn over(sample: u64, lane: Option<u8>) -> Pointer {
     Pointer {
         x: ((sample as f64 + 0.5) * 800.0 / LENGTH as f64) as f32,
         lane: lane.map(la_decoders::ChannelRef::Physical),
+        bus: None,
     }
 }
 
@@ -137,6 +138,7 @@ fn zoomed_in_the_distance_is_still_twelve_pixels() {
     let at = |offset: f64| Pointer {
         x: x(offset),
         lane: Some(la_decoders::ChannelRef::Physical(0)),
+        bus: None,
     };
     // 1,098 is 2 from 1,100: snaps. 1,096 is 4 away: stays.
     assert_eq!(
@@ -165,6 +167,7 @@ fn a_pointer_anywhere_gives_a_position_inside_the_capture() {
             let resolved = shell.resolve_pointer(Pointer {
                 x,
                 lane: lane.map(la_decoders::ChannelRef::Physical),
+                bus: None,
             });
             assert!(resolved.position < LENGTH, "x = {x}: {resolved:?}");
             if let Some(snapped) = resolved.snapped {

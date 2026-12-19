@@ -463,11 +463,11 @@ is kept untouched.
 A marker is a single marker (`T1`, a point) or a pair (`P1`, an interval); numbers are per kind and
 never reused; at most 64. A marker is put in place with the mouse: `BeginPlacement` starts a
 placement in `State.placement` and adds nothing, `FixPlacement` (a click) fixes it (a pair takes two
-clicks; the left half is the start). `Shell::resolve_pointer(Pointer { x, lane })` says what a pointer
-means (the sample under it; with snapping on and a `lane` (a `ChannelRef` since 4.0: a channel of the
-capture or a shown virtual channel), the nearest measured edge of that channel
-within twelve pixels, highlighted as `Resolved.snapped`; `Resolved.crowded` when a second edge is
-in reach); it asks the storage's indexed queries a fixed number of times. When the pointer rests over
+clicks; the left half is the start). `Shell::resolve_pointer(Pointer { x, lane, bus })` says what a
+pointer means (the sample under it; with snapping on and a `lane` (a `ChannelRef` since 4.0: a channel
+of the capture or a shown virtual channel), the nearest measured edge of that channel within twelve
+pixels, highlighted as `Resolved.snapped`; with a `bus` (since 5.0), the nearest such edge of any of
+its lines, and `Snapped::channel` names the line; `Resolved.crowded` when a second edge is in reach); it asks the storage's indexed queries a fixed number of times. When the pointer rests over
 a crowded zone the shell offers `Shell::crowded_zoom_target`; the interface animates with
 `PlacementZoomTo` frames, the host remembers the view it replaced (`State.snap_zoom`) and puts it back
 when the marker is fixed or the placement ends (`EndMarkerDrag` for a drag), unless the user zoomed or
@@ -517,7 +517,8 @@ signal data, channel names or marker names.
 ## Compatibility
 
 Version 5.0 (channel buses, spec 028) breaks 4.x: `LaneSlot` gains `Bus(usize)`, so a shell that
-matches on it must handle it; `ScrollToEdge` takes `target: EdgeTarget` instead of `channel`; and
+matches on it must handle it; `ScrollToEdge` takes `target: EdgeTarget` instead of `channel`;
+`Pointer` gains `bus: Option<u32>`, so a shell that builds one must give it; and
 `MoveLane`, `PickLane`, `RenameChannel`, `ShowVirtualChannel` and `EditVirtualLane` gain refusals. It
 adds the buses (`Presentation::buses`, `next_bus_id`, `FramePlan::buses`, `BusPlan`, `BusSegment`), the
 commands `MakeBus`, `UngroupBus`, `RenameBus`, `SetBusMode`, `FoldBus`, `EditBus`, `SelectLane`,

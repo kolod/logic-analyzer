@@ -1,8 +1,8 @@
 # Contract: host API 5.0 (channel buses)
 
 This contract changes `docs/host-api.md` from 4.0 to 5.0. The change is major because `LaneSlot` gains a variant,
-`ScrollToEdge` takes another argument, and existing commands gain refusals. The one shell in the repository, `la-app`,
-is updated in the same merge.
+`ScrollToEdge` takes another argument, `Pointer` gains a field, and existing commands gain refusals. The one shell in
+the repository, `la-app`, is updated in the same merge.
 
 ## New commands
 
@@ -27,6 +27,7 @@ is updated in the same merge.
 | `PickLane(LaneSlot::Bus(n))` | for the first line of a bus role it fills the role from the bus; for any other role it is refused with `bus.pick_value_lane` when the bus is shown as a value |
 | `RenameChannel` | refused with `bus.name_taken` when a bus has the name. For a line of a bus, refused with `bus.line_rename` when the new name breaks the rule; a change of case passes |
 | `ShowVirtualChannel { shown: false }` | refused with `bus.line_in_bus` for a channel in a bus |
+| `BeginPlacement`, `FixPlacement`, marker drags | `Pointer` gains `bus: Option<u32>`, the bus whose lane the pointer is over. It snaps to the nearest change of any line of that bus, and `Snapped::channel` names the line |
 | `RemoveDecoder` | its virtual lines leave their buses. A bus with fewer than two lines left is ungrouped, and one notice names it |
 | `ResetPresentation` | also removes every bus |
 | `CopyToTab` (channel settings) | copies the buses, with virtual lines mapped like `VLAN` lanes |

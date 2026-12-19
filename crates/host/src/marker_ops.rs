@@ -5,6 +5,7 @@
 use crate::command::Changes;
 use std::collections::BTreeMap;
 
+use la_decoders::ChannelRef;
 use la_decoders::run::DerivedSource;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -86,6 +87,20 @@ fn snap_radius(window_length: u64, pixels: u64) -> u64 {
     u64::try_from(samples).unwrap_or(u64::MAX).max(1)
 }
 
+/// The lanes whose transitions attract a pointer: the channel of its lane, or the lines of the
+/// bus it is over (spec 028, FR-019).
+fn snap_lanes(state: &State, pointer: Pointer) -> Vec<ChannelRef> {
+    match (pointer.bus, pointer.lane) {
+        (Some(bus), _) => state
+            .presentation
+            .bus(bus)
+            .map(|bus| bus.lines.iter().map(|line| line.channel).collect())
+            .unwrap_or_default(),
+        (None, Some(lane)) => vec![lane],
+        (None, None) => Vec::new(),
+    }
+}
+
 /// What a pointer means now: the sample under it, or the transition it snaps to (only the
 /// transitions of the lane it is over attract it), and whether the zone is crowded.
 pub(crate) fn resolve(
@@ -99,9 +114,10 @@ pub(crate) fn resolve(
         snapped: None,
         crowded: false,
     };
-    let (true, Some(lane), Some(capture), Some(limits)) = (
+    let lanes = snap_lanes(state, pointer);
+    let (true, false, Some(capture), Some(limits)) = (
         state.snap,
-        pointer.lane,
+        lanes.is_empty(),
         state.capture.as_ref(),
         capture_limits_of(state),
     ) else {
@@ -109,13 +125,12 @@ pub(crate) fn resolve(
     };
     let window = current_window(state, &limits);
     let radius = snap_radius(window.length, u64::from(plan_pixels(state)));
-    let Some(zone) = snap::with_lane(&capture.snapshot, channels, lane, |source| {
-        snap::zone(source, position, radius)
-    }) else {
+    let Some((zone, lane)) = snap::zone_over(&capture.snapshot, channels, &lanes, position, radius)
+    else {
         return plain;
     };
-    match zone.nearest {
-        Some(edge) => Resolved {
+    match (zone.nearest, lane) {
+        (Some(edge), Some(lane)) => Resolved {
             position: edge.min(capture.snapshot.length().saturating_sub(1)),
             snapped: Some(Snapped {
                 channel: lane,
@@ -123,7 +138,7 @@ pub(crate) fn resolve(
             }),
             crowded: zone.crowded,
         },
-        None => Resolved {
+        _ => Resolved {
             crowded: zone.crowded,
             ..plain
         },
@@ -142,15 +157,13 @@ pub(crate) fn crowded_zoom_target(
     if !resolve(state, channels, pointer).crowded {
         return None;
     }
-    let lane = pointer.lane?;
+    let lanes = snap_lanes(state, pointer);
     let capture = state.capture.as_ref()?;
     let limits = capture_limits_of(state)?;
     let window = current_window(state, &limits);
     let pixels = u64::from(plan_pixels(state));
     let sample = sample_under(state, pointer.x);
-    let edges = snap::with_lane(&capture.snapshot, channels, lane, |source| {
-        snap::nearest_four(source, sample)
-    })?;
+    let edges = snap::nearest_four_over(&capture.snapshot, channels, &lanes, sample)?;
     let gap = edges
         .iter()
         .zip(edges.iter().skip(1))

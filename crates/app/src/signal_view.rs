@@ -23,7 +23,7 @@ use la_host::plan::{
 };
 use la_host::presentation::{Colour, LaneEdit, PALETTE_SIZE};
 use la_host::sample_marks::{DOT_DIAMETER, SIGNAL_WIDTH, SampleMark, sample_marks};
-use la_host::{Command, EdgeDirection, SelectLaneHow, ZoomAnchor, ZoomFactor};
+use la_host::{Command, EdgeDirection, EdgeTarget, SelectLaneHow, ZoomAnchor, ZoomFactor};
 use la_i18n::{Args, Key, Localizer};
 
 use crate::app::Message;
@@ -432,15 +432,16 @@ impl SignalView<'_> {
         Layout::new(&self.specs(), height, scroll)
     }
 
-    /// The button that scrolls to an edge under the pointer: the channel of the lane, the side and
-    /// where it is drawn. It exists only inside the waveform area of a signal lane (a channel or a
-    /// virtual channel), near the end where the plan says an edge lies beyond the window.
+    /// The button that scrolls to an edge under the pointer: what it follows, the side and where
+    /// it is drawn. It exists only inside the waveform area of a signal lane (a channel or a
+    /// virtual channel) or of a bus lane, near the end where the plan says an edge lies beyond
+    /// the window.
     fn edge_button(
         &self,
         position: Point,
         width: f32,
         layout: &Layout,
-    ) -> Option<(ChannelRef, EdgeDirection, Rectangle)> {
+    ) -> Option<(EdgeTarget, EdgeDirection, Rectangle)> {
         if self.plan.state != FrameState::Ok || position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -450,17 +451,26 @@ impl SignalView<'_> {
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
         let lane = layout.lane(index)?;
-        let channel = self.signal_at(index)?;
+        // A bus follows the changes of its lines.
+        let (target, edge_before, edge_after) = match (self.signal_at(index), self.bus_at(index)) {
+            (Some(signal), _) => (
+                EdgeTarget::Channel(signal.channel),
+                signal.edge_before,
+                signal.edge_after,
+            ),
+            (None, Some(bus)) => (EdgeTarget::Bus(bus.id), bus.edge_before, bus.edge_after),
+            (None, None) => return None,
+        };
         let top = lane.top + (lane.height - EDGE_BUTTON) / 2.0;
-        let (direction, left) = if channel.edge_after && position.x >= width - EDGE_ZONE {
+        let (direction, left) = if edge_after && position.x >= width - EDGE_ZONE {
             (EdgeDirection::Next, width - EDGE_ZONE)
-        } else if channel.edge_before && position.x <= GUTTER + EDGE_ZONE {
+        } else if edge_before && position.x <= GUTTER + EDGE_ZONE {
             (EdgeDirection::Previous, GUTTER + EDGE_MARGIN)
         } else {
             return None;
         };
         Some((
-            channel.channel,
+            target,
             direction,
             Rectangle::new(Point::new(left, top), Size::new(EDGE_BUTTON, EDGE_BUTTON)),
         ))
@@ -478,9 +488,9 @@ impl SignalView<'_> {
         });
     }
 
-    /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
-    /// over a decoder lane or outside the lanes.
-    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
+    /// The lane whose waveform area the pointer is in; `None` over the ruler, the legend, between
+    /// lanes or outside the lanes.
+    fn slot_under(&self, position: Point, layout: &Layout) -> Option<LaneSlot> {
         if position.x < GUTTER || position.y < AXIS_HEIGHT {
             return None;
         }
@@ -489,7 +499,21 @@ impl SignalView<'_> {
                 .lane(*i)
                 .is_some_and(|l| position.y >= l.top && position.y < l.bottom())
         })?;
-        match self.order().get(lane)? {
+        self.order().get(lane).copied()
+    }
+
+    /// The bus whose lane the pointer is in, if it is in one.
+    fn bus_under(&self, position: Point, layout: &Layout) -> Option<u32> {
+        match self.slot_under(position, layout)? {
+            LaneSlot::Bus(n) => self.plan.buses.get(n).map(|b| b.id),
+            LaneSlot::Channel(_) | LaneSlot::Virtual(_) | LaneSlot::Decoder(_) => None,
+        }
+    }
+
+    /// The channel whose lane the pointer is in; `None` over the ruler, the legend, between lanes,
+    /// over a decoder lane or a bus lane, or outside the lanes.
+    fn lane_under(&self, position: Point, layout: &Layout) -> Option<la_decoders::ChannelRef> {
+        match &self.slot_under(position, layout)? {
             LaneSlot::Channel(n) => self
                 .plan
                 .channels
@@ -507,6 +531,7 @@ impl SignalView<'_> {
         Pointer {
             x: (position.x - GUTTER).max(0.0) / scale,
             lane: self.lane_under(position, layout),
+            bus: self.bus_under(position, layout),
         }
     }
 
@@ -1476,13 +1501,13 @@ impl canvas::Program<Message> for SignalView<'_> {
                     });
                 }
                 // A click on the edge button scrolls to the edge and does nothing else.
-                if let Some((channel, direction, rectangle)) =
+                if let Some((target, direction, rectangle)) =
                     self.edge_button(position, bounds.width, &layout)
                     && rectangle.contains(position)
                 {
                     return Some(
                         canvas::Action::publish(Message::Run(Command::ScrollToEdge {
-                            target: la_host::EdgeTarget::Channel(channel),
+                            target,
                             direction,
                         }))
                         .and_capture(),
@@ -2042,6 +2067,35 @@ impl SignalView<'_> {
     /// The lane that is being moved, lifted under the pointer as a whole (its background, its
     /// bands and its signal, the full width of the view), and the line where it will land (the
     /// other lanes make room there, see `shifts`).
+    /// The lane that shows the edges of `channel`: its own lane, or the lane of the bus it is a
+    /// line of when it has none (a bus shown as a value, or folded).
+    fn lane_showing(&self, channel: ChannelRef) -> Option<usize> {
+        let order = self.order();
+        let own = order.iter().position(|slot| match slot {
+            LaneSlot::Channel(n) => self
+                .plan
+                .channels
+                .get(*n)
+                .is_some_and(|c| ChannelRef::Physical(c.channel) == channel),
+            LaneSlot::Virtual(n) => self
+                .plan
+                .virtual_lanes
+                .get(*n)
+                .is_some_and(|l| l.channel == channel),
+            LaneSlot::Decoder(_) | LaneSlot::Bus(_) => false,
+        });
+        own.or_else(|| {
+            order.iter().position(|slot| match slot {
+                LaneSlot::Bus(n) => self
+                    .plan
+                    .buses
+                    .get(*n)
+                    .is_some_and(|b| b.lines.iter().any(|l| l.channel == channel)),
+                _ => false,
+            })
+        })
+    }
+
     /// The transition the line has snapped to: a ring on its lane and a tick over the lane. Used by
     /// a placement and by the drag of a marker that was placed earlier.
     fn draw_snap(
@@ -2058,13 +2112,9 @@ impl SignalView<'_> {
         let plan = self.plan;
         let scale = (size.width - GUTTER).max(1.0) / plan.pixels.max(1) as f32;
         let layout = self.layout(size.height, scroll);
-        let (lane_of_channel, _) = self.lane_maps();
-        let lane = plan
-            .channels
-            .iter()
-            .position(|c| la_decoders::ChannelRef::Physical(c.channel) == snapped.channel)
-            .and_then(|index| lane_of_channel.get(index))
-            .and_then(|index| layout.lane(*index));
+        let lane = self
+            .lane_showing(snapped.channel)
+            .and_then(|index| layout.lane(index));
         let Some(lane) = lane else {
             return;
         };
@@ -2914,7 +2964,7 @@ mod tests {
         assert_eq!(
             (index, direction),
             (
-                ChannelRef::Physical(plan.channels[0].channel),
+                EdgeTarget::Channel(ChannelRef::Physical(plan.channels[0].channel)),
                 EdgeDirection::Next
             )
         );
@@ -3314,7 +3364,7 @@ mod tests {
         let button = view.edge_button(Point::new(890.0, 130.0), 900.0, &layout);
         assert_eq!(
             button.map(|(c, d, _)| (c, d)),
-            Some((signal.channel, EdgeDirection::Next))
+            Some((EdgeTarget::Channel(signal.channel), EdgeDirection::Next))
         );
     }
 
@@ -3951,6 +4001,32 @@ mod tests {
         });
         assert_eq!(plan.order().first(), Some(&LaneSlot::Bus(0)));
         (plan, shell)
+    }
+
+    #[test]
+    fn a_bus_lane_has_the_arrows_of_its_lines_and_attracts_the_pointer() {
+        let (mut plan, _shell) = plan_with_a_bus();
+        plan.buses[0].edge_before = false;
+        plan.buses[0].edge_after = true;
+        let id = plan.buses[0].id;
+        let (cache, localizer) = (Cache::new(), Localizer::new(la_i18n::Language::En));
+        let view = view_of(&plan, &cache, &localizer);
+        let layout = view.layout(500.0, 0.0);
+        let right = view.edge_button(Point::new(890.0, 60.0), 900.0, &layout);
+        assert_eq!(
+            right.map(|(target, direction, _)| (target, direction)),
+            Some((EdgeTarget::Bus(id), EdgeDirection::Next))
+        );
+        assert!(
+            view.edge_button(Point::new(120.0, 60.0), 900.0, &layout)
+                .is_none()
+        );
+        // Over the bus the pointer names the bus, over a line its channel.
+        let pointer = view.host_pointer(Point::new(GUTTER + 100.0, 60.0), 900.0, &layout);
+        assert_eq!((pointer.lane, pointer.bus), (None, Some(id)));
+        let pointer = view.host_pointer(Point::new(GUTTER + 100.0, 120.0), 900.0, &layout);
+        assert_eq!(pointer.bus, None);
+        assert!(pointer.lane.is_some());
     }
 
     fn right_press(at: Point) -> (canvas::Event, Point) {

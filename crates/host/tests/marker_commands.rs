@@ -34,6 +34,7 @@ fn over(sample: u64) -> Pointer {
     Pointer {
         x: ((sample as f64 + 0.5) * 0.8) as f32,
         lane: None,
+        bus: None,
     }
 }
 
@@ -96,6 +97,7 @@ fn dragging_a_single_marker_moves_it_and_the_end_of_the_drag_is_remembered() {
             pointer: Pointer {
                 x: 99_999.0,
                 lane: None,
+                bus: None,
             },
         },
     );

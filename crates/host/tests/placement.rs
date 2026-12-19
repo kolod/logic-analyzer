@@ -39,6 +39,7 @@ fn over(sample: u64) -> Pointer {
     Pointer {
         x: ((sample as f64 + 0.5) * 0.8) as f32,
         lane: None,
+        bus: None,
     }
 }
 
@@ -132,7 +133,11 @@ fn the_pointer_means_the_sample_of_its_column_in_the_window_now_shown() {
         done(
             shell,
             Command::FixPlacement {
-                pointer: Pointer { x, lane: None },
+                pointer: Pointer {
+                    x,
+                    lane: None,
+                    bus: None,
+                },
             },
         );
         match shell.state().markers.list.last().unwrap().shape {
@@ -179,7 +184,11 @@ fn a_pointer_beyond_the_view_or_not_a_number_fixes_at_the_nearest_end() {
         done(
             &mut shell,
             Command::FixPlacement {
-                pointer: Pointer { x, lane: None },
+                pointer: Pointer {
+                    x,
+                    lane: None,
+                    bus: None,
+                },
             },
         );
         assert_eq!(

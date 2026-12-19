@@ -382,6 +382,7 @@ fn a_cut_is_not_possible_while_a_capture_runs() {
             pointer: Pointer {
                 x: 400.0,
                 lane: None,
+                bus: None,
             },
         },
     );

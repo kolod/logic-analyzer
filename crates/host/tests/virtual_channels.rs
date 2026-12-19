@@ -647,6 +647,7 @@ fn lone_edges(edges: &[u64]) -> (u64, u64) {
 fn pointer(shell: &Shell, sample: u64, lane: ChannelRef) -> Pointer {
     Pointer {
         lane: Some(lane),
+        bus: None,
         ..common::pointer_at(shell, sample)
     }
 }

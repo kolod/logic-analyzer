@@ -443,7 +443,7 @@ the lines' edges.
 
 ### Tests for User Story 6
 
-- [ ] T039 [P] [US6] Add tests to `crates/host/tests/buses.rs`:
+- [X] T039 [P] [US6] Add tests to `crates/host/tests/buses.rs`:
   - **placing a marker** on a bus lane near a change snaps to the edge of the line that changed;
   - **crowded**: two changes within the radius make it crowded;
   - **`ScrollToEdge { target: Bus }`**:
@@ -454,7 +454,7 @@ the lines' edges.
 
 ### Implementation for User Story 6
 
-- [ ] T040 [US6] Implement in `crates/host/src/snap.rs`:
+- [X] T040 [US6] Implement in `crates/host/src/snap.rs`:
   - the snapping zone over the lines of a bus;
   - `ScrollToEdge` with `EdgeTarget::Bus`.
 

@@ -1809,3 +1809,170 @@ fn a_physical_and_a_virtual_line_are_of_other_prefixes() {
     assert_eq!(text.as_deref(), Some(p5.as_str()));
     assert!(shell.state().presentation.buses.is_empty());
 }
+
+// ---- Measure on a bus (user story 6, T039) ------------------------------------------------------
+
+/// Four channels `Channel 0` to `Channel 3` made a bus shown as a value; the edges are line 2 at
+/// 1,000, line 0 at 1,500, line 1 at 1,503 and line 3 at 1,800, in 10,000 samples.
+fn measured(dir: &TempDir) -> (Shell, u32) {
+    let flips = vec![vec![1_500], vec![1_503], vec![1_000], vec![1_800]];
+    let snapshot = snapshot_with_edges(&[false; 4], &flips, 10_000);
+    let mut shell = shell_showing(dir, snapshot, 4);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(ChannelRef::Physical(0)),
+        },
+    );
+    let id = shell.state().presentation.buses[0].id;
+    done(
+        &mut shell,
+        Command::SetBusMode {
+            bus: id,
+            mode: BusMode::Hex,
+        },
+    );
+    (shell, id)
+}
+
+fn zoom(shell: &mut Shell, start: u64, end: u64) {
+    done(shell, Command::ZoomToRange { start, end });
+}
+
+fn scroll(shell: &mut Shell, bus: u32, direction: la_host::EdgeDirection) -> Outcome {
+    shell.apply(Command::ScrollToEdge {
+        target: la_host::EdgeTarget::Bus(bus),
+        direction,
+    })
+}
+
+fn window(shell: &Shell) -> (u64, u64) {
+    let plan = shell.frame_plan(SIZE);
+    (plan.window.start, plan.window.length)
+}
+
+#[test]
+fn a_marker_over_a_bus_snaps_to_the_edge_of_the_line_that_changed() {
+    let dir = TempDir::new("bus-snap");
+    let (mut shell, id) = measured(&dir);
+    // 2,000 samples on 800 pixels: the snapping distance is 30 samples.
+    zoom(&mut shell, 0, 2_000);
+    let over_bus = |shell: &Shell, sample: u64| la_host::markers::Pointer {
+        bus: Some(id),
+        ..common::pointer_at(shell, sample)
+    };
+    let resolved = shell.resolve_pointer(over_bus(&shell, 1_004));
+    assert_eq!(resolved.position, 1_000);
+    let snapped = resolved.snapped.unwrap();
+    assert_eq!(
+        (snapped.channel, snapped.position),
+        (ChannelRef::Physical(2), 1_000)
+    );
+    assert!(!resolved.crowded);
+    // Line 0 at 1,500 and line 1 at 1,503 are both within the distance.
+    let resolved = shell.resolve_pointer(over_bus(&shell, 1_501));
+    assert!(resolved.crowded);
+    assert_eq!(
+        resolved.snapped.map(|s| (s.channel, s.position)),
+        Some((ChannelRef::Physical(0), 1_500))
+    );
+    // Far from every change it does not snap.
+    let resolved = shell.resolve_pointer(over_bus(&shell, 1_200));
+    assert_eq!((resolved.snapped, resolved.crowded), (None, false));
+    // Over no lane nothing attracts it.
+    let resolved = shell.resolve_pointer(common::pointer_at(&shell, 1_004));
+    assert_eq!(resolved.snapped, None);
+    // A marker placed there measures between the edges of the lines.
+    done(
+        &mut shell,
+        Command::BeginPlacement(la_host::markers::Kind::Pair),
+    );
+    for sample in [1_004, 1_795] {
+        let pointer = over_bus(&shell, sample);
+        done(&mut shell, Command::FixPlacement { pointer });
+    }
+    let shape = shell.state().markers.list.last().unwrap().shape;
+    assert_eq!((shape.start(), shape.end()), (1_000, 1_800));
+}
+
+#[test]
+fn the_arrows_of_a_bus_jump_to_the_changes_of_any_line() {
+    let dir = TempDir::new("bus-scroll");
+    let (mut shell, id) = measured(&dir);
+    zoom(&mut shell, 0, 400);
+    let next = la_host::EdgeDirection::Next;
+    let previous = la_host::EdgeDirection::Previous;
+    // The earliest next change over the lines lands a quarter of the window from the left.
+    assert!(matches!(scroll(&mut shell, id, next), Outcome::Done(_)));
+    assert_eq!(window(&shell), (900, 400));
+    scroll(&mut shell, id, next);
+    assert_eq!(window(&shell), (1_400, 400));
+    scroll(&mut shell, id, next);
+    assert_eq!(
+        window(&shell),
+        (1_700, 400),
+        "1,503 is in the window: 1,800"
+    );
+    // The latest previous change lands three quarters of the window from the left.
+    scroll(&mut shell, id, previous);
+    assert_eq!(window(&shell), (1_203, 400));
+    // Past the last change there is nowhere to go.
+    zoom(&mut shell, 9_000, 9_400);
+    assert!(matches!(scroll(&mut shell, id, next), Outcome::Ignored(_)));
+}
+
+#[test]
+fn the_arrows_of_a_bus_follow_the_edges_of_its_lines() {
+    let dir = TempDir::new("bus-arrows");
+    let (mut shell, _) = measured(&dir);
+    let arrows = |shell: &Shell| {
+        let plan = shell.frame_plan(SIZE);
+        (plan.buses[0].edge_before, plan.buses[0].edge_after)
+    };
+    zoom(&mut shell, 0, 400);
+    assert_eq!(arrows(&shell), (false, true));
+    zoom(&mut shell, 1_100, 1_400);
+    assert_eq!(arrows(&shell), (true, true));
+    zoom(&mut shell, 9_000, 9_400);
+    assert_eq!(arrows(&shell), (true, false));
+}
+
+#[test]
+fn a_jump_on_a_bus_skips_the_edges_next_to_a_gap() {
+    let dir = TempDir::new("bus-scroll-gap");
+    // Line 0 is low before a gap at 3,000 and high after it (not a measured edge); line 1 changes
+    // at 5,000.
+    let mut capture = la_storage::Capture::new(la_storage::CaptureConfig {
+        channels: 32,
+        sample_rate_hz: 1_000_000,
+        limits: la_storage::Limits::default(),
+    })
+    .unwrap();
+    capture.append(0, &vec![0_u32; 3_000]).unwrap();
+    capture.record_gap(100).unwrap();
+    let words: Vec<u32> = (3_100..10_000_u32)
+        .map(|p| 1 | (u32::from(p >= 5_000) << 1))
+        .collect();
+    capture.append(capture.length(), &words).unwrap();
+    capture.close().unwrap();
+    let mut shell = shell_showing(&dir, capture.reader().snapshot(), 2);
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(ChannelRef::Physical(0)),
+        },
+    );
+    let id = shell.state().presentation.buses[0].id;
+    zoom(&mut shell, 2_000, 2_400);
+    scroll(&mut shell, id, la_host::EdgeDirection::Next);
+    assert_eq!(window(&shell), (4_900, 400));
+    zoom(&mut shell, 6_000, 6_400);
+    scroll(&mut shell, id, la_host::EdgeDirection::Previous);
+    assert_eq!(window(&shell), (4_700, 400));
+    // Before 5,000 the only change is next to the gap: nowhere to go.
+    assert!(matches!(
+        scroll(&mut shell, id, la_host::EdgeDirection::Previous),
+        Outcome::Ignored(_)
+    ));
+    assert_eq!(window(&shell), (4_700, 400));
+}

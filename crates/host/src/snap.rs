@@ -44,49 +44,13 @@ pub(crate) fn with_lane<R>(
     }
 }
 
-/// What lies within the snapping distance of a sample on one channel.
+/// What lies within the snapping distance of a sample on a channel or the lines of a bus.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Zone {
     /// The nearest edge within the distance (the earlier one on a tie).
     pub nearest: Option<u64>,
     /// Whether a second edge lies within the distance too.
     pub crowded: bool,
-}
-
-/// The nearest measured edge of `source` within `radius` samples of `sample`, and whether the
-/// zone holds more than one.
-pub(crate) fn zone(source: EdgeSource<'_>, sample: u64, radius: u64) -> Zone {
-    // At or after the sample, then the next one; before it, then the one before that.
-    let after = real_edge_after(source, sample.saturating_sub(1));
-    let before = real_edge_before(source, sample);
-    let after_second = after.and_then(|a| real_edge_after(source, a));
-    let before_second = before.and_then(|b| real_edge_before(source, b));
-    let within_after = |p: Option<u64>| p.filter(|p| p.saturating_sub(sample) <= radius);
-    let within_before = |p: Option<u64>| p.filter(|p| sample.saturating_sub(*p) <= radius);
-    let (a, b) = (within_after(after), within_before(before));
-    let nearest = match (b, a) {
-        (Some(b), Some(a)) => {
-            if sample.saturating_sub(b) <= a.saturating_sub(sample) {
-                Some(b)
-            } else {
-                Some(a)
-            }
-        }
-        (one, other) => one.or(other),
-    };
-    let count = [
-        a,
-        within_after(after_second),
-        b,
-        within_before(before_second),
-    ]
-    .iter()
-    .flatten()
-    .count();
-    Zone {
-        nearest,
-        crowded: count >= 2,
-    }
 }
 
 /// Up to four measured edges around `sample`, in order: the two before it and the two at or after
@@ -100,4 +64,77 @@ pub(crate) fn nearest_four(source: EdgeSource<'_>, sample: u64) -> Vec<u64> {
         .into_iter()
         .flatten()
         .collect()
+}
+
+/// The snapping zone over several lanes, the lines of a bus (spec 028, research R6): the nearest
+/// edge within `radius` over all of them and the lane it is on, and whether the zone holds two
+/// different positions. `None` when no lane has edges to ask (as [`with_lane`]).
+pub(crate) fn zone_over(
+    capture: &Snapshot,
+    channels: &BTreeMap<u32, DerivedSource>,
+    lanes: &[ChannelRef],
+    sample: u64,
+    radius: u64,
+) -> Option<(Zone, Option<ChannelRef>)> {
+    let mut asked = false;
+    // (distance, position, lane): the smallest is the nearest, the earlier one on a tie.
+    let mut best: Option<(u64, u64, ChannelRef)> = None;
+    let mut positions = std::collections::BTreeSet::new();
+    for lane in lanes {
+        let Some(edges) = with_lane(capture, channels, *lane, |source| {
+            nearest_four(source, sample)
+        }) else {
+            continue;
+        };
+        asked = true;
+        for position in edges {
+            let distance = position.abs_diff(sample);
+            if distance > radius {
+                continue;
+            }
+            positions.insert(position);
+            let nearer = match best {
+                Some((d, p, _)) => (distance, position) < (d, p),
+                None => true,
+            };
+            if nearer {
+                best = Some((distance, position, *lane));
+            }
+        }
+    }
+    asked.then(|| {
+        (
+            Zone {
+                nearest: best.map(|(_, position, _)| position),
+                crowded: positions.len() >= 2,
+            },
+            best.map(|(_, _, lane)| lane),
+        )
+    })
+}
+
+/// Up to four measured edges around `sample` over several lanes, in order: the two before it and
+/// the two at or after it, a position counted once. `None` when no lane has edges to ask.
+pub(crate) fn nearest_four_over(
+    capture: &Snapshot,
+    channels: &BTreeMap<u32, DerivedSource>,
+    lanes: &[ChannelRef],
+    sample: u64,
+) -> Option<Vec<u64>> {
+    let mut asked = false;
+    let mut edges = std::collections::BTreeSet::new();
+    for lane in lanes {
+        if let Some(found) = with_lane(capture, channels, *lane, |source| {
+            nearest_four(source, sample)
+        }) {
+            asked = true;
+            edges.extend(found);
+        }
+    }
+    if !asked {
+        return None;
+    }
+    let before: Vec<u64> = edges.range(..sample).rev().take(2).copied().collect();
+    let after = edges.range(sample..).take(2).copied();
+    Some(before.into_iter().rev().chain(after).collect())
 }

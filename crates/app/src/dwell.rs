@@ -30,7 +30,9 @@ impl Dwell {
             return;
         };
         let resting = self.at.is_some_and(|(origin, _)| {
-            origin.lane == pointer.lane && (origin.x - pointer.x).abs() < STILL
+            origin.lane == pointer.lane
+                && origin.bus == pointer.bus
+                && (origin.x - pointer.x).abs() < STILL
         });
         if !resting {
             self.at = Some((pointer, now));
@@ -114,6 +116,7 @@ mod tests {
         Pointer {
             x,
             lane: lane.map(la_decoders::ChannelRef::Physical),
+            bus: None,
         }
     }
 

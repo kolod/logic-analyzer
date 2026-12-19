@@ -4709,6 +4709,7 @@ mod tests {
         la_host::markers::Pointer {
             x: ((sample.saturating_sub(start) as f64 + 0.5) * pixels / window_length as f64) as f32,
             lane: None,
+            bus: None,
         }
     }
 
@@ -7119,7 +7120,11 @@ mod tests {
             la_host::markers::Kind::Single,
         )));
         let t0 = Instant::now();
-        let pointer = la_host::markers::Pointer { x: 400.0, lane };
+        let pointer = la_host::markers::Pointer {
+            x: 400.0,
+            lane,
+            bus: None,
+        };
         let target = app
             .shell
             .crowded_zoom_target(pointer)
@@ -7172,7 +7177,7 @@ mod tests {
             la_host::markers::Kind::Single,
         )));
         let t0 = Instant::now();
-        let at = |x: f32| la_host::markers::Pointer { x, lane };
+        let at = |x: f32| la_host::markers::Pointer { x, lane, bus: None };
         let _ = app.update(Message::PlacementPointer(Some(at(400.0)), t0));
         // Moved by three pixels at 1.9 s: the two seconds start again.
         let _ = app.update(Message::PlacementPointer(

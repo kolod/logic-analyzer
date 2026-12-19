@@ -166,6 +166,7 @@ pub fn pointer_at(shell: &Shell, sample: u64) -> la_host::markers::Pointer {
     la_host::markers::Pointer {
         x: ((offset + 0.5) * pixels / window.1 as f64) as f32,
         lane: None,
+        bus: None,
     }
 }
 
