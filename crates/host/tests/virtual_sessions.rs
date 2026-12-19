@@ -610,7 +610,20 @@ fn a_temporary_tab_file_with_old_decoders_restores_its_capture() {
         shell.apply(Command::EditConfig(edit));
     }
     done(&mut shell, Command::StartCapture);
+    // `settle` waits for the decoders, not for the capture: on a slow machine the shell would
+    // close while it still runs, and save less.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while shell.state().activity != la_host::Activity::Idle {
+        shell.poll(Instant::now());
+        assert!(Instant::now() < deadline, "the capture did not end");
+        std::thread::sleep(Duration::from_millis(2));
+    }
     settle(&mut shell);
+    assert_eq!(
+        shell.state().capture.as_ref().unwrap().snapshot.length(),
+        10_000,
+        "the capture is whole before closing"
+    );
     done(
         &mut shell,
         Command::AddDecoder {
