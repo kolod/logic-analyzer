@@ -257,6 +257,23 @@ fn fit(text: &str, max_chars: usize) -> String {
     format!("{kept}\u{2026}")
 }
 
+/// About how wide a character of the names is, in logical pixels, at [`TEXT_SIZE`].
+const NAME_CHAR_WIDTH: f32 = 7.0;
+/// About how wide a character of the small numbers is, at [`NUMBER_SIZE`].
+const NUMBER_CHAR_WIDTH: f32 = 5.5;
+
+/// How many characters fit where `base` fit in a legend of the default width, in a legend
+/// `gutter` wide: one more for each `char_width` pixels it is wider, fewer when narrower.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::cast_precision_loss
+)]
+fn label_chars(base: usize, gutter: f32, char_width: f32) -> usize {
+    let extra = ((gutter - GUTTER) / char_width).floor();
+    (base as f32 + extra).max(1.0) as usize
+}
+
 /// The next colour of the palette for a click on the colour bar (a custom colour goes to the first).
 fn next_colour(colour: Colour) -> Colour {
     match colour {
@@ -922,7 +939,10 @@ impl SignalView<'_> {
             left += FOLD_WIDTH;
         }
         frame.fill_text(Text {
-            content: fit(&bus.name, if two_lines { 11 } else { 6 }),
+            content: fit(
+                &bus.name,
+                label_chars(if two_lines { 11 } else { 6 }, self.gutter, NAME_CHAR_WIDTH),
+            ),
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -943,7 +963,7 @@ impl SignalView<'_> {
             )
         };
         frame.fill_text(Text {
-            content: fit(&bus.short, 12),
+            content: fit(&bus.short, label_chars(12, self.gutter, NUMBER_CHAR_WIDTH)),
             position: Point::new(x, y),
             color: Color { a: 0.75, ..colour },
             size: Pixels(NUMBER_SIZE),
@@ -2135,13 +2155,19 @@ impl SignalView<'_> {
         let two_lines = height >= TWO_LINES_FROM;
         let name_y = name_centre(top, height);
         let number = if two_lines || signal.marks.is_some() {
-            fit(&signal.number, 16)
+            fit(
+                &signal.number,
+                label_chars(16, self.gutter, NUMBER_CHAR_WIDTH),
+            )
         } else {
             // One line: the identifier does not fit beside the name, so only the mark.
             message(self.localizer, "lane-virtual")
         };
         frame.fill_text(Text {
-            content: fit(&signal.name, if two_lines { 13 } else { 9 }),
+            content: fit(
+                &signal.name,
+                label_chars(if two_lines { 13 } else { 9 }, self.gutter, NAME_CHAR_WIDTH),
+            ),
             position: Point::new(left, name_y),
             color: colour,
             size: Pixels(TEXT_SIZE),
@@ -2375,7 +2401,7 @@ impl SignalView<'_> {
             },
         );
         frame.fill_text(Text {
-            content: fit(&decoder.name, 14),
+            content: fit(&decoder.name, label_chars(14, self.gutter, NAME_CHAR_WIDTH)),
             position: Point::new(8.0, top + lane.height / 2.0),
             color: palette.text,
             size: Pixels(TEXT_SIZE + 1.0),
@@ -3187,6 +3213,14 @@ mod tests {
         // The diameter is three times the width of the line.
         assert!((circles[0].1 * 2.0 - 3.0 * SIGNAL_WIDTH).abs() < 1e-6);
         assert!(mark_circles(&[], GUTTER, 2.0, 5.0, 25.0).is_empty());
+    }
+
+    #[test]
+    fn a_wider_legend_shows_more_of_a_name() {
+        assert_eq!(label_chars(13, GUTTER, NAME_CHAR_WIDTH), 13);
+        assert_eq!(label_chars(13, GUTTER + 70.0, NAME_CHAR_WIDTH), 23);
+        assert_eq!(label_chars(13, GUTTER - 30.0, NAME_CHAR_WIDTH), 8);
+        assert_eq!(label_chars(2, 0.0, NAME_CHAR_WIDTH), 1);
     }
 
     #[test]

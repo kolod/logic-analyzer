@@ -1995,10 +1995,13 @@ impl App {
             Message::LegendDrag(width) => {
                 let (low, high) = la_host::settings::LEGEND_WIDTH_RANGE;
                 self.legend_drag = Some(width.clamp(low as f32, high as f32));
+                // The labels are cut to the width of the legend, in the cached layer.
+                self.cache.clear();
                 Task::none()
             }
             Message::LegendDragEnd(width) => {
                 self.legend_drag = None;
+                self.cache.clear();
                 self.run(Command::SetLegendWidth(width.max(0.0).round() as u32))
             }
             Message::AreaResized(width) => {
