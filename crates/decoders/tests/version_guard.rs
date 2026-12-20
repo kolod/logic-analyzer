@@ -38,12 +38,8 @@ const TABLE: [(&str, u16, u64); 7] = [
     ("uart", 1, 0x6913_3d5f_0a1f_eba4),
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
-    ("parallel", 1, 0x3098_2bcb_883d_5bfd),
+    ("parallel", 1, 0xb912_4cac_800a_30ae),
 ];
-
-/// Decoders being built that may produce nothing yet; each leaves the list when it decodes (029: the
-/// first cycle of user story 1, T015).
-const IN_PROGRESS: &[&str] = &["parallel"];
 
 /// The seeds the generators run with.
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -422,9 +418,7 @@ fn fingerprint(registry: &Registry, descriptor: &Descriptor) -> u64 {
         let words = generate(registry, &case, seed);
         let produced = decode(registry, &case, &words);
         assert!(
-            IN_PROGRESS.contains(&descriptor.id)
-                || !produced.annotations.is_empty()
-                || !produced.pins.is_empty(),
+            !produced.annotations.is_empty() || !produced.pins.is_empty(),
             "`{}` produced nothing for seed {seed}: the case does not exercise it",
             descriptor.id
         );

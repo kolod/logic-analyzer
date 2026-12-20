@@ -254,12 +254,23 @@ impl SignalReader {
     /// to exactly one range of any partition of the positions. A constant has none.
     #[must_use]
     pub fn edges(&self, start: u64, end: u64) -> Edges<'_> {
+        self.edges_where(start, end, |_| true)
+    }
+
+    /// As [`SignalReader::edges`], for the roles of `roles` only (decoder API 2.1): a decoder that samples
+    /// many lines at the edges of a few walks those few.
+    #[must_use]
+    pub fn edges_of(&self, roles: &[&str], start: u64, end: u64) -> Edges<'_> {
+        self.edges_where(start, end, |role| roles.contains(&role))
+    }
+
+    fn edges_where(&self, start: u64, end: u64, wanted: impl Fn(&str) -> bool) -> Edges<'_> {
         // The storage reports transitions with `from < position <= to`; position 0 has none.
         let from = start.saturating_sub(1);
         let to = end.saturating_sub(1);
         let mut sources = Vec::new();
         if from < to {
-            for input in &self.inputs {
+            for input in self.inputs.iter().filter(|i| wanted(&i.role)) {
                 let iter = match &input.source {
                     ChannelSource::Recorded(channel) => {
                         self.snapshot.transitions(*channel, from, to)

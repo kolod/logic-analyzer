@@ -34,7 +34,7 @@ The technical approach (details in [research.md](research.md)):
 **Primary Dependencies**: no new crate. Crates involved:
 - `la-decoders`: descriptor 2.1, the decoder, its generator, `DECO` 4, the test reader;
 - `la-host`: recognition by names, presets, `filled`, the picker mark;
-- `la-app`: the "found by its name" mark in the picker (already drawn since 027, now set), the preset in the options;
+- `la-app`: the "found by its name" mark in the picker (a note on the row, drawn by 029: 027 had kept the flag only), the preset in the options;
 - `la-i18n` resources.
 
 **Storage**: `DECO` version 4, written only when a role was filled ([contracts/api-changes.md](contracts/api-changes.md)).

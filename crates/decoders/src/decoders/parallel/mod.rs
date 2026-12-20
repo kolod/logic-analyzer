@@ -2,16 +2,15 @@
 //! parallel bus over channels, physical or virtual, with data, address, strobes and control lines.
 
 mod cycle;
-mod text;
+pub mod text;
 
 use la_core::Error;
 
 use crate::descriptor::{
     BlockOutline, Bus, Descriptor, Input, OptionKind, OptionSpec, Preset, Signal,
 };
-use crate::input::{Chunk, SignalReader};
-use crate::run::{DecodeError, End, Run, Sink};
-use crate::setup::Setup;
+use crate::run::Run;
+use crate::setup::{Setup, Value};
 
 /// The decoder id.
 pub const ID: &str = "parallel";
@@ -274,7 +273,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
 ///
 /// # Errors
 ///
-/// `decoder.invalid_setup` when `d0` is not assigned; `decoder.bus_size` when a bus has a gap.
+/// `decoder.invalid_setup` when `d0` is not assigned or an option is not valid; `decoder.bus_size` when a bus
+/// has a gap.
 pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
     if !setup.channels.contains_key("d0") {
         return Err(crate::error::invalid_setup("channels.d0: missing"));
@@ -289,30 +289,30 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
             )));
         }
     }
-    Ok(Box::new(Parallel))
-}
-
-/// The pass: decodes nothing yet.
-struct Parallel;
-
-impl Run for Parallel {
-    fn process(
-        &mut self,
-        chunk: &Chunk,
-        reader: &SignalReader,
-        sink: &mut Sink,
-    ) -> Result<(), DecodeError> {
-        let _ = (chunk, reader, sink);
-        Ok(())
+    let choice = |id: &str| match setup.option_value(&DESCRIPTOR, id) {
+        Some(Value::Choice(value)) => Ok(value),
+        _ => Err(crate::error::invalid_setup(format!(
+            "options.{id}: invalid"
+        ))),
+    };
+    let mut strobes = Vec::new();
+    for (role, code) in cycle::STROBES {
+        let Some(channel) = setup.channels.get(role).copied() else {
+            continue;
+        };
+        strobes.push(cycle::Strobe {
+            role,
+            code,
+            channel,
+            active_high: choice(&format!("{role}_level"))? == "high",
+            at_start: choice(&format!("{role}_edge"))? == "start",
+            pulse: None,
+        });
     }
-
-    fn finish(
-        &mut self,
-        end: End,
-        reader: &SignalReader,
-        sink: &mut Sink,
-    ) -> Result<(), DecodeError> {
-        let _ = (end, reader, sink);
-        Ok(())
-    }
+    Ok(Box::new(cycle::Parallel {
+        strobes,
+        rw_read_high: choice("rw_read")? == "high",
+        io_m_io_high: choice("io_m_io")? == "high",
+        cs_active_high: choice("cs_level")? == "high",
+    }))
 }

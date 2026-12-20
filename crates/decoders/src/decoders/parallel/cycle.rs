@@ -1,1 +1,300 @@
 //! The pass of the Parallel decoder: bus cycles from the sampling edges of the strobes (research R6, R7).
+//!
+//! The pass walks the edges of the strobe roles only and, at each sampling edge of a complete pulse, reads
+//! the level of every other line by indexed lookup: at an end edge the levels just before it, at a start
+//! edge the levels from it on (FR-009a).
+
+use crate::ChannelRef;
+use crate::input::{Chunk, Level, SignalReader};
+use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target};
+use crate::run::{DecodeError, End, Run, Sink};
+
+use super::ITEM;
+use super::text::{Shown, block, hex};
+
+/// The strobe roles and their codes in the item (byte 2).
+pub(super) const STROBES: [(&str, u8); 6] = [
+    ("rd", 1),
+    ("wr", 2),
+    ("iord", 3),
+    ("iowr", 4),
+    ("e", 5),
+    ("psen", 6),
+];
+
+/// The control roles and their bits in the item (bytes 14 and 15).
+const CONTROLS: [(&str, u8); 5] = [("cs", 1), ("io_m", 2), ("rs", 4), ("ready", 8), ("rw", 16)];
+
+/// Byte 0 of an item.
+const WRITE: u8 = 0;
+const READ: u8 = 1;
+const DIRECTION_UNKNOWN: u8 = 2;
+
+/// Byte 1 of an item.
+const MEMORY: u8 = 0;
+const IO: u8 = 1;
+const PROGRAM: u8 = 2;
+
+/// Bits of byte 3 of an item.
+const ADDRESS_KNOWN: u8 = 1;
+const DATA_KNOWN: u8 = 2;
+
+/// A strobe role that has a channel.
+pub(super) struct Strobe {
+    pub(super) role: &'static str,
+    pub(super) code: u8,
+    pub(super) channel: ChannelRef,
+    /// The active level is high.
+    pub(super) active_high: bool,
+    /// The edge that samples is the start of the pulse.
+    pub(super) at_start: bool,
+    /// Where the pulse in progress began.
+    pub(super) pulse: Option<u64>,
+}
+
+/// The pass.
+pub(super) struct Parallel {
+    pub(super) strobes: Vec<Strobe>,
+    /// The level of R/W that means a read is high.
+    pub(super) rw_read_high: bool,
+    /// The level of IO/M that means I/O is high.
+    pub(super) io_m_io_high: bool,
+    /// The active level of CS is high.
+    pub(super) cs_active_high: bool,
+}
+
+/// Where a cycle is and what sampled it.
+struct Sampled {
+    strobe: usize,
+    /// The strobe pulse: its first active sample and its end edge.
+    pulse: (u64, u64),
+    /// The position whose levels are taken.
+    at: u64,
+    /// The sampling edge.
+    edge: u64,
+    edge_rising: bool,
+}
+
+fn high(level: Level) -> Option<bool> {
+    match level {
+        Level::High => Some(true),
+        Level::Low => Some(false),
+        Level::Missing => None,
+    }
+}
+
+/// The value of the bus `prefix` at `at`, bit 0 on line 0; `None` when a line is not known.
+fn bus_value(reader: &SignalReader, prefix: &str, width: u8, at: u64) -> Option<u32> {
+    let mut value = 0_u32;
+    for line in 0..width.min(32) {
+        if high(reader.line_level(prefix, line, at))? {
+            value |= 1_u32.checked_shl(u32::from(line)).unwrap_or(0);
+        }
+    }
+    Some(value)
+}
+
+impl Parallel {
+    fn on_edge(
+        &mut self,
+        index: usize,
+        position: u64,
+        rising: bool,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let Some(strobe) = self.strobes.get_mut(index) else {
+            return Ok(());
+        };
+        // An edge next to a gap is not an edge: one side of it is not known, and so is the pulse.
+        if position == 0
+            || reader.level(strobe.role, position.saturating_sub(1)) == Level::Missing
+            || reader.level(strobe.role, position) == Level::Missing
+        {
+            strobe.pulse = None;
+            return Ok(());
+        }
+        if rising == strobe.active_high {
+            strobe.pulse = Some(position);
+            return Ok(());
+        }
+        let Some(start) = strobe.pulse.take() else {
+            return Ok(());
+        };
+        if !reader.gaps_in(start, position.saturating_add(1)).is_empty() {
+            return Ok(());
+        }
+        let sampled = if strobe.at_start {
+            Sampled {
+                strobe: index,
+                pulse: (start, position),
+                at: start,
+                edge: start,
+                edge_rising: strobe.active_high,
+            }
+        } else {
+            Sampled {
+                strobe: index,
+                pulse: (start, position),
+                at: position.saturating_sub(1),
+                edge: position,
+                edge_rising: !strobe.active_high,
+            }
+        };
+        self.cycle(&sampled, reader, sink)
+    }
+
+    /// Makes the cycle of a complete pulse, unless CS is assigned and not active.
+    fn cycle(
+        &self,
+        sampled: &Sampled,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let Some(strobe) = self.strobes.get(sampled.strobe) else {
+            return Ok(());
+        };
+        let at = sampled.at;
+        let level = |role: &str| high(reader.level(role, at));
+        if level("cs").is_some_and(|cs| cs != self.cs_active_high) {
+            return Ok(());
+        }
+        let direction = match strobe.role {
+            "rd" | "iord" | "psen" => READ,
+            "wr" | "iowr" => WRITE,
+            _ => match level("rw") {
+                Some(rw) if rw == self.rw_read_high => READ,
+                Some(_) => WRITE,
+                None => DIRECTION_UNKNOWN,
+            },
+        };
+        let space = match strobe.role {
+            "iord" | "iowr" => IO,
+            "psen" => PROGRAM,
+            _ => match level("io_m") {
+                Some(io_m) if io_m == self.io_m_io_high => IO,
+                _ => MEMORY,
+            },
+        };
+        let data_width = reader.bus_len("d").min(32);
+        let data = bus_value(reader, "d", data_width, at);
+        let address_lines = reader.bus_len("a").min(32);
+        let address = if address_lines > 0 {
+            bus_value(reader, "a", address_lines, at)
+        } else {
+            None
+        };
+        let address_width = if address.is_some() { address_lines } else { 0 };
+        let mut assigned = 0_u8;
+        let mut levels = 0_u8;
+        for (role, bit) in CONTROLS {
+            if reader.role_assigned(role) {
+                assigned |= bit;
+                if level(role) == Some(true) {
+                    levels |= bit;
+                }
+            }
+        }
+        let mut flags = 0_u8;
+        if address.is_some() {
+            flags |= ADDRESS_KNOWN;
+        }
+        if data.is_some() {
+            flags |= DATA_KNOWN;
+        }
+        let mut payload = vec![direction, space, strobe.code, flags];
+        payload.extend_from_slice(&address.unwrap_or(0).to_be_bytes());
+        payload.push(address_width);
+        payload.extend_from_slice(&data.unwrap_or(0).to_be_bytes());
+        payload.push(data_width);
+        payload.push(assigned);
+        payload.push(levels);
+
+        let mut controls = Vec::new();
+        for (role, name) in [("rs", "RS"), ("cs", "CS")] {
+            if reader.role_assigned(role) {
+                let value = match level(role) {
+                    Some(true) => "1",
+                    Some(false) => "0",
+                    None => "?",
+                };
+                controls.push(format!("{name}={value}"));
+            }
+        }
+        let shown = Shown {
+            read: match direction {
+                READ => Some(true),
+                WRITE => Some(false),
+                _ => None,
+            },
+            space: match space {
+                IO => Some("IO"),
+                PROGRAM => Some("PRG"),
+                _ => None,
+            },
+            address: (address_lines > 0).then(|| hex(address, address_lines)),
+            data: hex(data, data_width),
+            controls: &controls,
+        };
+        let (start, end) = sampled.pulse;
+        let lane = block(start, end, &shown);
+        let text = lane.text.clone();
+        sink.annotate(lane)?;
+        sink.annotate(Annotation {
+            kind: Kind::Edge {
+                at: sampled.edge,
+                rising: sampled.edge_rising,
+            },
+            target: Target::Channel(strobe.channel),
+            style: Style {
+                colour: None,
+                shape: Shape::Arrow,
+            },
+            text,
+            error: false,
+        })?;
+        sink.emit(Item {
+            kind: ITEM,
+            start,
+            end: sampled.edge.saturating_add(1),
+            payload: Payload::Bytes(payload),
+            error: false,
+        })?;
+        Ok(())
+    }
+}
+
+impl Run for Parallel {
+    fn process(
+        &mut self,
+        chunk: &Chunk,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let roles: Vec<&'static str> = self.strobes.iter().map(|s| s.role).collect();
+        for edge in reader.edges_of(&roles, chunk.start, chunk.end) {
+            let Some(index) = self.strobes.iter().position(|s| s.role == edge.role) else {
+                continue;
+            };
+            self.on_edge(index, edge.position, edge.rising, reader, sink)?;
+        }
+        Ok(())
+    }
+
+    fn final_through(&self) -> Option<u64> {
+        self.strobes.iter().filter_map(|s| s.pulse).min()
+    }
+
+    fn finish(
+        &mut self,
+        _end: End,
+        _reader: &SignalReader,
+        _sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        // A pulse the capture ends inside makes no cycle.
+        for strobe in &mut self.strobes {
+            strobe.pulse = None;
+        }
+        Ok(())
+    }
+}

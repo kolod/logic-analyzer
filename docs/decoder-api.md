@@ -143,6 +143,7 @@ source has finished (the watermark).
 
 ```text
 edges(start, end) -> iterator of Edge { position, role, line, rising }   // merged over the assigned roles, by position
+edges_of(roles, start, end) -> the same, for the single roles named only (2.1)
 level(role, position) -> Level                                    // High, Low or Missing; O(log N)
 role_assigned(role) -> bool
 length() -> u64
@@ -188,7 +189,9 @@ row and a `Whole` in the second (or the last when the lane has one row), whateve
 before them (a decoder keeps the blocks of a band from overlapping; a block narrower than a pixel is a mark
 that the interface does not draw). A message text may come in two forms: the key ending in `-long` is shown when
 it fits in the block and the same message without that ending, which takes the same arguments, when only that
-does. The interface fills a block with the colour of its style, whatever the
+does. A key ending in `-full` has two shorter forms, the key without that ending and that key with `-bare`; a key
+ending in `-max` (2.1) has three, `-full` in its place, then none, then `-bare`. The interface shows the longest form
+that fits. The interface fills a block with the colour of its style, whatever the
 error flag says (the flag makes the outline heavier and is counted), and draws its text only when all of it
 fits.
 

@@ -115,7 +115,7 @@ cycle at each fall of E.
 
 ### Tests for User Story 1
 
-- [ ] T012 [P] [US1] Write the E-strobe tests in `crates/decoders/tests/parallel.rs` over recorded signals built by an
+- [X] T012 [P] [US1] Write the E-strobe tests in `crates/decoders/tests/parallel.rs` over recorded signals built by an
   independent bus model in `crates/decoders/tests/common/parallel.rs` (as the UART tests of 020 do; Constitution IX),
   truncated input included:
   - 8-bit writes and reads with E, R/W and RS: one cycle per fall of E, direction from R/W, data, the level of RS;
@@ -124,31 +124,34 @@ cycle at each fall of E.
   - E without R/W: direction not known;
   - a pulse cut by the end of the capture or by a gap of E gives no cycle; a data line in a gap or not yet known at
     the edge makes the data not known.
-- [ ] T013 [P] [US1] Write `crates/decoders/tests/parallel_items.rs`: the 16 bytes of each cycle of T012's captures
+- [X] T013 [P] [US1] Write `crates/decoders/tests/parallel_items.rs`: the 16 bytes of each cycle of T012's captures
   against contracts/parallel-items.md (direction, space, strobe, flags, data and width, control masks), `start` and
   `end`, and `end` never decreasing.
-- [ ] T014 [P] [US1] Write `crates/host/tests/presets.rs`, part 1: adding Parallel to a capture whose channels are
+- [X] T014 [P] [US1] Write `crates/host/tests/presets.rs`, part 1: adding Parallel to a capture whose channels are
   named `D0` … `D7`, `E`, `RS`, `RW` fills every role, puts them in `Setup::filled`, and the picker's choices mark
   them `recognised`; setting the preset `hd44780` sets `e_level`, `e_edge`, `rw_read`.
 
 ### Implementation for User Story 1
 
-- [ ] T015 [US1] Implement the pass for the E strobe in `crates/decoders/src/decoders/parallel/cycle.rs`: walk the
+- [X] T015 [US1] Implement the pass for the E strobe in `crates/decoders/src/decoders/parallel/cycle.rs`: walk the
   edges of the strobe roles only, keep the start of each pulse, take the levels at the sampling edge by indexed
   lookup (R6), and emit the cycle as a lane annotation, an edge arrow on the strobe channel, and a `parallel` item.
   `final_through` is the start of the pulse in progress. Dense cycles are drawn as activity by the shared lane drawing
   (FR-017); a test in `parallel.rs` checks that a thousand cycles in one pixel's span keep every annotation. T012 and
   T013 pass. Remove `parallel` from `IN_PROGRESS` in `crates/decoders/tests/version_guard.rs` and update its
   fingerprint.
-- [ ] T016 [US1] Implement the lane text in `crates/decoders/src/decoders/parallel/text.rs`, the four levels of R9,
+- [X] T016 [US1] Implement the lane text in `crates/decoders/src/decoders/parallel/text.rs`, the four levels of R9,
   with the message keys `ann-parallel-*` in the six `ui.ftl` files.
-- [ ] T017 [US1] In `crates/host/src/decoders.rs`: `AddDecoder` runs `fill_by_names` with no preset;
+- [X] T017 [US1] In `crates/host/src/decoders.rs`: `AddDecoder` runs `fill_by_names` with no preset;
   `SetDecoderOption` on the preset option sets the preset's options and fills the empty roles. In
   `crates/host/src/channels.rs`: `ChannelChoice::recognised` is `filled.contains(role)` for the assigned channel.
   T014 passes.
 - [ ] T018 [US1] In `crates/app/src/app.rs`, `iced_test` tests: choosing the preset HD44780 direct in the options
   of a Parallel instance fills the pickers and shows their mark; the preset is chosen with the keyboard as well
   (Tab to the option, arrows, Enter), as the other options are (FR-023).
+  Done: the mark ("found by name", `channel-picker-recognised`, which 027 had not drawn after all) and its test.
+  Open: the keyboard. The options are `pick_list`s, which iced 0.14 does not focus with Tab nor step with the
+  arrows, so no decoder's options are reached with the keyboard today; FR-023 holds only in that sense.
 
 **Checkpoint**: US1 works on its own: quickstart scenario 1 with a hand-made capture.
 
@@ -182,7 +185,8 @@ without losing the roles chosen by hand.
   address bus, `cs`, `io_m`, and the direction and space table of R7. T019 passes.
 - [ ] T022 [US2] In `crates/host/src/decoders.rs`: applying a preset clears the roles in `filled` before filling; every
   path that assigns or clears a role by hand removes it from `filled` (`SetDecoderChannel`, `AssignBus`, `FillBus`,
-  `PickLane`, `ConfigureDecoder`). T020 passes.
+  `PickLane`, `ConfigureDecoder`). T020 passes. (The clearing is already in `recognise::apply_preset`, done with
+  T017; what is left is the paths by hand.)
 
 **Checkpoint**: US1 and US2 work; quickstart scenario 2, steps 1–5.
 

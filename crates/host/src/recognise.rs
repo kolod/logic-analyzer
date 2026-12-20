@@ -13,6 +13,44 @@ use la_decoders::stack::dependants;
 
 use crate::buses::split_number;
 use crate::shell::Shell;
+use crate::state::State;
+
+impl Fill {
+    /// Puts what was found into `setup`: the channels, marked filled, and the options.
+    pub fn apply_to(&self, setup: &mut Setup) {
+        for (role, channel) in &self.channels {
+            setup.channels.insert(role.clone(), *channel);
+            setup.filled.insert(role.clone());
+        }
+        for (option, value) in &self.options {
+            setup.options.insert(
+                option.clone(),
+                la_decoders::setup::Value::Choice(value.clone()),
+            );
+        }
+    }
+}
+
+/// Applies the preset `value` of the preset option to `setup` (research R3): sets its options, clears the
+/// roles a preset or a name filled, and fills the empty roles again, by the preset's names first. `none`, or
+/// a value that is no preset, fills by the roles' own names.
+pub fn apply_preset(setup: &mut Setup, descriptor: &Descriptor, names: &Names, value: &str) {
+    let preset = descriptor.presets.iter().find(|p| p.id == value);
+    if let Some(preset) = preset {
+        for (option, choice) in preset.options {
+            setup.options.insert(
+                (*option).to_owned(),
+                la_decoders::setup::Value::Choice((*choice).to_owned()),
+            );
+        }
+    }
+    let filled: Vec<String> = setup.filled_roles().cloned().collect();
+    for role in &filled {
+        setup.channels.remove(role);
+    }
+    setup.filled.clear();
+    fill_by_names(setup, descriptor, names, preset).apply_to(setup);
+}
 
 /// A channel a role may take, by the name it shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -280,10 +318,16 @@ impl Shell {
     #[must_use]
     pub fn names_for(&self, instance: InstanceId) -> Names {
         let state = self.state();
-        let instances = &state.decoders.instances;
-        if !instances.iter().any(|i| i.id == instance) {
+        if !state.decoders.instances.iter().any(|i| i.id == instance) {
             return Names::default();
         }
+        self.names_in(state, instance)
+    }
+
+    /// As [`Shell::names_for`], with the channels and instances of `state` (a state being changed); an
+    /// instance not in it yet reads from nothing.
+    pub(crate) fn names_in(&self, state: &State, instance: InstanceId) -> Names {
+        let instances = &state.decoders.instances;
         let mut names = Names::default();
         let recorded = Self::recorded_channels(state);
         for style in &state.presentation.channels {
@@ -294,7 +338,7 @@ impl Shell {
                 let channel = ChannelRef::Physical(style.index);
                 names.channels.push(Candidate {
                     channel,
-                    name: self.channel_name(channel),
+                    name: self.channel_identifier_in(state, channel),
                 });
             }
         }

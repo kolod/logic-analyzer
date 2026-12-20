@@ -3781,11 +3781,19 @@ impl App {
                         &Args::new().text("name", &choice.name),
                     )
                 };
-                let note = choice.used_by.as_ref().map(|used_by| {
+                let used_by = choice.used_by.as_ref().map(|used_by| {
                     self.shell.localizer().message(
                         &Key::from_static("channel-picker-used-by"),
                         &Args::new().text("name", used_by),
                     )
+                });
+                let dimmed = used_by.is_some();
+                // The channel a preset or a name filled the role with (029) says so, in the list
+                // and in the closed picker.
+                let note = used_by.or_else(|| {
+                    choice
+                        .recognised
+                        .then(|| self.t("channel-picker-recognised"))
                 });
                 crate::channel_picker::Row {
                     channel: choice.channel,
@@ -3793,7 +3801,7 @@ impl App {
                     name,
                     identifier: choice.identifier,
                     colour: choice.colour.map(|colour| variant.channel(colour)),
-                    dimmed: note.is_some(),
+                    dimmed,
                     note,
                     bus: None,
                 }
@@ -6730,6 +6738,75 @@ mod tests {
         id: "test.echo",
         ..la_decoders::decoders::clocked_bits::DESCRIPTOR
     };
+
+    #[test]
+    fn choosing_the_preset_hd44780_fills_the_pickers_and_marks_them() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("parallel-preset");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::Run(Command::AddDecoder {
+            decoder: "parallel".to_owned(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        // Named after the decoder was added: nothing is filled yet.
+        for (channel, name) in [(0_u8, "DB0"), (1, "E"), (2, "RS"), (3, "R/W")] {
+            let _ = app.update(Message::Run(Command::RenameChannel {
+                channel,
+                name: name.to_owned(),
+            }));
+        }
+        assert!(
+            app.shell
+                .state()
+                .decoders
+                .instance(id)
+                .unwrap()
+                .setup
+                .channels
+                .is_empty()
+        );
+        let found = app.t("channel-picker-recognised");
+        assert!(picker_ui(&app).find(found.as_str()).is_err());
+        // The preset is chosen in the options as any choice is.
+        let label = app.t("decoder-parallel-preset-hd44780");
+        let _ = app.update(Message::DecoderOptionPicked(
+            id,
+            "preset".to_owned(),
+            Choice {
+                value: "hd44780".to_owned(),
+                label: label.clone(),
+            },
+        ));
+        let setup = app
+            .shell
+            .state()
+            .decoders
+            .instance(id)
+            .unwrap()
+            .setup
+            .clone();
+        for (role, channel) in [("d0", 0_u8), ("e", 1), ("rs", 2), ("rw", 3)] {
+            assert_eq!(
+                setup.channels.get(role),
+                Some(&ChannelRef::Physical(channel)),
+                "{role}"
+            );
+            assert!(setup.is_filled(role), "{role}");
+        }
+        assert_eq!(
+            setup.options.get("preset"),
+            Some(&Value::Choice("hd44780".to_owned()))
+        );
+        // The closed pickers say how their channel was found.
+        assert!(picker_ui(&app).find(found.as_str()).is_ok());
+        let rows = app.picker_rows(id, "e");
+        let marked: Vec<Option<ChannelRef>> = rows
+            .iter()
+            .filter(|r| r.note.as_deref() == Some(found.as_str()))
+            .map(|r| r.channel)
+            .collect();
+        assert_eq!(marked, vec![Some(ChannelRef::Physical(1))]);
+    }
 
     #[test]
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
