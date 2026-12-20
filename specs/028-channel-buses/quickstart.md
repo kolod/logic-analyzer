@@ -31,7 +31,9 @@ What the test suites cover:
 
 ## Manual scenario 1: a port as a value (US1, US2, US6)
 
-1. Start the application, choose the virtual device, rename channels 0 to 7 to `D0` … `D7`, and capture 100 ms.
+1. Start the application, choose the virtual device, rename channels 0 to 7 to `D0` … `D7`, and capture 100 ms. To
+   rename them, click `Channel 0` twice, type `D0`, and press Tab seven times: each Tab accepts the name and offers
+   the next number on the next channel.
 2. Right-click the name `D3` and choose **Make a bus**. Time steps 2 to 4: from the right click to the value lane it
    takes under 15 seconds without reading documentation (SC-002).
 3. **Expected**:
@@ -49,26 +51,30 @@ What the test suites cover:
 
 ## Manual scenario 2: a selection with a gap (US2, Q3)
 
-1. Rename channels 8 to 15 to `A0` … `A7`.
+1. In the same capture, rename channels 8 to 15 to `A0` … `A7`.
 2. Click `A0`, then Shift-click `A7`, then Ctrl-click `A5` to take it out.
 3. Choose **Make a bus** on the selection.
 4. **Expected**:
-   - the bus `A[7:0]` has its header say that A5 is missing;
+   - the bus `A`, with `A[7:0]` beside it, has its header say that A5 is missing;
    - shown as a value, bit 5 is always 0.
 5. Rename `A3` to `CLK`.
 6. **Expected**: refused; the message says to ungroup the bus first.
 7. Rename `A3` to `a3`.
-8. **Expected**: accepted.
+8. **Expected**: refused the same way, because the prefix keeps its case.
+9. Rename `A3` to `A03`.
+10. **Expected**: accepted; it is still bit 3.
 
 ## Manual scenario 3: virtual lines and the session (US4, US5)
 
-1. Add an I2C decoder on channels 0 and 1 and an I2C port expander at 0x20, and show P4 to P7 from its menu.
+1. In the same capture, add an I2C decoder on channels 0 and 1 and an I2C port expander at 0x20, and press P4 to P7
+   among the buttons of its virtual channels in its block of the side panel.
 2. Select P4 to P7 and make a bus.
 3. **Expected**: a bus named `pcf8574_1.P`, with P4 as bit 0.
-4. In the expander's menu, press P5.
-5. **Expected**: refused; the message names the bus.
+4. Among the expander's buttons, press P5.
+5. **Expected**: refused; the message says to ungroup the bus first, and the lane stays.
 6. Save the session, close the tab, and open the file.
-7. **Expected**: both buses come back with their names, places and ways of showing.
+7. **Expected**: both buses (`A` of scenario 2 and `pcf8574_1.P`) come back with their names, places and ways of
+   showing.
 8. Remove the expander.
 9. **Expected**: its bus is gone, with one message.
 
