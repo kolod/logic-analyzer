@@ -71,6 +71,9 @@ Out of scope:
 - Long names did not fit the legend: its right edge is dragged to widen it, and the width is kept (FR-033).
 - Renaming one channel after another took four clicks each: Tab goes on to the next channel, offering the next
   number, and a click on another name while editing edits that one (FR-034).
+- The **Channels** button of a decoder that publishes virtual channels took a click before its channel buttons
+  showed: the buttons are now always shown in its unfolded block, and the button is gone.
+- The labels of the legend, and the names of decoders, are cut to the width of the legend, not to fixed counts.
 
 ## User Scenarios & Testing *(mandatory)*
 

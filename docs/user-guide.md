@@ -494,8 +494,8 @@ kind in the order they were added; a removed decoder's number is not given again
 - **Another decoder can read it** like a recorded channel: choose it in the picker. The reader waits for
   the decoder that publishes it and decodes again whenever that one does. If that decoder is removed, the
   signals that read its channels become not assigned, and a message names it.
-- **It can be shown as a lane**: the **Channels** button in the decoder's block lists its virtual channels
-  as buttons in their colours, like the channels to record; a filled one is drawn as a lane under the
+- **It can be shown as a lane**: the decoder's block shows its virtual channels as buttons in their
+  colours, like the channels to record; a filled one is drawn as a lane under the
   decoder's lane, marked `virt`, and pressing it again removes the lane. It is renamed,
   recoloured, resized, hidden and moved in the legend like a channel, markers snap to its edges, and the
   arrow buttons at its ends jump to its next edge. Where its level is not known (before the first state,

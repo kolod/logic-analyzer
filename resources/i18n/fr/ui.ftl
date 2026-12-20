@@ -512,7 +512,6 @@ decoder-generator-rate = Environ un octet sur autant est interrompu
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = Annuler
 # The button in the header of a decoder that opens the list of the channels it publishes.
-decoder-virtual-channels = Canaux
 settings-decoder-memory = Limite de mémoire des résultats des décodeurs
 settings-decoder-memory-note = Partagée par tous les décodeurs. S'applique au prochain passage.
 

@@ -512,7 +512,6 @@ decoder-generator-rate = おおよそこの数に 1 バイトが途中で切れ�
 ### Decoders: running, cancelling and the memory limit
 decoder-cancel = キャンセル
 # The button in the header of a decoder that opens the list of the channels it publishes.
-decoder-virtual-channels = チャンネル
 settings-decoder-memory = デコーダーの結果のメモリ上限
 settings-decoder-memory-note = すべてのデコーダーで共有します。次の実行から有効です。
 
