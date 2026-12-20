@@ -18,8 +18,8 @@ Additive:
 | Command or field | Change |
 |---|---|
 | `AddDecoder` | fills the empty roles by their names; the roles filled are in `Setup::filled` |
-| `SetOption` | on the descriptor's `preset_option`: applies the preset (its options, then clears and refills the filled roles) |
-| `AssignChannel`, `AssignBus`, pick mode, the fill buttons | the role leaves `Setup::filled` |
+| `SetDecoderOption` | on the descriptor's `preset_option`: applies the preset (its options, then clears and refills the filled roles) |
+| `SetDecoderChannel`, `AssignBus`, pick mode, the fill buttons | the role leaves `Setup::filled` |
 | `Setup::filled` | new field: the roles filled by a preset or a name |
 | `ChannelChoice::recognised` | now set: the channel of a role in `filled` |
 

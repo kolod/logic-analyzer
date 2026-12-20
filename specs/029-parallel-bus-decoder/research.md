@@ -103,7 +103,7 @@ roles stay empty.
 ## R5. How each role was assigned, kept in the setup and in `DECO` 4
 
 **Decision**: `Setup::filled: BTreeSet<String>`, the roles filled by a preset or a name. Assigning or clearing a role
-by hand (`AssignChannel`, `AssignBus`, pick mode, the fill buttons of 027) removes it from the set. The picker's
+by hand (`SetDecoderChannel`, `AssignBus`, pick mode, the fill buttons of 027) removes it from the set. The picker's
 `recognised` flag (kept since 027) is `filled.contains(role)`.
 
 In the session: `DECO` version 4 = version 3 plus flag bit 2 "a filled block follows", after the channels:
@@ -212,7 +212,7 @@ the constitution's round trip would not hold for it).
 - decoder API **2.1** (minor): `Signal::names`, `Bus::names`, `Descriptor::presets`, `Descriptor::preset_option`, the
   `{role}_level` convention. Every built-in decoder declares empty lists; their versions do not change, because their
   interface does not.
-- host API **5.2** (minor): `AddDecoder` fills roles by name; `SetOption` on the preset option applies the preset;
+- host API **5.2** (minor): `AddDecoder` fills roles by name; `SetDecoderOption` on the preset option applies the preset;
   `Setup::filled`; `ChannelChoice::recognised` is set. No command is removed or changed in shape.
 
 ## R13. Same-sample changes and the virtual lines

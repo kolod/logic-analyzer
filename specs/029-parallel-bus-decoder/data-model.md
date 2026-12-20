@@ -56,8 +56,8 @@ bits and sets the item flag `address_truncated`; no bus in the presets comes nea
 |---|---|
 | `recognise` (new module) | `normalise(name) -> (String, active_low)`, `fill_by_names(setup, descriptor, registry, preset) -> Fill` (the roles to assign, options to set) |
 | `AddDecoder` | after creating the setup, runs `fill_by_names` with no preset |
-| `SetOption(preset_option, id)` | applies the preset (R3): its options, clear `filled` roles, `fill_by_names` with it |
-| `AssignChannel`, `AssignBus`, pick, fill | remove the role from `filled` |
+| `SetDecoderOption` on the preset option | applies the preset (R3): its options, clear `filled` roles, `fill_by_names` with it |
+| `SetDecoderChannel`, `AssignBus`, pick, fill | remove the role from `filled` |
 | `ChannelChoice::recognised` | `true` for the assigned channel of a role in `filled` |
 
 ## Session: `DECO` 4

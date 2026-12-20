@@ -139,7 +139,7 @@ crates/decoders/
 
 crates/host/
 ├── src/recognise.rs            # NEW: normalise, fill_by_names
-├── src/decoders.rs             # AddDecoder fills by names; SetOption applies the preset; assignments clear `filled`
+├── src/decoders.rs             # AddDecoder fills by names; SetDecoderOption applies the preset; assignments clear `filled`
 ├── src/channels.rs             # ChannelChoice::recognised from `filled`
 ├── src/lib.rs                  # HOST_API_VERSION 5.2
 └── tests/recognise.rs, presets.rs                                                # NEW
