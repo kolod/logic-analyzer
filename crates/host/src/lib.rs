@@ -31,6 +31,7 @@ pub mod notices;
 mod persist;
 pub mod plan;
 pub mod presentation;
+pub mod recognise;
 mod residency;
 pub mod sample_marks;
 pub mod sanitize;

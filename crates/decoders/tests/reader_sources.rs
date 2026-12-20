@@ -31,18 +31,21 @@ static SIGNALS: [Signal; 3] = [
         label: "decoder-test-signal",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "x",
         label: "decoder-test-signal",
         required: false,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "k",
         label: "decoder-test-signal",
         required: false,
         may_share: false,
+        names: &[],
     },
 ];
 static BUSES: [Bus; 1] = [Bus {
@@ -50,6 +53,7 @@ static BUSES: [Bus; 1] = [Bus {
     label: "decoder-test-signal",
     min: 0,
     max: 4,
+    names: &[],
 }];
 static READER: Descriptor = Descriptor {
     id: "test.sources",
@@ -66,6 +70,8 @@ static READER: Descriptor = Descriptor {
     block_outline: BlockOutline::Rectangle,
     buses: &BUSES,
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// Channel 0: high at 10, low at 30, high at 50; channel 1: high at 30. A gap of 10 positions

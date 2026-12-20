@@ -44,6 +44,7 @@ static SIGNALS: [Signal; 1] = [Signal {
     label: "decoder-sample-clocked-bits-signal-clock",
     required: true,
     may_share: false,
+    names: &[],
 }];
 
 const fn descriptor(id: &'static str) -> Descriptor {
@@ -62,6 +63,8 @@ const fn descriptor(id: &'static str) -> Descriptor {
         block_outline: crate::descriptor::BlockOutline::Rectangle,
         buses: &[],
         virtual_channels: &[],
+        presets: &[],
+        preset_option: None,
     }
 }
 
@@ -411,6 +414,7 @@ static COPY_SIGNALS: [Signal; 1] = [Signal {
     label: "decoder-sample-clocked-bits-signal-clock",
     required: true,
     may_share: false,
+    names: &[],
 }];
 static COPY_CHANNELS: [crate::descriptor::VirtualChannel; 1] =
     [crate::descriptor::VirtualChannel { name: "Q" }];
@@ -420,6 +424,8 @@ static COPY_CHANNELS: [crate::descriptor::VirtualChannel; 1] =
 pub static COPY: Descriptor = Descriptor {
     signals: &COPY_SIGNALS,
     virtual_channels: &COPY_CHANNELS,
+    presets: &[],
+    preset_option: None,
     ..descriptor("test.copy")
 };
 
@@ -428,6 +434,8 @@ pub static COPY: Descriptor = Descriptor {
 pub static COPY_FAILS: Descriptor = Descriptor {
     signals: &COPY_SIGNALS,
     virtual_channels: &COPY_CHANNELS,
+    presets: &[],
+    preset_option: None,
     ..descriptor("test.copy_fails")
 };
 
@@ -436,6 +444,7 @@ static BUS_D: [crate::descriptor::Bus; 1] = [crate::descriptor::Bus {
     label: "decoder-sample-clocked-bits-signal-clock",
     min: 1,
     max: 8,
+    names: &[],
 }];
 
 /// Reads a bus `d` of 1 to 8 lines and writes its value (`0x..`) as a lane point at every edge.

@@ -1,6 +1,10 @@
 //! The `DECO` section: the setup of the decoder instances of a capture
 //! (`contracts/deco-section.md`; version 3 in
-//! `specs/027-virtual-channels/contracts/deco-section-3.md`).
+//! `specs/027-virtual-channels/contracts/deco-section-3.md`, version 4 in
+//! `specs/029-parallel-bus-decoder/contracts/api-changes.md`).
+//!
+//! Version 4 adds the roles filled by a preset or a name, and up to 24 options. The writer writes
+//! version 3 when no record needs either, so such a file opens in a build that reads only 3.
 //!
 //! Reading validates every rule of the contract and never trusts a length before it has been
 //! checked against the bytes that remain. A record of a decoder this version does not know (or that a
@@ -19,18 +23,24 @@ use crate::setup::{
 };
 use crate::text::sanitize;
 
-/// The version of the payload this code reads and writes. Versions 1 and 2 are no longer read.
-pub const VERSION: u8 = 3;
+/// The newest version of the payload this code reads and writes. Versions 1 and 2 are no longer read.
+pub const VERSION: u8 = 4;
+/// The version written when no record needs version 4.
+pub const VERSION_3: u8 = 3;
 /// The flag of a record that has an inputs block.
 const FLAG_INPUTS: u8 = 2;
+/// The flag of a record that has a filled block (version 4).
+const FLAG_FILLED: u8 = 4;
 /// The most item inputs of an instance.
 const MAX_INPUTS: u64 = 4;
 /// The longest saved instance name, in bytes.
 pub const MAX_NAME_BYTES: u64 = 256;
 /// The longest identifier.
 const MAX_ID_BYTES: u64 = 48;
-/// The most options of an instance.
-const MAX_ENTRIES: u64 = 16;
+/// The most options of an instance in version 4, and of the generator in every version.
+const MAX_ENTRIES: u64 = crate::descriptor::MAX_OPTIONS as u64;
+/// The most options of an instance, and of its generator, in version 3.
+const MAX_ENTRIES_V3: u64 = 16;
 /// The most roles (single roles and bus lines) of an instance.
 const MAX_ROLES: u64 = crate::descriptor::MAX_CHANNELS_READ as u64;
 /// The most decoder ids of the table of next ordinals.
@@ -148,7 +158,10 @@ pub fn encode_instance(setup: &Setup, decoder_version: u16) -> Vec<u8> {
         Source::Instance(id) => u64::from(id).saturating_add(1),
     });
     let has_inputs = !setup.inputs.is_empty();
-    w.u8(u8::from(setup.lane_visible) | if has_inputs { FLAG_INPUTS } else { 0 });
+    let filled: Vec<&String> = setup.filled_roles().collect();
+    w.u8(u8::from(setup.lane_visible)
+        | if has_inputs { FLAG_INPUTS } else { 0 }
+        | if filled.is_empty() { 0 } else { FLAG_FILLED });
     if has_inputs {
         w.varint(u64::try_from(setup.inputs.len()).unwrap_or(0));
         for (role, instance) in &setup.inputs {
@@ -160,6 +173,12 @@ pub fn encode_instance(setup: &Setup, decoder_version: u16) -> Vec<u8> {
     for (role, channel) in &setup.channels {
         w.string(role);
         write_chref(&mut w, *channel);
+    }
+    if !filled.is_empty() {
+        w.varint(u64::try_from(filled.len()).unwrap_or(0));
+        for role in filled {
+            w.string(role);
+        }
     }
     w.varint(u64::try_from(setup.options.len()).unwrap_or(0));
     for (id, value) in &setup.options {
@@ -224,7 +243,12 @@ fn read_chref(r: &mut Reader<'_>, context: &Context<'_>) -> Result<ChannelRef, I
 #[must_use]
 pub fn assemble(next_ordinals: &BTreeMap<String, u32>, records: &[Vec<u8>]) -> Vec<u8> {
     let mut w = Writer::new();
-    w.u8(VERSION);
+    let version = if records.iter().any(|r| needs_version_4(r)) {
+        VERSION
+    } else {
+        VERSION_3
+    };
+    w.u8(version);
     w.varint(u64::try_from(next_ordinals.len()).unwrap_or(0));
     for (decoder, next) in next_ordinals {
         w.string(decoder);
@@ -252,11 +276,15 @@ pub fn decode(bytes: &[u8], context: &Context<'_>) -> Result<Decoded, Rejection>
     if version == 1 || version == 2 {
         return Err(Rejection::TooOld);
     }
-    if version != VERSION {
-        return Err(Rejection::Invalid(Invalid("the version is not 3")));
+    if version != VERSION && version != VERSION_3 {
+        return Err(Rejection::Invalid(Invalid("the version is not 3 or 4")));
     }
     let next_ordinals = read_ordinals(&mut reader).map_err(Rejection::Invalid)?;
-    let mut records = read_records(&mut reader, context).map_err(Rejection::Invalid)?;
+    let mut records = read_records(&mut reader, context, version).map_err(Rejection::Invalid)?;
+    // The writer picks the lowest version the records need, so the output stays canonical.
+    if version == VERSION && !records.iter().any(|r| needs_version_4(&r.raw)) {
+        return Err(Rejection::Invalid(Invalid("no record needs version 4")));
+    }
     check_ordinals(&records, &next_ordinals).map_err(Rejection::Invalid)?;
     let unassigned = resolve(&mut records, context).map_err(Rejection::Invalid)?;
     Ok(Decoded {
@@ -297,11 +325,57 @@ struct Fields {
     flags: u8,
     inputs: BTreeMap<String, u32>,
     channels: BTreeMap<String, ChannelRef>,
+    filled: BTreeSet<String>,
     options: Vec<(String, Value)>,
     generator: BTreeMap<String, i64>,
 }
 
-fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Record>, Invalid> {
+/// Whether a record's content uses what only version 4 allows: a filled block, or more options than
+/// version 3 holds. Content that does not read as a record needs nothing.
+fn needs_version_4(raw: &[u8]) -> bool {
+    let mut r = Reader::new(raw);
+    let skip = |r: &mut Reader<'_>| -> Result<bool, Invalid> {
+        r.varint()?;
+        identifier(r)?;
+        r.varint()?;
+        r.varint()?;
+        r.string(0, MAX_NAME_BYTES)?;
+        r.varint()?;
+        let flags = r.u8()?;
+        if flags & FLAG_FILLED != 0 {
+            return Ok(true);
+        }
+        if flags & FLAG_INPUTS != 0 {
+            for _ in 0..r.bounded(MAX_INPUTS)? {
+                identifier(r)?;
+                r.varint()?;
+            }
+        }
+        for _ in 0..r.bounded(MAX_ROLES)? {
+            identifier(r)?;
+            match r.u8()? {
+                0 => {
+                    r.varint()?;
+                }
+                1 => {
+                    r.u8()?;
+                }
+                _ => {
+                    r.varint()?;
+                    r.varint()?;
+                }
+            }
+        }
+        Ok(r.varint()? > MAX_ENTRIES_V3)
+    };
+    skip(&mut r).unwrap_or(false)
+}
+
+fn read_records(
+    reader: &mut Reader<'_>,
+    context: &Context<'_>,
+    version: u8,
+) -> Result<Vec<Record>, Invalid> {
     let count = reader.bounded(MAX_INSTANCES as u64)?;
     let mut records: Vec<Record> = Vec::new();
     // For every record read so far, the instances it reads items from, to check chains.
@@ -314,7 +388,7 @@ fn read_records(reader: &mut Reader<'_>, context: &Context<'_>) -> Result<Vec<Re
         if sources.contains_key(&id) {
             return Err(Invalid("an id repeats"));
         }
-        let fields = read_fields(&mut r, context, &sources)?;
+        let fields = read_fields(&mut r, context, &sources, version)?;
         let mut below_all: Vec<u32> = Vec::new();
         if let Source::Instance(below) = fields.source {
             below_all.push(below);
@@ -341,7 +415,13 @@ fn read_fields(
     r: &mut Reader<'_>,
     context: &Context<'_>,
     sources: &BTreeMap<u32, Vec<u32>>,
+    version: u8,
 ) -> Result<Fields, Invalid> {
+    let (allowed_flags, max_options) = if version == VERSION_3 {
+        (1 | FLAG_INPUTS, MAX_ENTRIES_V3)
+    } else {
+        (1 | FLAG_INPUTS | FLAG_FILLED, MAX_ENTRIES)
+    };
     let decoder = identifier(r)?;
     let decoder_version =
         u16::try_from(r.varint()?).map_err(|_| Invalid("a decoder version is beyond 16 bits"))?;
@@ -368,7 +448,7 @@ fn read_fields(
         }
     };
     let flags = r.u8()?;
-    if flags & !(1 | FLAG_INPUTS) != 0 {
+    if flags & !allowed_flags != 0 {
         return Err(Invalid("a reserved bit is set"));
     }
     let mut inputs: BTreeMap<String, u32> = BTreeMap::new();
@@ -404,7 +484,26 @@ fn read_fields(
         previous = Some(role.clone());
         channels.insert(role, channel);
     }
-    let option_count = r.bounded(MAX_ENTRIES)?;
+    let mut filled: BTreeSet<String> = BTreeSet::new();
+    if flags & FLAG_FILLED != 0 {
+        let count = r.bounded(channel_count)?;
+        if count == 0 {
+            return Err(Invalid("a filled block is empty"));
+        }
+        let mut previous: Option<String> = None;
+        for _ in 0..count {
+            let role = identifier(r)?;
+            if previous.as_ref().is_some_and(|p| *p >= role) {
+                return Err(Invalid("filled roles are not in ascending order"));
+            }
+            if !channels.contains_key(&role) {
+                return Err(Invalid("a filled role has no channel"));
+            }
+            previous = Some(role.clone());
+            filled.insert(role);
+        }
+    }
+    let option_count = r.bounded(max_options)?;
     let mut options: Vec<(String, Value)> = Vec::new();
     let mut previous: Option<String> = None;
     for _ in 0..option_count {
@@ -417,7 +516,7 @@ fn read_fields(
         options.push((option, value));
     }
     let mut generator_reader = r.record()?;
-    let generator_count = generator_reader.bounded(MAX_ENTRIES)?;
+    let generator_count = generator_reader.bounded(MAX_ENTRIES_V3)?;
     let mut generator: BTreeMap<String, i64> = BTreeMap::new();
     let mut previous: Option<String> = None;
     for _ in 0..generator_count {
@@ -445,6 +544,7 @@ fn read_fields(
         flags,
         inputs,
         channels,
+        filled,
         options,
         generator,
     })
@@ -488,6 +588,7 @@ fn parse(id: u32, fields: Fields, context: &Context<'_>) -> Result<Option<Parsed
         }
     }
     setup.channels = fields.channels;
+    setup.filled = fields.filled;
     let mut skipped = 0;
     for (option, value) in fields.options {
         match fits(descriptor, &option, &value) {

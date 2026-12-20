@@ -31,14 +31,19 @@ use la_decoders::stack::{ItemInput, ItemStream};
 use la_decoders::store::{Budget, Limits};
 
 /// `(decoder id, version, fingerprint)` of every built-in decoder.
-const TABLE: [(&str, u16, u64); 6] = [
+const TABLE: [(&str, u16, u64); 7] = [
     ("sample.clocked_bits", 1, 0x1cea_2241_868e_9302),
     ("i2c", 1, 0x85dd_7acf_ac3a_18a6),
     ("spi", 1, 0x9708_3ddf_dd40_ba26),
     ("uart", 1, 0x6913_3d5f_0a1f_eba4),
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
+    ("parallel", 1, 0x3098_2bcb_883d_5bfd),
 ];
+
+/// Decoders being built that may produce nothing yet; each leaves the list when it decodes (029: the
+/// first cycle of user story 1, T015).
+const IN_PROGRESS: &[&str] = &["parallel"];
 
 /// The seeds the generators run with.
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -75,6 +80,10 @@ fn interface(d: &Descriptor) -> String {
             "signal {} {} {} {}",
             s.role, s.label, s.required, s.may_share
         );
+        // Names (2.1) only when there are some, so that the fingerprints of 2.0 stay.
+        if !s.names.is_empty() {
+            let _ = writeln!(out, "names {}", s.names.join(","));
+        }
     }
     for o in d.options {
         let kind = match o.kind {
@@ -106,6 +115,28 @@ fn interface(d: &Descriptor) -> String {
     let _ = writeln!(out, "outline {:?}", d.block_outline);
     for b in d.buses {
         let _ = writeln!(out, "bus {} {} {} {}", b.prefix, b.label, b.min, b.max);
+        if !b.names.is_empty() {
+            let _ = writeln!(out, "names {}", b.names.join(","));
+        }
+    }
+    for p in d.presets {
+        let options: Vec<String> = p.options.iter().map(|(o, v)| format!("{o}={v}")).collect();
+        let names: Vec<String> = p
+            .names
+            .iter()
+            .map(|(r, n)| format!("{r}={}", n.join("|")))
+            .collect();
+        let _ = writeln!(
+            out,
+            "preset {} {} [{}] [{}]",
+            p.id,
+            p.label,
+            options.join(","),
+            names.join(",")
+        );
+    }
+    if let Some(option) = d.preset_option {
+        let _ = writeln!(out, "preset option {option}");
     }
     for c in d.virtual_channels {
         let _ = writeln!(out, "virtual {}", c.name);
@@ -116,6 +147,8 @@ fn interface(d: &Descriptor) -> String {
 /// A capture the guard decodes: the setups of a stack, the decoder under test last.
 struct Case {
     setups: Vec<Setup>,
+    /// The signal by hand, for a decoder whose generator is not there yet; `None`: the generators'.
+    signal: Option<fn(u64, usize) -> Vec<u32>>,
     channels: u8,
     rate: u64,
     length: usize,
@@ -154,6 +187,7 @@ fn case(id: &str) -> Case {
             physical(&mut setup, "clock", 0);
             physical(&mut setup, "data", 1);
             Case {
+                signal: None,
                 setups: vec![with_errors(setup)],
                 channels: 2,
                 rate: 1_000_000,
@@ -161,6 +195,7 @@ fn case(id: &str) -> Case {
             }
         }
         "i2c" => Case {
+            signal: None,
             setups: vec![with_errors(i2c(1))],
             channels: 2,
             rate: 1_000_000,
@@ -172,6 +207,7 @@ fn case(id: &str) -> Case {
                 physical(&mut setup, role, channel);
             }
             Case {
+                signal: None,
                 setups: vec![with_errors(setup)],
                 channels: 4,
                 rate: 1_000_000,
@@ -179,6 +215,7 @@ fn case(id: &str) -> Case {
             }
         }
         "uart" => Case {
+            signal: None,
             setups: vec![with_errors(uart(1, 0))],
             channels: 1,
             rate: 1_000_000,
@@ -189,6 +226,7 @@ fn case(id: &str) -> Case {
             modbus.inputs.insert("tx".into(), 1);
             modbus.inputs.insert("rx".into(), 2);
             Case {
+                signal: None,
                 setups: vec![uart(1, 0), uart(2, 1), with_errors(modbus)],
                 channels: 2,
                 rate: 1_000_000,
@@ -200,8 +238,31 @@ fn case(id: &str) -> Case {
             expander.source = Source::Instance(1);
             expander.options.insert("address".into(), Value::Integer(5));
             Case {
+                signal: None,
                 setups: vec![i2c(1), with_errors(expander)],
                 channels: 2,
+                rate: 1_000_000,
+                length: 100_000,
+            }
+        }
+        "parallel" => {
+            // HD44780 wired directly: D0..D7 on 0..7, E on 8, RS on 9, R/W on 10.
+            let mut setup = Setup::new(1, id);
+            for line in 0..8 {
+                physical(&mut setup, &format!("d{line}"), line);
+            }
+            for (role, channel) in [("e", 8), ("rs", 9), ("rw", 10)] {
+                physical(&mut setup, role, channel);
+            }
+            for (option, value) in [("preset", "hd44780"), ("e_level", "high")] {
+                setup
+                    .options
+                    .insert(option.into(), Value::Choice(value.into()));
+            }
+            Case {
+                signal: Some(parallel_signal),
+                setups: vec![setup],
+                channels: 11,
                 rate: 1_000_000,
                 length: 100_000,
             }
@@ -210,8 +271,25 @@ fn case(id: &str) -> Case {
     }
 }
 
+/// Cycles of 40 samples: the data a function of the seed and the cycle, E high from 10 to 30, RS the
+/// cycle's lowest bit, R/W low; a write on a display wired directly. Until the generator of T029.
+fn parallel_signal(seed: u64, length: usize) -> Vec<u32> {
+    (0..length)
+        .map(|i| {
+            let cycle = (i / 40) as u64;
+            let data = (seed.wrapping_mul(31).wrapping_add(cycle) & 0xff) as u32;
+            let e = u32::from((10..30).contains(&(i % 40))) << 8;
+            let rs = ((cycle & 1) as u32) << 9;
+            data | e | rs
+        })
+        .collect()
+}
+
 /// The signal of the generators of a case.
 fn generate(registry: &Registry, case: &Case, seed: u64) -> Vec<u32> {
+    if let Some(signal) = case.signal {
+        return signal(seed, case.length);
+    }
     let mut words = vec![0_u32; case.length];
     let mut part = vec![0_u32; case.length];
     let claims = registry.claims(&case.setups);
@@ -344,7 +422,9 @@ fn fingerprint(registry: &Registry, descriptor: &Descriptor) -> u64 {
         let words = generate(registry, &case, seed);
         let produced = decode(registry, &case, &words);
         assert!(
-            !produced.annotations.is_empty() || !produced.pins.is_empty(),
+            IN_PROGRESS.contains(&descriptor.id)
+                || !produced.annotations.is_empty()
+                || !produced.pins.is_empty(),
             "`{}` produced nothing for seed {seed}: the case does not exercise it",
             descriptor.id
         );

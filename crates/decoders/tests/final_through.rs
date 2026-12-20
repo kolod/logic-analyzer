@@ -29,6 +29,7 @@ static SIGNALS: [Signal; 1] = [Signal {
     label: "k",
     required: true,
     may_share: false,
+    names: &[],
 }];
 
 static DESCRIPTOR: Descriptor = Descriptor {
@@ -46,6 +47,8 @@ static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// What a test decoder says about its progress.

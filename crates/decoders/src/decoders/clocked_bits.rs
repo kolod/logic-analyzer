@@ -43,12 +43,14 @@ static SIGNALS: [Signal; 2] = [
         label: "decoder-sample-clocked-bits-signal-clock",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "data",
         label: "decoder-sample-clocked-bits-signal-data",
         required: true,
         may_share: false,
+        names: &[],
     },
 ];
 
@@ -117,6 +119,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: crate::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// The state of one pass.

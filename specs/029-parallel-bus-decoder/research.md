@@ -85,7 +85,11 @@ in the host (`la-host::recognise`):
   empty (FR-007);
 - a bus role takes the run of channels of 028's rule whose prefix is one of the bus's names, lowest number first;
   with a bus of 028 that has such a prefix, its lines; two such runs leave it empty;
-- the constant channels and the channels assigned to another role of the same instance are not candidates.
+- the constant channels and the channels assigned to another role of the same instance are not candidates;
+- a bus name that ends in a number (`P4`, used by the preset `hd44780_backpack`) starts the run at that number, so
+  that `d ← P4` takes `P4` … `P7` and not `P0` … `P7`;
+- with a preset, a list of names that finds two or more ends the search: the role stays empty and its own names are
+  not looked for.
 
 When a role is filled from an active-low name and the descriptor has an option `{role}_level` with the value `low`,
 that option is set to `low` (FR-008). This naming convention is part of 2.1.
@@ -225,3 +229,16 @@ in the same byte as the fall of E gets `unstable` on that cycle, which is a real
 
 **Decision**: no code is taken from sigrok's `parallel` decoder or elsewhere. Bus timing and the names of the lines
 come from the public datasheets and from common practice (Principle XII).
+
+## R15. 24 options, and `DECO` 4 for more than 16
+
+**Decision**: `MAX_OPTIONS` rises from 16 to 24 (decoder API 2.1), since the decoder has 18 options (R2). `DECO` 4
+holds up to 24 options in a record; version 3 keeps 16. The writer writes version 4 when a record has a filled block
+or more than 16 options, else version 3; the reader refuses version 4 when no record needs it, so what is read writes
+back the same. Generator settings stay at 16.
+
+**Rationale**: the options of R2 are the decoder's interface; folding them into fewer options would hide the per-strobe
+choices that presets set. An older build that reads only version 3 gets `Newer` for such a file, as for a filled block.
+
+**Alternatives considered**: a choice option per strobe holding level and edge together (fewer options, but a choice
+list per strobe and a harder preset table); keeping 16 and dropping strobes (loses a bus the spec names).

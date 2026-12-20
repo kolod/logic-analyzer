@@ -20,6 +20,7 @@ const fn signal(role: &'static str, required: bool, may_share: bool) -> Signal {
         label: "decoder-test-signal",
         required,
         may_share,
+        names: &[],
     }
 }
 
@@ -39,6 +40,8 @@ const fn base(id: &'static str) -> Descriptor {
         block_outline: BlockOutline::Rectangle,
         buses: &[],
         virtual_channels: &[],
+        presets: &[],
+        preset_option: None,
     }
 }
 
@@ -50,6 +53,8 @@ static PUBLISHER: Descriptor = Descriptor {
     signals: &IN,
     outputs: &["byte"],
     virtual_channels: &Q,
+    presets: &[],
+    preset_option: None,
     ..base("test.publisher")
 };
 
@@ -57,6 +62,8 @@ static PUBLISHER: Descriptor = Descriptor {
 static ITEM_PUBLISHER: Descriptor = Descriptor {
     input: Input::Items("byte"),
     virtual_channels: &Q,
+    presets: &[],
+    preset_option: None,
     ..base("test.item_publisher")
 };
 
@@ -70,12 +77,14 @@ static D_BUS: [Bus; 1] = [Bus {
     label: "decoder-test-signal",
     min: 0,
     max: 8,
+    names: &[],
 }];
 static D_BUS_TWO: [Bus; 1] = [Bus {
     prefix: "d",
     label: "decoder-test-signal",
     min: 2,
     max: 8,
+    names: &[],
 }];
 
 /// Reads three signals and an optional bus `d` of up to 8 lines.

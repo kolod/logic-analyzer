@@ -39,12 +39,14 @@ static X: [Signal; 2] = [
         label: "decoder-test-signal",
         required: true,
         may_share: true,
+        names: &[],
     },
     Signal {
         role: "b",
         label: "decoder-test-signal",
         required: false,
         may_share: true,
+        names: &[],
     },
 ];
 
@@ -65,6 +67,8 @@ static RECORDER: Descriptor = Descriptor {
     block_outline: BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 type Seen = Arc<Mutex<Vec<(u64, u64)>>>;

@@ -36,12 +36,12 @@ All paths are relative to the repository root.
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the module skeletons with module doc comments only:
+- [X] T001 Create the module skeletons with module doc comments only:
   - `crates/decoders/src/decoders/parallel/mod.rs`, `cycle.rs`, `text.rs` (`pub mod parallel;` in
     `crates/decoders/src/decoders/mod.rs`);
   - `crates/decoders/src/generators/parallel.rs` (`pub mod parallel;` in `crates/decoders/src/generators/mod.rs`);
   - `crates/host/src/recognise.rs` (`pub mod recognise;` in `crates/host/src/lib.rs`).
-- [ ] T002 [P] Create the test files as empty modules with doc comments:
+- [X] T002 [P] Create the test files as empty modules with doc comments:
   - `crates/decoders/tests/parallel.rs`, `parallel_items.rs`, `parallel_round_trip.rs`, `persist_v4.rs`;
   - `crates/host/tests/recognise.rs`, `presets.rs`.
 
@@ -52,36 +52,36 @@ assigned, its session format, the matching in the host, and the descriptor of `p
 
 ### Decoder API 2.1 (R3, R4, R12)
 
-- [ ] T003 [P] Extend `crates/decoders/tests/descriptors.rs`: every built-in descriptor and every fixture of
+- [X] T003 [P] Extend `crates/decoders/tests/descriptors.rs`: every built-in descriptor and every fixture of
   `testing.rs` passes the 2.1 rules of data-model.md; hand-made descriptors that break each rule are refused by
   `Registry::register` (a preset option that is not a `Choice`, a preset whose values are not its choices, a preset
   naming an unknown role or option, a name longer than 8 bytes, `preset_option` set with no presets).
-- [ ] T004 Add to `crates/decoders/src/descriptor.rs`: `Signal::names`, `Bus::names`, `Preset`,
+- [X] T004 Add to `crates/decoders/src/descriptor.rs`: `Signal::names`, `Bus::names`, `Preset`,
   `Descriptor::presets`, `Descriptor::preset_option`, with doc comments. Give every existing descriptor empty lists
   and `None`: `crates/decoders/src/decoders/{clocked_bits,i2c/mod,modbus/mod,pcf8574/mod,spi/mod,uart/mod}.rs`,
   `crates/decoders/src/testing.rs`, and the test descriptors in `crates/decoders/tests/{chunking,deco_section,
   derived_pass,descriptors,final_through,reader_sources,setup_refs}.rs` and `crates/app/src/app.rs`. Check the rules
   in `Registry::register` (`crates/decoders/src/registry.rs`). Set `DECODER_API_VERSION` to `"2.1"` in
   `crates/decoders/src/lib.rs`.
-- [ ] T005 [P] Update `docs/decoder-api.md` to 2.1: the version line, `Signal::names`, `Bus::names`, presets, the
+- [X] T005 [P] Update `docs/decoder-api.md` to 2.1: the version line, `Signal::names`, `Bus::names`, presets, the
   `{role}_level` convention, and that a decoder never reads names while decoding. `decoder_api_doc.rs` passes.
 
 ### How each role was assigned (R5)
 
-- [ ] T006 [P] Write `crates/decoders/tests/persist_v4.rs`:
+- [X] T006 [P] Write `crates/decoders/tests/persist_v4.rs`:
   - a setup with `filled` roles encodes as `DECO` 4 and decodes equal;
   - a setup with no filled role encodes as version 3, byte for byte as before;
   - version 3 payloads still decode, with `filled` empty;
   - hostile payloads are refused with `Rejection::Invalid`: bit 2 set and a count of 0, a filled role not in the
     channels block, roles out of order or repeated, bits 3..7 set, a count past the payload;
   - a version above 4 is `Rejection::Newer`.
-- [ ] T007 Add `Setup::filled: BTreeSet<String>` in `crates/decoders/src/setup.rs` (cleared when a role is cleared),
+- [X] T007 Add `Setup::filled: BTreeSet<String>` in `crates/decoders/src/setup.rs` (cleared when a role is cleared),
   and `DECO` 4 in `crates/decoders/src/persist/deco.rs` (flag bit 2, the filled block, version 3 when no record has
   one), as in contracts/api-changes.md. T006 passes.
 
 ### Names in the host (R4)
 
-- [ ] T008 [P] Write `crates/host/tests/recognise.rs` for `recognise::normalise` and `recognise::fill_by_names`:
+- [X] T008 [P] Write `crates/host/tests/recognise.rs` for `recognise::normalise` and `recognise::fill_by_names`:
   - `normalise`: `/RD`, `nWR`, `~CS`, `CS#`, `WE_n`, `OE'` are active low with the bare names; `R/W` → `RW`; `IO/M` →
     `IOM`; case ignored; `nibble` and `EN` are left as they are;
   - single roles: one match assigns; two matches leave the role empty; a constant or a channel already used by
@@ -90,18 +90,19 @@ assigned, its session format, the matching in the host, and the descriptor of `p
     lines; two runs with names of the bus leave it empty;
   - virtual channels match by their names (`P4`), renamed lanes by the new name;
   - an active-low match sets `{role}_level` to `low` when the option exists.
-- [ ] T009 Implement `crates/host/src/recognise.rs`: `normalise(name) -> (String, bool)` and
+- [X] T009 Implement `crates/host/src/recognise.rs`: `normalise(name) -> (String, bool)` and
   `fill_by_names(setup, descriptor, channels, preset) -> Fill { channels, options }`. It reads the channel registry
   of `crates/host/src/channels.rs` and the buses of `crates/host/src/buses.rs`. T008 passes.
 
 ### The `parallel` descriptor (R1, R2)
 
-- [ ] T010 Write the descriptor in `crates/decoders/src/decoders/parallel/mod.rs` as in contracts/parallel-decoder.md:
+- [X] T010 Write the descriptor in `crates/decoders/src/decoders/parallel/mod.rs` as in contracts/parallel-decoder.md:
   the buses with their names, the twelve signals with their names, the eighteen options, the seven presets and
   `preset_option`. `create` validates a setup (`d0` assigned; buses with no gap) and returns a `Run` that does nothing
   yet. Register it in `Registry::builtin` (`crates/decoders/src/registry.rs`). Add its labels, choices and preset
   names to `resources/i18n/{en,de,fr,es,ja,uk}/ui.ftl`.
-- [ ] T011 [P] Add `parallel` to `crates/decoders/tests/version_guard.rs` at version 1.
+- [X] T011 [P] Add `parallel` to `crates/decoders/tests/version_guard.rs` at version 1. Its case uses a signal made
+  by hand until the generator of T029, and `IN_PROGRESS` lets it produce nothing until T015.
 
 **Checkpoint**: the workspace builds and is green; Parallel can be added and configured but decodes nothing.
 
@@ -137,7 +138,8 @@ cycle at each fall of E.
   lookup (R6), and emit the cycle as a lane annotation, an edge arrow on the strobe channel, and a `parallel` item.
   `final_through` is the start of the pulse in progress. Dense cycles are drawn as activity by the shared lane drawing
   (FR-017); a test in `parallel.rs` checks that a thousand cycles in one pixel's span keep every annotation. T012 and
-  T013 pass.
+  T013 pass. Remove `parallel` from `IN_PROGRESS` in `crates/decoders/tests/version_guard.rs` and update its
+  fingerprint.
 - [ ] T016 [US1] Implement the lane text in `crates/decoders/src/decoders/parallel/text.rs`, the four levels of R9,
   with the message keys `ann-parallel-*` in the six `ui.ftl` files.
 - [ ] T017 [US1] In `crates/host/src/decoders.rs`: `AddDecoder` runs `fill_by_names` with no preset;
@@ -232,7 +234,9 @@ a decoder above.
   - with errors on, each planted error is reported once at its place, and nothing else.
 - [ ] T029 [US6] Implement `crates/decoders/src/generators/parallel.rs`: frames of fixed length, one cycle each, a
   pure function of the seed and the frame; the preset's strobe, level and edge; the claim of the role channels;
-  errors `unstable` and `overlap`; register it in `crates/decoders/src/registry.rs` (plain and stacked). T028 passes.
+  errors `unstable` and `overlap`; register it in `crates/decoders/src/registry.rs` (plain and stacked). The case of
+  `parallel` in `crates/decoders/tests/version_guard.rs` uses the generator instead of its signal made by hand. T028
+  passes.
 
 ## Phase 8: User Story 3 - Read a display through an I2C backpack (Priority: P2)
 

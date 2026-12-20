@@ -37,4 +37,4 @@ pub use channel_ref::ChannelRef;
 
 /// Version of the decoder API contract (`docs/decoder-api.md`). A change to the interface a
 /// decoder is written against changes this version and the document in the same merge.
-pub const DECODER_API_VERSION: &str = "2.0";
+pub const DECODER_API_VERSION: &str = "2.1";

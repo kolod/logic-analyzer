@@ -1,6 +1,6 @@
 # Decoder API
 
-Version: 2.0
+Version: 2.1
 
 This is the authoritative description of the contract between the decoder framework (`la-decoders`)
 and a decoder (constitution Principle IX). Its constant `la_decoders::DECODER_API_VERSION` and the
@@ -32,7 +32,7 @@ A **descriptor** (`descriptor::Descriptor`, static data) and a way to create the
 
 ```text
 Descriptor { id, version, name, description, signals, options, input, outputs, generator,
-             lane_rows, needs_one_of, block_outline, buses, virtual_channels }
+             lane_rows, needs_one_of, block_outline, buses, virtual_channels, presets, preset_option }
 create(setup: &Setup) -> Box<dyn Run>      // the setup was validated by the framework
 ```
 
@@ -70,16 +70,17 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `id` | ASCII lowercase letters, digits, `.` and `_`, at most 48 characters, unique in the registry |
 | `version` | `u16`, starts at 1, raised on **any** change of the decoder's interface (signals, buses, options and their meaning, item kinds read or written, virtual channels) or of its results for the same input (2.0); the test `version_guard` fails when they change and the version does not |
 | `name`, `description` | static message keys |
-| `signals` | at most 16 `Signal { role, label, required, may_share }`; roles are identifiers, unique |
-| `options` | at most 16 `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean` |
+| `signals` | at most 16 `Signal { role, label, required, may_share, names }`; roles are identifiers, unique; `names` (2.1) see "Names and presets" |
+| `options` | at most 24 (16 before 2.1) `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean` |
 | `input` | `Input::Signals` (reads channels), `Input::Items(kind)` (reads the output of another instance; has no signals) or `Input::ItemRoles { kind, roles }` (1.4: reads the output of up to four instances, one for each named role `InputRole { role, label }`; has no signals; see "Decoders that read several decoders") |
 | `outputs` | the item kinds it produces |
 | `generator` | whether a generator exists for it |
 | `lane_rows` | the rows of spans and marks of its lane, 1 to 3 (1.2); 3 packs its annotations as before, 2 is for a decoder that draws blocks of the two bands |
 | `block_outline` | how the blocks of its lane are outlined (1.3): `Rectangle` (the default, as the I2C lane) or `Hexagon` (a point at each end, for the values of a bus) |
 | `needs_one_of` | roles of which at least one must be assigned in a complete setup (1.3); empty for a decoder with no such rule; each role exists and is not `required`, none is repeated |
-| `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max }`; see "Buses" |
+| `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max, names }`; see "Buses" |
 | `virtual_channels` | the channels it publishes (2.0), at most 32 `VirtualChannel { name }`; see "Publishing virtual channels" |
+| `presets`, `preset_option` | its presets and the option that selects one (2.1); see "Names and presets" |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
 Since 2.0 it also checks that a virtual channel name is ASCII letters and digits, starts with a letter, is at most
@@ -108,6 +109,26 @@ A bus is a group of ordinary roles `{prefix}0` to `{prefix}{max - 1}` (`d0`, `d1
 `Bus { prefix, label, min, max }`. The lines are entries of `Setup::channels` like any role; they are assigned from
 the first with no gap, the length of the bus is the number assigned, and a complete setup has at least `min`. The
 reader gives a bus as one input (see below), and the host offers one picker per line plus one for the next.
+
+### Names and presets (2.1)
+
+A role may declare the channel names it recognises: `Signal::names` (`RD`, `OE`) and `Bus::names`, the prefixes of
+the lines (`D` for `D0`, `D1` …). Each name is upper-case ASCII letters and digits, at most 8 bytes, not repeated in
+its role. **The host** matches them against the names of the channels when the decoder is added and when a preset is
+chosen, and assigns the channel that matches alone; **a decoder never reads names while decoding**. The host
+compares names with their case ignored, and takes off the marks of an active-low line first (a leading `/`, `#`,
+`~`, or `n` before a capital letter; a trailing `#`, `_n`, `_N` or `'`) and any `/` inside (`R/W` is `RW`). When a
+role is filled from a name with such a mark and the decoder has a `Choice` option `{role}_level` with the value
+`low`, the host sets that option to `low`. A bus takes the one run of channels `{name}{n}` with numbers next to each
+other, lowest first, as its lines from `{prefix}0` on, or the one bus of the capture (028) shown with that name; a
+bus name that ends in a number (`P4`) starts the run at that number. No match, or two, leave the role empty.
+
+A **preset** is `Preset { id, label, options, names }`: the `(option, value)` pairs it sets and, per role (a signal
+role or a bus prefix), the names it looks for before the role's own. `Descriptor::preset_option` names the `Choice`
+option that selects one; its choices are `none` (the default) and the preset ids, exactly. Choosing a preset sets
+its options, clears the roles that a preset or a name filled, and fills the empty roles again; a role the user
+assigned stays. `presets` is empty and `preset_option` is `None` for a decoder without presets; at most 16 presets.
+`Descriptor::validate` checks all of this.
 
 ### Chunk
 
@@ -344,7 +365,9 @@ depend on how many annotations the store holds.
 
 ## Versioning
 
-`DECODER_API_VERSION` is `2.0`. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was
+`DECODER_API_VERSION` is `2.1`. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
+presets (`Descriptor::presets`, `Descriptor::preset_option`) and up to 24 options; a decoder of 2.0 declares empty
+lists and `None` and behaves as before. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was
 updated with it: a channel assignment is a `ChannelRef` instead of a channel number, and an overlay targets a
 `ChannelRef`. It adds constants, buses (`Descriptor::buses`, `bus_len`, `line_level`, `Edge::line`), virtual
 channels (`Descriptor::virtual_channels`, `Sink::set_level`, `Sink::set_unknown`, `ItemChunk::gaps`) and chunks

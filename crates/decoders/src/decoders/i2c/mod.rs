@@ -39,12 +39,14 @@ static SIGNALS: [Signal; 2] = [
         label: "decoder-i2c-signal-sda",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "scl",
         label: "decoder-i2c-signal-scl",
         required: true,
         may_share: false,
+        names: &[],
     },
 ];
 
@@ -90,6 +92,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: crate::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// Finding the period: the part of the capture read so far, and the estimator.

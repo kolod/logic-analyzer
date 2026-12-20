@@ -32,12 +32,14 @@ static SIGNALS: [Signal; 2] = [
         label: "k",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "data",
         label: "k",
         required: false,
         may_share: false,
+        names: &[],
     },
 ];
 
@@ -56,6 +58,8 @@ static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// What the decoder was called with, in order.

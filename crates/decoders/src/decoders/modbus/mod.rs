@@ -89,6 +89,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: BlockOutline::Hexagon,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// The options of a validated setup.
