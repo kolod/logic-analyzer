@@ -164,13 +164,13 @@ without losing the roles chosen by hand.
 
 ### Tests for User Story 2
 
-- [ ] T019 [P] [US2] Add to `crates/decoders/tests/parallel.rs`:
+- [X] T019 [P] [US2] Add to `crates/decoders/tests/parallel.rs`:
   - `/RD` and `/WR` (low, end): reads and writes with the address of `a` and the data;
   - `iord` and `iowr`: space I/O; `io_m` with `io_m_io`: memory or I/O;
   - CS inactive at the sampling edge: no cycle; CS that changes during the pulse: its level at the edge counts;
   - address widths from 1 to 32, data widths from 1 to 32;
   - a missing middle line assigned to the constant `0`.
-- [ ] T020 [P] [US2] Add to `crates/host/tests/presets.rs`, part 2 (clarification Q3):
+- [X] T020 [P] [US2] Add to `crates/host/tests/presets.rs`, part 2 (clarification Q3):
   - roles filled by the preset `memory`, then the preset `i8080`: the filled roles are cleared and filled again;
   - a role assigned by hand (`SetDecoderChannel`, `AssignBus`, `PickLane`, `FillBus`) leaves `filled` and is kept by
     any later preset;
@@ -181,12 +181,12 @@ without losing the roles chosen by hand.
 
 ### Implementation for User Story 2
 
-- [ ] T021 [US2] Extend `crates/decoders/src/decoders/parallel/cycle.rs` with `rd`, `wr`, `iord`, `iowr`, the
-  address bus, `cs`, `io_m`, and the direction and space table of R7. T019 passes.
-- [ ] T022 [US2] In `crates/host/src/decoders.rs`: applying a preset clears the roles in `filled` before filling; every
+- [X] T021 [US2] Extend `crates/decoders/src/decoders/parallel/cycle.rs` with `rd`, `wr`, `iord`, `iowr`, the
+  address bus, `cs`, `io_m`, and the direction and space table of R7. T019 passes. (Written with T015: T019 passed
+  with no change.)
+- [X] T022 [US2] In `crates/host/src/decoders.rs`: applying a preset clears the roles in `filled` before filling; every
   path that assigns or clears a role by hand removes it from `filled` (`SetDecoderChannel`, `AssignBus`, `FillBus`,
-  `PickLane`, `ConfigureDecoder`). T020 passes. (The clearing is already in `recognise::apply_preset`, done with
-  T017; what is left is the paths by hand.)
+  `PickLane`, `ConfigureDecoder`). T020 passes. (The clearing is in `recognise::apply_preset`, done with T017.)
 
 **Checkpoint**: US1 and US2 work; quickstart scenario 2, steps 1–5.
 

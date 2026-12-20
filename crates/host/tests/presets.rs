@@ -191,3 +191,237 @@ fn the_text_of_a_cycle_has_four_forms_from_long_to_short() {
         .collect();
     assert_eq!(shorter, ["W 0x1234 0x5A", "W 0x5A", "W"]);
 }
+
+// ---- part 2: presets and roles assigned by hand (T020, clarification Q3) ---------------------------
+
+mod by_hand {
+    use std::time::{Duration, Instant};
+
+    use super::common::{TempDir, finished_shell};
+    use super::{add_parallel, done, p, setup_of};
+    use la_decoders::ChannelRef;
+    use la_decoders::setup::Value;
+    use la_host::plan::LaneSlot;
+    use la_host::window::ViewSize;
+    use la_host::{BusFrom, Command, FillBy, Shell};
+
+    const SIZE: ViewSize = ViewSize {
+        pixels: 800,
+        scale: 1.0,
+    };
+
+    /// Channels 0 .. 7 named `A0` .. `A7`, 8 .. 15 `D0` .. `D7`, 16 .. 19 with their default names.
+    fn memory_capture(dir: &TempDir) -> Shell {
+        let mut shell = finished_shell(dir, 0xF_FFFF, 10_000, 3);
+        for channel in 0..16_u8 {
+            let name = if channel < 8 {
+                format!("A{channel}")
+            } else {
+                format!("D{}", channel - 8)
+            };
+            done(&mut shell, Command::RenameChannel { channel, name });
+        }
+        shell
+    }
+
+    fn preset(shell: &mut Shell, id: u32, value: &str) {
+        done(
+            shell,
+            Command::SetDecoderOption {
+                id,
+                option: "preset".into(),
+                value: Value::Choice(value.into()),
+            },
+        );
+    }
+
+    fn assign(shell: &mut Shell, id: u32, role: &str, channel: Option<ChannelRef>) {
+        done(
+            shell,
+            Command::SetDecoderChannel {
+                id,
+                role: role.into(),
+                channel,
+            },
+        );
+    }
+
+    fn filled(shell: &Shell, id: u32) -> Vec<String> {
+        setup_of(shell, id).filled_roles().cloned().collect()
+    }
+
+    fn lines(prefix: &str, count: u8) -> Vec<String> {
+        let mut roles: Vec<String> = (0..count).map(|l| format!("{prefix}{l}")).collect();
+        roles.sort();
+        roles
+    }
+
+    #[test]
+    fn a_new_preset_refills_its_roles_and_keeps_those_by_hand() {
+        let dir = TempDir::new("presets-memory");
+        let mut shell = memory_capture(&dir);
+        let id = add_parallel(&mut shell);
+        preset(&mut shell, id, "memory");
+        let mut expected = lines("a", 8);
+        expected.extend(lines("d", 8));
+        expected.sort();
+        assert_eq!(filled(&shell, id), expected);
+        // `/OE` and `/WE` on the channels with no name, by hand.
+        assign(&mut shell, id, "rd", Some(p(16)));
+        assign(&mut shell, id, "wr", Some(p(17)));
+        preset(&mut shell, id, "i8080");
+        let setup = setup_of(&shell, id);
+        assert_eq!(filled(&shell, id), expected);
+        assert_eq!(setup.channels.get("a0"), Some(&p(0)));
+        assert_eq!(setup.channels.get("d7"), Some(&p(15)));
+        assert_eq!(setup.channels.get("rd"), Some(&p(16)));
+        assert_eq!(setup.channels.get("wr"), Some(&p(17)));
+        assert!(!setup.is_filled("rd") && !setup.is_filled("wr"));
+        assert_eq!(
+            setup.options.get("io_m_io"),
+            Some(&Value::Choice("high".into()))
+        );
+        // The pickers mark only what a preset or a name filled.
+        assert!(shell.channel_choices(id, "a0").iter().any(|c| c.recognised));
+        assert!(
+            shell
+                .channel_choices(id, "rd")
+                .iter()
+                .all(|c| !c.recognised)
+        );
+    }
+
+    #[test]
+    fn a_filled_role_changed_or_cleared_by_hand_leaves_the_filled_roles() {
+        let dir = TempDir::new("presets-changed");
+        let mut shell = memory_capture(&dir);
+        let id = add_parallel(&mut shell);
+        // a7 moved by hand to channel 18: by hand, and kept by a later preset.
+        assign(&mut shell, id, "a7", Some(p(18)));
+        assert!(!setup_of(&shell, id).is_filled("a7"));
+        // a6 set by hand to the very channel it had: by hand too.
+        assign(&mut shell, id, "a6", Some(p(6)));
+        assert!(!setup_of(&shell, id).is_filled("a6"));
+        preset(&mut shell, id, "memory");
+        let setup = setup_of(&shell, id);
+        assert_eq!(setup.channels.get("a7"), Some(&p(18)));
+        assert!(!setup.is_filled("a7") && !setup.is_filled("a6"));
+        assert!(setup.is_filled("a5"));
+        // Cleared: out of the filled roles (a later preset may fill it again).
+        assign(&mut shell, id, "d7", None);
+        let setup = setup_of(&shell, id);
+        assert!(!setup.channels.contains_key("d7"));
+        assert!(!setup.filled.contains("d7"));
+        // A whole setup sent back: what kept its channel stays filled, what changed is by hand, and a role
+        // marked filled that was not stays by hand.
+        let mut sent = setup_of(&shell, id);
+        sent.channels.insert("d6".into(), p(19));
+        sent.filled.insert("a7".into());
+        done(&mut shell, Command::ConfigureDecoder { id, setup: sent });
+        let setup = setup_of(&shell, id);
+        assert!(setup.is_filled("d5"));
+        assert!(!setup.is_filled("d6"));
+        assert!(!setup.is_filled("a7"));
+    }
+
+    #[test]
+    fn a_bus_filled_or_assigned_by_hand_leaves_the_filled_roles() {
+        let dir = TempDir::new("presets-bus-hand");
+        let mut shell = memory_capture(&dir);
+        let id = add_parallel(&mut shell);
+        // Fill: d0 set by hand, then the lines after it by the picker's order.
+        assign(&mut shell, id, "d0", Some(p(16)));
+        done(
+            &mut shell,
+            Command::FillBus {
+                id,
+                prefix: "d".into(),
+                by: FillBy::Following,
+            },
+        );
+        let setup = setup_of(&shell, id);
+        assert!(setup.channels.contains_key("d1"));
+        assert!((0..8).all(|l| !setup.is_filled(&format!("d{l}"))));
+        assert!(setup.is_filled("a0"));
+        // A bus of the capture (028) assigned to `a`: every line by hand.
+        done(
+            &mut shell,
+            Command::MakeBus {
+                from: BusFrom::Run(p(0)),
+            },
+        );
+        let bus = shell.state().presentation.buses[0].id;
+        done(
+            &mut shell,
+            Command::AssignBus {
+                id,
+                prefix: "a".into(),
+                bus,
+            },
+        );
+        let setup = setup_of(&shell, id);
+        assert_eq!(setup.channels.get("a0"), Some(&p(0)));
+        assert!((0..8).all(|l| !setup.is_filled(&format!("a{l}"))));
+    }
+
+    #[test]
+    fn a_channel_picked_on_its_lane_is_by_hand() {
+        let dir = TempDir::new("presets-pick");
+        let mut shell = memory_capture(&dir);
+        let id = add_parallel(&mut shell);
+        assert!(setup_of(&shell, id).is_filled("a3"));
+        done(
+            &mut shell,
+            Command::BeginChannelPick {
+                id,
+                role: "a3".into(),
+            },
+        );
+        let plan = shell.frame_plan(SIZE);
+        let lane = plan
+            .order()
+            .into_iter()
+            .find(|slot| matches!(slot, LaneSlot::Channel(n) if plan.channels[*n].channel == 19))
+            .expect("the lane of channel 19");
+        done(&mut shell, Command::PickLane(lane));
+        let setup = setup_of(&shell, id);
+        assert_eq!(setup.channels.get("a3"), Some(&p(19)));
+        assert!(!setup.is_filled("a3"));
+    }
+
+    #[test]
+    fn a_session_keeps_the_preset_the_channels_and_how_they_were_assigned() {
+        let dir = TempDir::new("presets-session");
+        let mut shell = memory_capture(&dir);
+        let id = add_parallel(&mut shell);
+        preset(&mut shell, id, "memory");
+        assign(&mut shell, id, "rd", Some(p(16)));
+        assign(&mut shell, id, "a7", Some(p(18)));
+        let before = setup_of(&shell, id);
+        let path = dir.path().join("memory.lasession");
+        done(&mut shell, Command::SaveSessionAs(path.clone()));
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while shell.state().operation.is_some() {
+            shell.poll(Instant::now());
+            assert!(Instant::now() < deadline, "the save did not end");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mut reopened = Shell::new(la_host::ShellConfig::for_tests(dir.path()));
+        done(&mut reopened, Command::OpenSession(path));
+        while reopened.state().operation.is_some() || reopened.state().capture.is_none() {
+            reopened.poll(Instant::now());
+            assert!(Instant::now() < deadline, "the load did not end");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let instances = &reopened.state().decoders.instances;
+        assert_eq!(instances.len(), 1);
+        let after = &instances[0].setup;
+        assert_eq!(after.options, before.options);
+        assert_eq!(after.channels, before.channels);
+        assert_eq!(
+            after.filled_roles().collect::<Vec<_>>(),
+            before.filled_roles().collect::<Vec<_>>()
+        );
+        assert!(after.is_filled("a0") && !after.is_filled("a7") && !after.is_filled("rd"));
+    }
+}

@@ -310,3 +310,211 @@ fn a_thousand_dense_cycles_keep_every_annotation() {
     assert_eq!(arrows(&decoded).len(), 1000);
     assert_eq!(decoded.refused, 0);
 }
+
+// ---- user story 2: memory and processor buses (T019) --------------------------------------------
+
+mod memory {
+    use super::common::parallel::{
+        ADDRESS, ADDRESS_KNOWN, Bus, CS, CS_LINE, DATA_KNOWN, EIGHT, Fields, IO_M, IO_M_LINE, IORD,
+        IOWR, RD, WR, decode_all, memory_bus, memory_setup, setup,
+    };
+    use la_decoders::ChannelRef;
+
+    fn rd_wr() -> la_decoders::setup::Setup {
+        memory_setup(
+            &[("rd", RD), ("wr", WR)],
+            &[("rd_level", "low"), ("wr_level", "low")],
+        )
+    }
+
+    fn cycle(direction: u8, space: u8, strobe: u8, address: u32, data: u32) -> Fields {
+        Fields {
+            direction,
+            space,
+            strobe,
+            flags: ADDRESS_KNOWN | DATA_KNOWN,
+            address,
+            address_width: 8,
+            data,
+            data_width: 8,
+            assigned: 0,
+            levels: 0,
+        }
+    }
+
+    #[test]
+    fn reads_and_writes_on_rd_and_wr_have_their_address_and_data() {
+        let mut bus = memory_bus();
+        let w = bus.memory(WR, 0x12, 0xA5);
+        let r = bus.memory(RD, 0x13, 0x5A);
+        let decoded = decode_all(&bus, &rd_wr());
+        assert_eq!(
+            decoded.fields(),
+            vec![cycle(0, 0, 2, 0x12, 0xA5), cycle(1, 0, 1, 0x13, 0x5A)]
+        );
+        assert_eq!(
+            decoded.spans(),
+            vec![(w.start, w.end + 1), (r.start, r.end + 1)]
+        );
+        assert_eq!(
+            decoded.lane,
+            vec![
+                super::block(w, Some(false), "0x12 0xA5", "0x12 0xA5", "0xA5"),
+                super::block(r, Some(true), "0x13 0x5A", "0x13 0x5A", "0x5A"),
+            ]
+        );
+        // The arrows are on the strobe that sampled, at its rising end.
+        assert_eq!(
+            decoded.overlays[&WR]
+                .iter()
+                .map(|a| a.kind)
+                .collect::<Vec<_>>(),
+            vec![la_decoders::model::Kind::Edge {
+                at: w.end,
+                rising: true
+            }]
+        );
+    }
+
+    #[test]
+    fn io_strobes_and_io_m_give_the_space() {
+        let mut bus = memory_bus();
+        bus.memory(IORD, 0x01, 0x11);
+        bus.memory(IOWR, 0x02, 0x22);
+        // IO/M high: I/O; low: memory.
+        bus.set(IO_M_LINE, true);
+        bus.memory(RD, 0x03, 0x33);
+        bus.set(IO_M_LINE, false);
+        bus.memory(WR, 0x04, 0x44);
+        let setup = memory_setup(
+            &[
+                ("rd", RD),
+                ("wr", WR),
+                ("iord", IORD),
+                ("iowr", IOWR),
+                ("io_m", IO_M_LINE),
+            ],
+            &[
+                ("rd_level", "low"),
+                ("wr_level", "low"),
+                ("iord_level", "low"),
+                ("iowr_level", "low"),
+                ("io_m_io", "high"),
+            ],
+        );
+        let decoded = decode_all(&bus, &setup);
+        let with_io_m = |mut f: Fields, high: bool| {
+            f.assigned = IO_M;
+            f.levels = if high { IO_M } else { 0 };
+            f
+        };
+        assert_eq!(
+            decoded.fields(),
+            vec![
+                with_io_m(cycle(1, 1, 3, 0x01, 0x11), false),
+                with_io_m(cycle(0, 1, 4, 0x02, 0x22), false),
+                with_io_m(cycle(1, 1, 1, 0x03, 0x33), true),
+                with_io_m(cycle(0, 0, 2, 0x04, 0x44), false),
+            ]
+        );
+        // The space is shown before the address.
+        assert!(matches!(
+            &decoded.lane[0].text,
+            la_decoders::model::Text::Message { args, .. } if args[0] == "IO 0x01 0x11"
+        ));
+        // With `io_m_io` low the same levels mean the other space.
+        let mut low = setup.clone();
+        low.options.insert(
+            "io_m_io".into(),
+            la_decoders::setup::Value::Choice("low".into()),
+        );
+        let spaces: Vec<u8> = decode_all(&bus, &low)
+            .fields()
+            .iter()
+            .map(|f| f.space)
+            .collect();
+        assert_eq!(spaces, vec![1, 1, 0, 1]);
+    }
+
+    #[test]
+    fn cs_counts_at_the_sampling_edge_only() {
+        let mut bus = memory_bus();
+        // CS inactive (high) all along: no cycle.
+        bus.memory(WR, 0x10, 0x01);
+        // CS active only from the middle of the pulse: active at the edge, a cycle.
+        bus.data(0x11, &ADDRESS).data(0x02, &EIGHT).hold(3);
+        bus.set(WR, false).hold(3);
+        bus.set(CS_LINE, false).hold(3);
+        bus.set(WR, true).hold(3);
+        // CS active, then inactive before the end: no cycle.
+        bus.data(0x12, &ADDRESS).data(0x03, &EIGHT).hold(3);
+        bus.set(WR, false).hold(3);
+        bus.set(CS_LINE, true).hold(3);
+        bus.set(WR, true).hold(3);
+        let setup = memory_setup(
+            &[("wr", WR), ("cs", CS_LINE)],
+            &[("wr_level", "low"), ("cs_level", "low")],
+        );
+        let fields = decode_all(&bus, &setup).fields();
+        assert_eq!(fields.len(), 1);
+        assert_eq!((fields[0].address, fields[0].data), (0x11, 0x02));
+        assert_eq!((fields[0].assigned, fields[0].levels), (CS, 0));
+    }
+
+    #[test]
+    fn every_width_from_1_to_32_bits() {
+        for width in 1..=32_u8 {
+            // Data: lines on channels 0 .. width - 1 (the 32nd shares channel 30), the strobe on 31.
+            let lines: Vec<u8> = (0..width).map(|l| l.min(30)).collect();
+            let value: u32 = 0xDEAD_BEEF & (u32::MAX >> (32 - u32::from(width)));
+            let mut bus = Bus::new();
+            bus.set(31, true).hold(2);
+            bus.data(value, &lines[..width.min(31) as usize]).hold(2);
+            bus.strobe(31, true, 4);
+            bus.hold(2);
+            let mut data = setup(&lines, &[("rd", 31)], &[("rd_level", "low")]);
+            data.options.insert(
+                "rd_edge".into(),
+                la_decoders::setup::Value::Choice("end".into()),
+            );
+            let fields = decode_all(&bus, &data).fields();
+            assert_eq!(fields.len(), 1, "data width {width}");
+            let expected = if width == 32 {
+                // Bit 31 reads channel 30, as bit 30 does.
+                (value & 0x7FFF_FFFF) | ((value >> 30 & 1) << 31)
+            } else {
+                value
+            };
+            assert_eq!(fields[0].data_width, width);
+            assert_eq!(fields[0].data, expected, "data width {width}");
+            // Address: the same lines on `a`, the data on the constant 0.
+            let mut address = setup(&[], &[("rd", 31)], &[("rd_level", "low")]);
+            address
+                .channels
+                .insert("d0".into(), ChannelRef::Constant(false));
+            for (line, channel) in lines.iter().enumerate() {
+                address
+                    .channels
+                    .insert(format!("a{line}"), ChannelRef::Physical(*channel));
+            }
+            let fields = decode_all(&bus, &address).fields();
+            assert_eq!(fields[0].address_width, width, "address width {width}");
+            assert_eq!(fields[0].address, expected, "address width {width}");
+            assert_eq!(fields[0].flags & ADDRESS_KNOWN, ADDRESS_KNOWN);
+            assert_eq!((fields[0].data, fields[0].data_width), (0, 1));
+        }
+    }
+
+    #[test]
+    fn a_missing_middle_line_on_the_constant_0_reads_as_0() {
+        let mut bus = memory_bus();
+        bus.memory(RD, 0x00, 0xFF);
+        let mut setup = rd_wr();
+        setup
+            .channels
+            .insert("d3".into(), ChannelRef::Constant(false));
+        let fields = decode_all(&bus, &setup).fields();
+        assert_eq!(fields[0].data, 0xF7);
+        assert_eq!(fields[0].data_width, 8);
+    }
+}

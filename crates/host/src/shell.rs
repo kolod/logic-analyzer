@@ -1066,14 +1066,27 @@ impl Shell {
                 changed(Changes::SETTINGS)
             }
             Command::AddDecoder { decoder } => self.add_decoder(state, &decoder),
-            Command::ConfigureDecoder { id, setup } => self.configure_decoder(state, id, setup),
+            Command::ConfigureDecoder { id, mut setup } => {
+                // A role stays filled by a preset or a name (029) only if it was and keeps its channel.
+                if let Some(current) = state.decoders.instance(id) {
+                    let old = &current.setup;
+                    setup.filled.retain(|role| {
+                        old.is_filled(role) && old.channels.get(role) == setup.channels.get(role)
+                    });
+                }
+                self.configure_decoder(state, id, setup)
+            }
             Command::SetDecoderChannel { id, role, channel } => {
-                self.edit_decoder(state, id, |setup| match channel {
-                    Some(channel) => {
-                        setup.channels.insert(role, channel);
-                    }
-                    None => {
-                        setup.channels.remove(&role);
+                self.edit_decoder(state, id, |setup| {
+                    // Assigned or cleared by hand (029).
+                    setup.filled.remove(&role);
+                    match channel {
+                        Some(channel) => {
+                            setup.channels.insert(role, channel);
+                        }
+                        None => {
+                            setup.channels.remove(&role);
+                        }
                     }
                 })
             }

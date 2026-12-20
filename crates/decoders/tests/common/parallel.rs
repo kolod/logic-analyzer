@@ -77,6 +77,27 @@ impl Bus {
         self
     }
 
+    /// A pulse of `width` samples on `channel`, active low or high, the other lines held as they are.
+    pub fn strobe(&mut self, channel: u8, active_low: bool, width: u64) -> Pulse {
+        self.set(channel, !active_low);
+        let start = self.pos();
+        self.hold(width);
+        self.set(channel, active_low);
+        Pulse {
+            start,
+            end: self.pos(),
+        }
+    }
+
+    /// A memory cycle: the address and the data set, 3 samples, the strobe on `channel` (active low) for
+    /// 6 samples, then 3 samples with the lines held.
+    pub fn memory(&mut self, strobe: u8, address: u32, data: u32) -> Pulse {
+        self.data(address, &ADDRESS).data(data, &EIGHT).hold(3);
+        let pulse = self.strobe(strobe, true, 6);
+        self.hold(3);
+        pulse
+    }
+
     /// A pulse of E (active high) of `width` samples, the lines held as they are.
     pub fn e_pulse(&mut self, width: u64) -> Pulse {
         self.set(E, true);
@@ -107,6 +128,19 @@ impl Bus {
 pub const EIGHT: [u8; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 /// The four data lines of a display in 4-bit mode: D4 .. D7 on channels 4 .. 7.
 pub const FOUR: [u8; 4] = [4, 5, 6, 7];
+
+/// The memory wiring: D0 .. D7 on 0 .. 7, A0 .. A7 on 8 .. 15, then the strobes and controls.
+pub const ADDRESS: [u8; 8] = [8, 9, 10, 11, 12, 13, 14, 15];
+pub const RD: u8 = 16;
+pub const WR: u8 = 17;
+pub const CS_LINE: u8 = 18;
+pub const IO_M_LINE: u8 = 19;
+pub const IORD: u8 = 20;
+pub const IOWR: u8 = 21;
+/// The lines of the memory wiring that are active low, high when idle.
+pub const IDLE_HIGH: [u8; 5] = [RD, WR, CS_LINE, IORD, IOWR];
+/// The channels of a capture with every line of the wiring of a test (bit `c` of a word).
+pub const ALL: u8 = 32;
 
 /// The fields of an item, read by the contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,9 +267,50 @@ impl Decoded {
     }
 }
 
+/// A memory bus at rest: the active-low lines high.
+pub fn memory_bus() -> Bus {
+    let mut bus = Bus::new();
+    for line in IDLE_HIGH {
+        bus.set(line, true);
+    }
+    bus.hold(2);
+    bus
+}
+
+/// The memory wiring with `roles` and the preset memory's levels.
+pub fn memory_setup(roles: &[(&str, u8)], options: &[(&str, &str)]) -> Setup {
+    let mut setup = setup(&EIGHT, roles, options);
+    for (line, channel) in ADDRESS.iter().enumerate() {
+        setup
+            .channels
+            .insert(format!("a{line}"), ChannelRef::Physical(*channel));
+    }
+    setup
+}
+
 /// Decodes a closed capture made of `parts` with `setup`, in chunks of `limits`.
 pub fn decode_parts(parts: &[Part], setup: &Setup, limits: &ChunkLimits) -> Decoded {
-    let mut capture = capture_from_parts(CHANNELS, RATE, parts);
+    decode_capture(CHANNELS, parts, setup, limits)
+}
+
+/// Decodes the samples of `bus` with `setup`, on a capture of all 32 channels.
+pub fn decode_all(bus: &Bus, setup: &Setup) -> Decoded {
+    decode_capture(
+        ALL,
+        &[Part::Samples(bus.words())],
+        setup,
+        &ChunkLimits::default(),
+    )
+}
+
+/// Decodes a closed capture of `channels` channels made of `parts`.
+pub fn decode_capture(
+    channels: u8,
+    parts: &[Part],
+    setup: &Setup,
+    limits: &ChunkLimits,
+) -> Decoded {
+    let mut capture = capture_from_parts(channels, RATE, parts);
     capture.close().unwrap();
     let mut pass = Pass::new(
         &DESCRIPTOR,

@@ -1241,7 +1241,10 @@ impl crate::shell::Shell {
             .collect();
         let executed = self.edit_decoder(state, id, |setup| {
             for line in 0..role_bus.max {
-                setup.channels.remove(&role_bus.line_role(line));
+                let role = role_bus.line_role(line);
+                setup.channels.remove(&role);
+                // Assigned by hand now (029).
+                setup.filled.remove(&role);
             }
             for (role, channel) in lines {
                 setup.channels.insert(role, channel);

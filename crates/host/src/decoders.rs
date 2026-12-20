@@ -1868,6 +1868,8 @@ impl Shell {
         };
         let executed = self.edit_decoder(state, instance, |setup| {
             setup.channels.insert(role.clone(), channel);
+            // Assigned by hand now (029).
+            setup.filled.remove(&role);
         })?;
         let taken = state
             .decoders

@@ -339,7 +339,10 @@ impl Shell {
         }
         self.edit_decoder(state, id, |setup| {
             for line in 1..bus.max {
-                setup.channels.remove(&bus.line_role(line));
+                let role = bus.line_role(line);
+                setup.channels.remove(&role);
+                // Assigned by hand now (029).
+                setup.filled.remove(&role);
             }
             for (line, channel) in (0..bus.max).zip(lines).skip(1) {
                 setup.channels.insert(bus.line_role(line), channel);
