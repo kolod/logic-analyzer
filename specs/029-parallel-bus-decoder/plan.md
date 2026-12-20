@@ -44,7 +44,7 @@ The technical approach (details in [research.md](research.md)):
 - unit tests of `normalise` and of the matching;
 - host tests of the presets and of `filled` through every way of assigning a role;
 - `DECO` 4 round trips, version 3 output, hostile payloads;
-- decoder tests over hand-made captures for each rule (CS, ALE, no strobe, gaps, not-known lines, unstable, overlap);
+- decoder tests over recorded signals built by an independent bus model (as for UART in 020), for each rule (CS, ALE, no strobe, gaps, not-known lines, unstable, overlap);
 - round trips of the generator for every preset, the backpack through I2C and the expander;
 - the item layout against its contract;
 - `descriptors.rs` checks the 2.1 rules for every built-in decoder; `version_guard` the descriptor of `parallel`;
@@ -92,7 +92,7 @@ with a 16-line data and 16-line address bus; a cycle costs O(lines × log N).
 - [x] **IX. Decoding**:
   - stackable: `parallel` items under a contract;
   - annotations in the lane and on the strobe channel;
-  - tests with hand-made captures, errors included.
+  - tests with recorded signals from an independent bus model, malformed and truncated input included.
 - [x] **X. Export**: `parallel` annotations are exported like any others.
 - [x] **XI. Virtual device**: a generator for every preset; the backpack is generated through I2C and the expander;
   round trips for each; errors can be planted.

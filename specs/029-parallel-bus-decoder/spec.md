@@ -267,9 +267,11 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
 **Lines found by their names**
 
 - **FR-006**: Each role MUST declare the channel names it recognises, compared with their case ignored: `D0` … `D31`,
-  `DB0` …, `AD0` … for the data; `A0` … `A31` for the address; `RD`, `OE`, `MRDC`, `IORC`, `WR`, `WE`, `MWTC`, `IOWC`,
-  `E`, `EN`, `RW`, `R/W`, `PSEN`, `ALE`, `CS`, `CE`, `IO/M`, `RS`, `DC`, `READY`, `XACK`, with or without a leading
-  `/`, `#`, `n` or a trailing `#` or `_n` for an active-low line.
+  `DB0` …, `AD0` … for the data; `A0` … `A31` for the address; for the other roles the names of the table in
+  `contracts/parallel-decoder.md` (`RD`, `OE`, `MRDC`, `MEMR`, `WR`, `WE`, `MWTC`, `MEMW`, `IORD`, `IORC`, `IOR`,
+  `IOWR`, `IOWC`, `IOW`, `E`, `EN`, `RW`, `R/W`, `PSEN`, `ALE`, `CS`, `CE`, `IO/M`, `RS`, `DC`, `D/C`, `READY`, `RDY`,
+  `XACK`). A name marks an active-low line with a leading `/`, `#`, `~`, or `n` before a capital letter, or a
+  trailing `#`, `_n`, `_N` or `'`; the mark is not part of the name compared.
 - **FR-007**: When Parallel is added, and when a preset is chosen, every empty role whose name matches exactly one
   channel MUST be assigned that channel, physical or virtual, and the picker MUST mark it as found by its name. A bus
   role MUST be filled from a bus of 028 or from channels named by the rule of names, bit 0 first. A role that matches
@@ -293,8 +295,9 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
 - **FR-011**: With the address multiplexed (ALE assigned), the low bits of the address MUST be the data lines at the
   end of ALE's active pulse, and the address bus MUST give the bits above them. A cycle with no ALE since the last
   cycle MUST have its address not known.
-- **FR-012**: With no strobe assigned, each change of any assigned line MUST make one cycle with the values after it;
-  changes closer together than the settle time (an option in samples, default 0) MUST make one cycle.
+- **FR-012**: With no strobe assigned, each change of any assigned line MUST make one cycle with the values after it.
+  With a settle time (an option in samples, default 0), a cycle MUST be made only once the lines have not changed for
+  more than the settle time, with the values then; so changes closer together than it make one cycle.
 - **FR-013**: A value whose line is not known at the sampling edge, or falls in a gap, MUST be not known, and no cycle
   MUST be made over a gap of the strobe.
 
