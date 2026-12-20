@@ -867,3 +867,196 @@ mod virtual_lines {
         assert_eq!(lane(&through.results), expected);
     }
 }
+
+// ---- user story 4: the address multiplexed on the data (T025) -----------------------------------
+
+mod multiplexed {
+    use super::common::parallel::{
+        ADDRESS, ADDRESS_KNOWN, Bus, DATA_KNOWN, EIGHT, ERROR, Pulse, RD, TRUNCATED, WR,
+        decode_all, setup,
+    };
+    use la_decoders::ChannelRef;
+    use la_decoders::model::{Annotation, Kind, Shape, Text};
+
+    const ALE: u8 = 22;
+    const PSEN: u8 = 23;
+
+    /// An i8051 at rest: /RD, /WR and /PSEN high, ALE low.
+    fn bus() -> Bus {
+        let mut bus = Bus::new();
+        for line in [RD, WR, PSEN] {
+            bus.set(line, true);
+        }
+        bus.hold(2);
+        bus
+    }
+
+    /// ALE high for 3 samples with the low address on AD and the high one on A, then 2 samples.
+    fn ale(bus: &mut Bus, address: u16) {
+        bus.data(u32::from(address & 0xFF), &EIGHT)
+            .data(u32::from(address >> 8), &ADDRESS)
+            .hold(2);
+        bus.strobe(ALE, false, 3);
+        bus.hold(2);
+    }
+
+    /// The data on AD, 2 samples, the strobe low for 4, 2 more.
+    fn access(bus: &mut Bus, strobe: u8, data: u8) -> Pulse {
+        bus.data(u32::from(data), &EIGHT).hold(2);
+        let pulse = bus.strobe(strobe, true, 4);
+        bus.hold(2);
+        pulse
+    }
+
+    fn i8051() -> la_decoders::setup::Setup {
+        let mut s = setup(
+            &EIGHT,
+            &[("ale", ALE), ("psen", PSEN), ("rd", RD), ("wr", WR)],
+            &[
+                ("rd_level", "low"),
+                ("wr_level", "low"),
+                ("psen_level", "low"),
+                ("ale_level", "high"),
+            ],
+        );
+        for (line, channel) in ADDRESS.iter().enumerate() {
+            s.channels
+                .insert(format!("a{line}"), ChannelRef::Physical(*channel));
+        }
+        s
+    }
+
+    fn row_1(lane: &[Annotation]) -> Vec<(u64, String)> {
+        lane.iter()
+            .filter(|a| a.style.shape == Shape::Whole)
+            .map(|a| {
+                let Kind::Range { start, .. } = a.kind else {
+                    panic!()
+                };
+                let Text::Message { key, args } = &a.text else {
+                    panic!()
+                };
+                (start, format!("{key} {}", args.join(" ")))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_code_fetch_and_data_accesses_have_the_latched_address() {
+        let mut b = bus();
+        ale(&mut b, 0x1234);
+        access(&mut b, PSEN, 0x75);
+        ale(&mut b, 0x00A0);
+        access(&mut b, RD, 0x5A);
+        ale(&mut b, 0x00A1);
+        let w = access(&mut b, WR, 0xC3);
+        let decoded = decode_all(&b, &i8051());
+        let got: Vec<(u8, u8, u8, u32, u8, u32)> = decoded
+            .fields()
+            .iter()
+            .map(|f| {
+                (
+                    f.direction,
+                    f.space,
+                    f.strobe,
+                    f.address,
+                    f.address_width,
+                    f.data,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (1, 2, 6, 0x1234, 16, 0x75),
+                (1, 0, 1, 0x00A0, 16, 0x5A),
+                (0, 0, 2, 0x00A1, 16, 0xC3),
+            ]
+        );
+        for f in decoded.fields() {
+            assert_eq!(f.flags, ADDRESS_KNOWN | DATA_KNOWN);
+        }
+        // The text: `PRG` before the address of a code fetch.
+        let texts: Vec<String> = decoded
+            .lane
+            .iter()
+            .filter(|a| a.style.shape == Shape::Part)
+            .map(|a| match &a.text {
+                Text::Message { args, .. } => args[0].clone(),
+                Text::Literal(t) => t.clone(),
+            })
+            .collect();
+        assert_eq!(texts, ["PRG 0x1234 0x75", "0x00A0 0x5A", "0x00A1 0xC3"]);
+        assert_eq!(decoded.spans()[2], (w.start, w.end + 1));
+        assert!(row_1(&decoded.lane).is_empty());
+    }
+
+    #[test]
+    fn a_strobe_with_no_ale_since_the_last_cycle_has_no_address() {
+        let mut b = bus();
+        ale(&mut b, 0x0102);
+        access(&mut b, RD, 0x11);
+        access(&mut b, RD, 0x22);
+        let fields = decode_all(&b, &i8051()).fields();
+        assert_eq!(fields[0].address, 0x0102);
+        assert_eq!(fields[1].flags & ADDRESS_KNOWN, 0);
+        assert_eq!((fields[1].address, fields[1].address_width), (0, 0));
+        assert_eq!(fields[1].data, 0x22);
+    }
+
+    #[test]
+    fn the_second_of_two_ale_pulses_counts() {
+        let mut b = bus();
+        ale(&mut b, 0x0101);
+        ale(&mut b, 0x0202);
+        access(&mut b, RD, 0x33);
+        assert_eq!(decode_all(&b, &i8051()).fields()[0].address, 0x0202);
+    }
+
+    #[test]
+    fn an_address_over_32_bits_keeps_its_low_32_and_says_so() {
+        // 32 data lines and 8 address lines: 40 bits. The data lines take channels 0 .. 21 then 24 .. 31
+        // twice over; the address lines 8 .. 15 again, so their levels are those of the data.
+        let data: Vec<u8> = (0..32_u8).map(|l| l % 8).collect();
+        let mut s = setup(
+            &data,
+            &[("ale", ALE), ("rd", RD)],
+            &[("rd_level", "low"), ("ale_level", "high")],
+        );
+        for (line, channel) in ADDRESS.iter().enumerate() {
+            s.channels
+                .insert(format!("a{line}"), ChannelRef::Physical(*channel));
+        }
+        let mut b = bus();
+        ale(&mut b, 0xFF81);
+        access(&mut b, RD, 0x00);
+        let f = decode_all(&b, &s).fields()[0];
+        // Latched: 0x81 four times; above it A = 0xFF, shifted out but for nothing.
+        assert_eq!(f.address, 0x8181_8181);
+        assert_eq!(f.address_width, 32);
+        assert_eq!(
+            f.flags & (ADDRESS_KNOWN | TRUNCATED),
+            ADDRESS_KNOWN | TRUNCATED
+        );
+    }
+
+    #[test]
+    fn a_line_changing_on_the_end_of_ale_is_not_stable() {
+        let mut b = bus();
+        b.data(0x10, &EIGHT).hold(2);
+        b.set(ALE, true).hold(3);
+        // ALE falls in the same sample as AD3 changes.
+        b.set(ALE, false).data(0x18, &EIGHT);
+        let edge = b.pos();
+        b.hold(2);
+        access(&mut b, RD, 0x44);
+        let decoded = decode_all(&b, &i8051());
+        let f = decoded.fields()[0];
+        assert_eq!(f.address & 0xFF, 0x10);
+        assert_eq!(f.flags & ERROR, ERROR);
+        assert_eq!(
+            row_1(&decoded.lane),
+            vec![(edge, "ann-parallel-unstable D3".to_owned())]
+        );
+    }
+}

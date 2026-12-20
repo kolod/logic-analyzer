@@ -39,6 +39,7 @@ const PROGRAM: u8 = 2;
 const ADDRESS_KNOWN: u8 = 1;
 const DATA_KNOWN: u8 = 2;
 const ERROR: u8 = 4;
+const TRUNCATED: u8 = 8;
 
 /// The colour of an error in row 1.
 const ERROR_COLOUR: u8 = 0;
@@ -78,6 +79,26 @@ pub(super) struct Parallel {
     pub(super) cs_active_high: bool,
     /// Strobes of both directions are active now; the overlap has been reported.
     pub(super) overlap: bool,
+    /// ALE, when it has a channel.
+    pub(super) ale: Option<Ale>,
+}
+
+/// The address latch enable (research R7).
+pub(super) struct Ale {
+    /// The active level is high.
+    pub(super) active_high: bool,
+    /// Where the pulse in progress began.
+    pub(super) pulse: Option<u64>,
+    /// The address the last pulse latched, until a cycle spends it.
+    pub(super) latch: Option<Latch>,
+}
+
+/// The low address an ALE pulse latched from the data lines.
+pub(super) struct Latch {
+    /// `None` when a line was not known.
+    value: Option<u32>,
+    /// A line changed in the same sample as the end of the pulse.
+    unstable: bool,
 }
 
 /// Where a cycle is and what sampled it.
@@ -128,6 +149,53 @@ impl Parallel {
             Some(sampled) => self.cycle(&sampled, reader, sink),
             None => Ok(()),
         }
+    }
+
+    /// Follows the ALE pulse; its end latches the data lines as the low address (FR-011, research R7).
+    fn on_ale(
+        &mut self,
+        position: u64,
+        rising: bool,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let Some(ale) = &mut self.ale else {
+            return Ok(());
+        };
+        if position == 0
+            || reader.level("ale", position.saturating_sub(1)) == Level::Missing
+            || reader.level("ale", position) == Level::Missing
+        {
+            ale.pulse = None;
+            ale.latch = None;
+            return Ok(());
+        }
+        if rising == ale.active_high {
+            // A new address phase: the address latched before it is gone.
+            ale.pulse = Some(position);
+            ale.latch = None;
+            return Ok(());
+        }
+        let Some(start) = ale.pulse.take() else {
+            return Ok(());
+        };
+        if !reader.gaps_in(start, position.saturating_add(1)).is_empty() {
+            return Ok(());
+        }
+        let width = reader.bus_len("d").min(32);
+        let unstable = unstable_lines(reader, &[("d", "D", width)], position);
+        ale.latch = Some(Latch {
+            value: bus_value(reader, "d", width, position.saturating_sub(1)),
+            unstable: !unstable.is_empty(),
+        });
+        if !unstable.is_empty() {
+            sink.annotate(error_mark(
+                position,
+                "ann-parallel-unstable",
+                vec![unstable.join(", ")],
+            ))?;
+        }
+        Ok(())
     }
 
     /// Follows the pulse of strobe `index` at its edge; at the end of a complete pulse, what to sample.
@@ -216,7 +284,7 @@ impl Parallel {
 
     /// Makes the cycle of a complete pulse, unless CS is assigned and not active.
     fn cycle(
-        &self,
+        &mut self,
         sampled: &Sampled,
         reader: &SignalReader,
         sink: &mut Sink,
@@ -226,6 +294,8 @@ impl Parallel {
         };
         let at = sampled.at;
         let level = |role: &str| high(reader.level(role, at));
+        // With ALE the latch is spent by the cycle, made or not.
+        let latch = self.ale.as_mut().map(|ale| ale.latch.take());
         if level("cs").is_some_and(|cs| cs != self.cs_active_high) {
             return Ok(());
         }
@@ -250,24 +320,43 @@ impl Parallel {
         let data_width = reader.bus_len("d").min(32);
         let data = bus_value(reader, "d", data_width, at);
         let address_lines = reader.bus_len("a").min(32);
-        let address = if address_lines > 0 {
-            bus_value(reader, "a", address_lines, at)
-        } else {
-            None
-        };
-        let address_width = if address.is_some() { address_lines } else { 0 };
-        // The lines that change in the same sample as the sampling edge (FR-014).
-        let mut unstable = Vec::new();
-        for (prefix, name, lines) in [("d", "D", data_width), ("a", "A", address_lines)] {
-            for line in 0..lines {
-                let before = high(reader.line_level(prefix, line, sampled.edge.saturating_sub(1)));
-                let after = high(reader.line_level(prefix, line, sampled.edge));
-                if before.is_some() && after.is_some() && before != after {
-                    unstable.push(format!("{name}{line}"));
-                }
+        let high_part = || {
+            if address_lines > 0 {
+                bus_value(reader, "a", address_lines, at)
+            } else {
+                Some(0)
             }
-        }
-        let error = sampled.overlapped || !unstable.is_empty();
+        };
+        // The width the address has, or would have, and whether it is cut to 32 bits.
+        let (lines, truncated, address, latch_unstable) = match &latch {
+            None => (
+                address_lines,
+                false,
+                if address_lines > 0 { high_part() } else { None },
+                false,
+            ),
+            Some(latch) => {
+                let full = u16::from(data_width).saturating_add(u16::from(address_lines));
+                let value = latch.as_ref().and_then(|l| l.value).and_then(|low| {
+                    let high = high_part()?;
+                    Some(low | high.checked_shl(u32::from(data_width)).unwrap_or(0))
+                });
+                (
+                    u8::try_from(full.min(32)).unwrap_or(32),
+                    full > 32,
+                    value,
+                    latch.as_ref().is_some_and(|l| l.unstable),
+                )
+            }
+        };
+        let address_width = if address.is_some() { lines } else { 0 };
+        // The lines that change in the same sample as the sampling edge (FR-014).
+        let unstable = unstable_lines(
+            reader,
+            &[("d", "D", data_width), ("a", "A", address_lines)],
+            sampled.edge,
+        );
+        let error = sampled.overlapped || !unstable.is_empty() || latch_unstable;
         let mut assigned = 0_u8;
         let mut levels = 0_u8;
         for (role, bit) in CONTROLS {
@@ -281,6 +370,9 @@ impl Parallel {
         let mut flags = 0_u8;
         if address.is_some() {
             flags |= ADDRESS_KNOWN;
+            if truncated {
+                flags |= TRUNCATED;
+            }
         }
         if data.is_some() {
             flags |= DATA_KNOWN;
@@ -318,7 +410,7 @@ impl Parallel {
                 PROGRAM => Some("PRG"),
                 _ => None,
             },
-            address: (address_lines > 0).then(|| hex(address, address_lines)),
+            address: (lines > 0).then(|| hex(address, lines)),
             data: hex(data, data_width),
             controls: &controls,
         };
@@ -358,6 +450,21 @@ impl Parallel {
     }
 }
 
+/// The lines of the buses `(prefix, name, lines)` that change in the same sample as `edge`, as `D3`.
+fn unstable_lines(reader: &SignalReader, buses: &[(&str, &str, u8)], edge: u64) -> Vec<String> {
+    let mut unstable = Vec::new();
+    for (prefix, name, lines) in buses {
+        for line in 0..*lines {
+            let before = high(reader.line_level(prefix, line, edge.saturating_sub(1)));
+            let after = high(reader.line_level(prefix, line, edge));
+            if before.is_some() && after.is_some() && before != after {
+                unstable.push(format!("{name}{line}"));
+            }
+        }
+    }
+    unstable
+}
+
 /// An error in row 1 at the sample `at`.
 fn error_mark(at: u64, key: &'static str, args: Vec<String>) -> Annotation {
     Annotation {
@@ -382,8 +489,15 @@ impl Run for Parallel {
         reader: &SignalReader,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
-        let roles: Vec<&'static str> = self.strobes.iter().map(|s| s.role).collect();
+        let mut roles: Vec<&'static str> = self.strobes.iter().map(|s| s.role).collect();
+        if self.ale.is_some() {
+            roles.push("ale");
+        }
         for edge in reader.edges_of(&roles, chunk.start, chunk.end) {
+            if edge.role == "ale" {
+                self.on_ale(edge.position, edge.rising, reader, sink)?;
+                continue;
+            }
             let Some(index) = self.strobes.iter().position(|s| s.role == edge.role) else {
                 continue;
             };
@@ -393,7 +507,8 @@ impl Run for Parallel {
     }
 
     fn final_through(&self) -> Option<u64> {
-        self.strobes.iter().filter_map(|s| s.pulse).min()
+        let ale = self.ale.as_ref().and_then(|a| a.pulse);
+        self.strobes.iter().filter_map(|s| s.pulse).chain(ale).min()
     }
 
     fn finish(
@@ -405,6 +520,9 @@ impl Run for Parallel {
         // A pulse the capture ends inside makes no cycle.
         for strobe in &mut self.strobes {
             strobe.pulse = None;
+        }
+        if let Some(ale) = &mut self.ale {
+            ale.pulse = None;
         }
         Ok(())
     }

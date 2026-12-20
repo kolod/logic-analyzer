@@ -425,3 +425,54 @@ mod by_hand {
         assert!(after.is_filled("a0") && !after.is_filled("a7") && !after.is_filled("rd"));
     }
 }
+
+/// T025: the preset `i8051` takes the low address and the data from `AD0` .. `AD7` and the high address from
+/// `A8` .. `A15`, line 0 of `a` being `A8`.
+#[test]
+fn the_preset_i8051_fills_the_multiplexed_bus() {
+    let dir = TempDir::new("presets-i8051");
+    let mut shell = finished_shell(&dir, 0xF_FFFF, 10_000, 3);
+    let mut names: Vec<String> = (0..8).map(|line| format!("AD{line}")).collect();
+    names.extend((8..16).map(|line| format!("A{line}")));
+    names.extend(["ALE", "/PSEN", "/RD", "/WR"].map(String::from));
+    for (channel, name) in (0_u8..).zip(&names) {
+        done(
+            &mut shell,
+            Command::RenameChannel {
+                channel,
+                name: name.clone(),
+            },
+        );
+    }
+    let id = add_parallel(&mut shell);
+    done(
+        &mut shell,
+        Command::SetDecoderOption {
+            id,
+            option: "preset".into(),
+            value: Value::Choice("i8051".into()),
+        },
+    );
+    let setup = setup_of(&shell, id);
+    let mut expected: BTreeMap<String, ChannelRef> =
+        (0..8).map(|line| (format!("d{line}"), p(line))).collect();
+    expected.extend((0..8).map(|line| (format!("a{line}"), p(line + 8))));
+    for (role, channel) in [("ale", 16), ("psen", 17), ("rd", 18), ("wr", 19)] {
+        expected.insert(role.into(), p(channel));
+    }
+    assert_eq!(setup.channels, expected);
+    assert_eq!(setup.filled_roles().count(), 20);
+    for (option, value) in [
+        ("preset", "i8051"),
+        ("rd_level", "low"),
+        ("wr_level", "low"),
+        ("psen_level", "low"),
+        ("ale_level", "high"),
+    ] {
+        assert_eq!(
+            setup.options.get(option),
+            Some(&Value::Choice(value.into())),
+            "{option}"
+        );
+    }
+}

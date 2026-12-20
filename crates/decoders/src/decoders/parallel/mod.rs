@@ -316,5 +316,16 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
         io_m_io_high: choice("io_m_io")? == "high",
         cs_active_high: choice("cs_level")? == "high",
         overlap: false,
+        ale: setup
+            .channels
+            .contains_key("ale")
+            .then(|| -> Result<cycle::Ale, Error> {
+                Ok(cycle::Ale {
+                    active_high: choice("ale_level")? == "high",
+                    pulse: None,
+                    latch: None,
+                })
+            })
+            .transpose()?,
     }))
 }

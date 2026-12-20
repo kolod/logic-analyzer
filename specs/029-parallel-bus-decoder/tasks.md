@@ -214,7 +214,7 @@ without losing the roles chosen by hand.
 
 **Independent Test**: an i8051 capture of code fetches and data reads and writes.
 
-- [ ] T025 [P] [US4] Add to `crates/decoders/tests/parallel.rs`:
+- [X] T025 [P] [US4] Add to `crates/decoders/tests/parallel.rs`:
   - ALE then `/PSEN`: a program read at `latched | a << 8`;
   - ALE then `/RD`, ALE then `/WR`: data memory;
   - a strobe with no ALE since the last cycle: address not known;
@@ -222,7 +222,7 @@ without losing the roles chosen by hand.
   - an address wider than 32 bits: the low 32 and the flag `address truncated`;
   - the preset `i8051` fills `d` from `AD0` … `AD7` and `a` from `A8` … `A15` (in `crates/host/tests/presets.rs`).
   - a line changing in the same sample as the end of ALE: `unstable` on the latch (from T023).
-- [ ] T026 [US4] Implement ALE and PSEN in `crates/decoders/src/decoders/parallel/cycle.rs`. T025 passes.
+- [X] T026 [US4] Implement ALE and PSEN in `crates/decoders/src/decoders/parallel/cycle.rs`. T025 passes.
 
 ## Phase 7: User Story 6 - Try a bus on the virtual device (Priority: P2)
 
