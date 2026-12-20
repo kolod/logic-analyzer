@@ -307,6 +307,7 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
             active_high: choice(&format!("{role}_level"))? == "high",
             at_start: choice(&format!("{role}_edge"))? == "start",
             pulse: None,
+            overlapped: false,
         });
     }
     Ok(Box::new(cycle::Parallel {
@@ -314,5 +315,6 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
         rw_read_high: choice("rw_read")? == "high",
         io_m_io_high: choice("io_m_io")? == "high",
         cs_active_high: choice("cs_level")? == "high",
+        overlap: false,
     }))
 }

@@ -131,11 +131,12 @@ fn four_data_lines_give_four_bit_data() {
     );
 }
 
-/// A pulse whose data is 0x11 from its first sample and 0x22 from its middle; 0x00 before it.
+/// A pulse whose data is 0x11 from the sample before it and 0x22 from its middle; 0x00 before that.
 fn changing_inside() -> (Bus, Pulse) {
     let mut bus = Bus::new();
     bus.set(RS, true).hold(5);
-    bus.set(E, true).data(0x11, &EIGHT);
+    bus.data(0x11, &EIGHT).hold(1);
+    bus.set(E, true);
     let start = bus.pos();
     bus.hold(5);
     bus.data(0x22, &EIGHT).hold(5);
@@ -516,5 +517,353 @@ mod memory {
         let fields = decode_all(&bus, &setup).fields();
         assert_eq!(fields[0].data, 0xF7);
         assert_eq!(fields[0].data_width, 8);
+    }
+}
+
+// ---- user story 5: what is wrong on the bus (T023) ----------------------------------------------
+
+mod errors {
+    use super::common::parallel::{
+        Bus, E, EIGHT, ERROR, Fields, RD, WR, decode, decode_all, display_setup, memory_bus,
+        memory_setup,
+    };
+    use la_decoders::model::{Annotation, Kind, Shape, Text};
+    use la_decoders::setup::Value;
+
+    /// The errors of row 1: their position, key and arguments.
+    fn row_1(lane: &[Annotation]) -> Vec<(u64, &'static str, Vec<String>)> {
+        lane.iter()
+            .filter(|a| a.style.shape == Shape::Whole)
+            .map(|a| {
+                assert!(a.error);
+                let Kind::Range { start, end } = a.kind else {
+                    panic!("{a:?}")
+                };
+                assert_eq!(end, start + 1);
+                let Text::Message { key, args } = &a.text else {
+                    panic!("{a:?}")
+                };
+                (start, *key, args.clone())
+            })
+            .collect()
+    }
+
+    fn blocks(lane: &[Annotation]) -> Vec<&Annotation> {
+        lane.iter()
+            .filter(|a| a.style.shape == Shape::Part)
+            .collect()
+    }
+
+    #[test]
+    fn a_line_changing_on_the_end_edge_is_not_stable_and_keeps_its_value_before() {
+        let mut bus = Bus::new();
+        bus.hold(3);
+        bus.set(super::common::parallel::RS, true)
+            .data(0x0F, &EIGHT)
+            .hold(4);
+        bus.set(E, true).hold(5);
+        // E falls in the same sample as D0 and D4 change.
+        bus.set(E, false).data(0x1E, &EIGHT);
+        let edge = bus.pos();
+        bus.hold(5);
+        let good = bus.display(false, false, 0x42, &EIGHT);
+        let decoded = decode(&bus, &display_setup(&EIGHT));
+        let fields = decoded.fields();
+        assert_eq!(fields[0].data, 0x0F);
+        assert_eq!(fields[0].flags & ERROR, ERROR);
+        assert!(decoded.items[0].error);
+        assert_eq!(fields[1].flags & ERROR, 0);
+        assert!(!decoded.items[1].error);
+        assert_eq!(
+            row_1(&decoded.lane),
+            vec![(edge, "ann-parallel-unstable", vec!["D0, D4".to_owned()])]
+        );
+        let blocks = blocks(&decoded.lane);
+        assert!(blocks[0].error && !blocks[1].error);
+        assert_eq!(decoded.spans()[1], (good.start, good.end + 1));
+    }
+
+    #[test]
+    fn a_line_changing_on_the_start_edge_keeps_its_value_after() {
+        let mut bus = Bus::new();
+        bus.hold(3);
+        bus.data(0x01, &EIGHT).hold(4);
+        // E rises in the same sample as D1 changes.
+        bus.set(E, true).data(0x03, &EIGHT);
+        let edge = bus.pos();
+        bus.hold(5);
+        bus.set(E, false).hold(5);
+        let mut setup = display_setup(&EIGHT);
+        setup
+            .options
+            .insert("e_edge".into(), Value::Choice("start".into()));
+        let decoded = decode(&bus, &setup);
+        assert_eq!(decoded.fields()[0].data, 0x03);
+        assert_eq!(
+            row_1(&decoded.lane),
+            vec![(edge, "ann-parallel-unstable", vec!["D1".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn an_address_line_changing_on_the_edge_is_named() {
+        let mut bus = memory_bus();
+        bus.data(0x10, &super::common::parallel::ADDRESS)
+            .data(0x55, &EIGHT)
+            .hold(3);
+        bus.set(RD, false).hold(4);
+        bus.set(RD, true)
+            .data(0x11, &super::common::parallel::ADDRESS);
+        let edge = bus.pos();
+        bus.hold(3);
+        let setup = memory_setup(&[("rd", RD)], &[("rd_level", "low")]);
+        let decoded = decode_all(&bus, &setup);
+        assert_eq!(decoded.fields()[0].address, 0x10);
+        assert_eq!(
+            row_1(&decoded.lane),
+            vec![(edge, "ann-parallel-unstable", vec!["A0".to_owned()])]
+        );
+    }
+
+    #[test]
+    fn read_and_write_active_together_is_one_overlap_and_its_cycles_have_no_direction() {
+        let mut bus = memory_bus();
+        bus.data(0x20, &super::common::parallel::ADDRESS)
+            .data(0x99, &EIGHT)
+            .hold(3);
+        bus.set(RD, false).hold(3);
+        bus.set(WR, false);
+        let overlap = bus.pos();
+        bus.hold(3);
+        bus.set(RD, true).hold(3);
+        // WR goes inactive, active again while RD is idle: no second overlap.
+        bus.set(WR, true).hold(3);
+        let alone = bus.memory(WR, 0x21, 0x98);
+        let setup = memory_setup(
+            &[("rd", RD), ("wr", WR)],
+            &[("rd_level", "low"), ("wr_level", "low")],
+        );
+        let decoded = decode_all(&bus, &setup);
+        assert_eq!(
+            row_1(&decoded.lane),
+            vec![(overlap, "ann-parallel-overlap", Vec::new())]
+        );
+        let fields = decoded.fields();
+        assert_eq!(fields.len(), 3);
+        for f in &fields[..2] {
+            assert_eq!(f.direction, 2);
+            assert_eq!(f.flags & ERROR, ERROR);
+        }
+        assert_eq!(fields[2].direction, 0);
+        assert_eq!(fields[2].flags & ERROR, 0);
+        assert_eq!(decoded.spans()[2], (alone.start, alone.end + 1));
+        let keys: Vec<&str> = blocks(&decoded.lane)
+            .iter()
+            .map(|a| match &a.text {
+                Text::Message { key, .. } => *key,
+                Text::Literal(_) => "",
+            })
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "ann-parallel-cycle-max",
+                "ann-parallel-cycle-max",
+                "ann-parallel-write-max"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_pulse_of_one_sample_is_a_normal_cycle() {
+        let mut bus = Bus::new();
+        bus.hold(3);
+        bus.set(super::common::parallel::RS, false)
+            .data(0x77, &EIGHT)
+            .hold(3);
+        let pulse = bus.e_pulse(1);
+        bus.hold(3);
+        let decoded = decode(&bus, &display_setup(&EIGHT));
+        assert_eq!(
+            decoded.fields(),
+            vec![Fields::display(false, 0x77, 8, false)]
+        );
+        assert_eq!(decoded.spans(), vec![(pulse.start, pulse.start + 2)]);
+        assert!(row_1(&decoded.lane).is_empty());
+    }
+
+    #[test]
+    fn clean_captures_report_no_error() {
+        let mut bus = Bus::new();
+        bus.hold(3);
+        for n in 0..30_u32 {
+            bus.display(n % 2 == 0, n % 3 == 0, n * 5, &EIGHT);
+        }
+        let decoded = decode(&bus, &display_setup(&EIGHT));
+        assert!(decoded.lane.iter().all(|a| !a.error));
+        assert!(decoded.items.iter().all(|i| !i.error));
+        let mut memory = memory_bus();
+        for n in 0..30_u32 {
+            memory.memory(if n % 2 == 0 { RD } else { WR }, n, n * 3);
+        }
+        let setup = memory_setup(
+            &[("rd", RD), ("wr", WR)],
+            &[("rd_level", "low"), ("wr_level", "low")],
+        );
+        let decoded = decode_all(&memory, &setup);
+        assert_eq!(decoded.items.len(), 30);
+        assert!(decoded.lane.iter().all(|a| !a.error));
+    }
+}
+
+/// The same faults read through virtual channels report the same (research R13).
+mod virtual_lines {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::common::parallel::{Bus, CHANNELS, E, EIGHT, RATE, RS, display_setup};
+    use super::common::{Part, capture_from_parts};
+    use la_decoders::ChannelRef;
+    use la_decoders::decoders::parallel;
+    use la_decoders::descriptor::Descriptor;
+    use la_decoders::model::{Kind, Text};
+    use la_decoders::run::{
+        ChunkLimits, Deadlines, DerivedSource, Ended, Job, JobEnd, JobSpec, Outcome, Results,
+    };
+    use la_decoders::setup::{InstanceId, Setup};
+    use la_decoders::stack::ItemStream;
+    use la_decoders::store::{Budget, Limits};
+    use la_decoders::testing::{self, COPY};
+    use la_storage::Capture;
+
+    fn spawn(
+        capture: &Capture,
+        setup: Setup,
+        descriptor: &'static Descriptor,
+        run: Box<dyn la_decoders::run::Run>,
+        sources: Vec<(InstanceId, DerivedSource)>,
+        output: Option<DerivedSource>,
+    ) -> Job {
+        Job::spawn(JobSpec {
+            descriptor,
+            run,
+            setup,
+            capture: Arc::new(capture.reader()),
+            chunk_limits: ChunkLimits {
+                max_edges: 16,
+                max_span: 64,
+            },
+            limits: Limits::default(),
+            budget: Budget::new(1 << 30),
+            deadlines: Deadlines::default(),
+            output: ItemStream::new(),
+            inputs: Vec::new(),
+            channel_sources: sources,
+            channel_output: output,
+        })
+    }
+
+    fn wait(job: &mut Job) -> JobEnd {
+        let started = Instant::now();
+        loop {
+            if let Some(ended) = job.poll() {
+                return match ended {
+                    Ended::Done(end) => end,
+                    Ended::Panicked { failure, .. } => panic!("{failure}"),
+                };
+            }
+            assert!(started.elapsed() < Duration::from_secs(60), "did not end");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn lane(results: &Results) -> Vec<(Kind, Text, bool)> {
+        results
+            .lane
+            .window(0, u64::MAX)
+            .iter()
+            .map(|e| {
+                (
+                    e.annotation.kind,
+                    e.annotation.text.clone(),
+                    e.annotation.error,
+                )
+            })
+            .collect()
+    }
+
+    fn copy_of(channel: u8, instance: InstanceId) -> Setup {
+        let mut setup = Setup::new(instance, COPY.id);
+        setup
+            .channels
+            .insert("in".into(), ChannelRef::Physical(channel));
+        setup
+    }
+
+    #[test]
+    fn a_virtual_line_changing_on_the_edge_is_not_stable_as_a_physical_one() {
+        let mut bus = Bus::new();
+        bus.hold(3);
+        for n in 0..10_u32 {
+            bus.display(n % 2 == 0, false, n, &EIGHT);
+            // Every other cycle, D0 changes in the same sample as E falls.
+            bus.set(RS, true).data(0x40 | n, &EIGHT).hold(4);
+            bus.set(E, true).hold(5);
+            bus.set(E, false).data(0x41 ^ n, &EIGHT).hold(5);
+        }
+        let mut capture = capture_from_parts(CHANNELS, RATE, &[Part::Samples(bus.words())]);
+        capture.close().unwrap();
+        let physical = display_setup(&EIGHT);
+        let mut direct = spawn(
+            &capture,
+            physical.clone(),
+            &parallel::DESCRIPTOR,
+            parallel::create(&physical).unwrap(),
+            Vec::new(),
+            None,
+        );
+        let direct = wait(&mut direct);
+        // E and D0 through copies published by instances 1 and 2.
+        let mut through = physical.clone();
+        through.instance = 3;
+        through.channels.insert(
+            "e".into(),
+            ChannelRef::Virtual {
+                instance: 1,
+                channel: 0,
+            },
+        );
+        through.channels.insert(
+            "d0".into(),
+            ChannelRef::Virtual {
+                instance: 2,
+                channel: 0,
+            },
+        );
+        let (e, d0) = (DerivedSource::new(), DerivedSource::new());
+        let registry = testing::registry();
+        let mut reader = spawn(
+            &capture,
+            through.clone(),
+            &parallel::DESCRIPTOR,
+            parallel::create(&through).unwrap(),
+            vec![(1, e.clone()), (2, d0.clone())],
+            None,
+        );
+        let mut copies = [(copy_of(E, 1), e), (copy_of(0, 2), d0)].map(|(setup, out)| {
+            let run = registry.create(&setup).unwrap();
+            spawn(&capture, setup, &COPY, run, Vec::new(), Some(out))
+        });
+        for copy in &mut copies {
+            assert_eq!(wait(copy).outcome.unwrap(), Outcome::Complete);
+        }
+        let through = wait(&mut reader);
+        assert_eq!(through.outcome.unwrap(), Outcome::Complete);
+        assert_eq!(direct.outcome.unwrap(), Outcome::Complete);
+        let expected = lane(&direct.results);
+        let errors = expected.iter().filter(|(_, _, error)| *error).count();
+        // Ten blocks marked and ten marks in row 1.
+        assert_eq!(errors, 20);
+        assert_eq!(lane(&through.results), expected);
     }
 }

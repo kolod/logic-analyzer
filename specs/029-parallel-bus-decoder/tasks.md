@@ -196,15 +196,16 @@ without losing the roles chosen by hand.
 
 **Independent Test**: captures with faults at known places; each reported once, nothing else.
 
-- [ ] T023 [P] [US5] Add to `crates/decoders/tests/parallel.rs`:
+- [X] T023 [P] [US5] Add to `crates/decoders/tests/parallel.rs`:
   - a data or address line changing in the same sample as an end edge: `unstable` naming the line, the value
     before the edge; for a start edge, the value after;
-  - a line changing in the same sample as the end of ALE: `unstable` on the latch;
+  - a line changing in the same sample as the end of ALE: `unstable` on the latch (moved to T025: ALE comes with
+    T026);
   - `rd` and `wr` active together: one `overlap` at its start; cycles inside it have direction not known;
   - a strobe pulse of one sample makes a normal cycle (clarification Q2);
   - the same captures with the lines as virtual channels of a test decoder report the same (R13);
   - captures without faults report no error.
-- [ ] T024 [US5] Implement the checks in `crates/decoders/src/decoders/parallel/cycle.rs` (row 1, error flag in the
+- [X] T024 [US5] Implement the checks in `crates/decoders/src/decoders/parallel/cycle.rs` (row 1, error flag in the
   item), with the messages `ann-parallel-unstable` and `ann-parallel-overlap` in the six `ui.ftl` files. T023 passes.
 
 ## Phase 6: User Story 4 - Read a bus with the address multiplexed on the data (Priority: P2)
@@ -220,6 +221,7 @@ without losing the roles chosen by hand.
   - two ALE pulses before a strobe: the second counts;
   - an address wider than 32 bits: the low 32 and the flag `address truncated`;
   - the preset `i8051` fills `d` from `AD0` … `AD7` and `a` from `A8` … `A15` (in `crates/host/tests/presets.rs`).
+  - a line changing in the same sample as the end of ALE: `unstable` on the latch (from T023).
 - [ ] T026 [US4] Implement ALE and PSEN in `crates/decoders/src/decoders/parallel/cycle.rs`. T025 passes.
 
 ## Phase 7: User Story 6 - Try a bus on the virtual device (Priority: P2)

@@ -38,6 +38,19 @@ const PROGRAM: u8 = 2;
 /// Bits of byte 3 of an item.
 const ADDRESS_KNOWN: u8 = 1;
 const DATA_KNOWN: u8 = 2;
+const ERROR: u8 = 4;
+
+/// The colour of an error in row 1.
+const ERROR_COLOUR: u8 = 0;
+
+/// The direction a strobe gives by itself: `Some(true)` read, `Some(false)` write, `None` (E) by R/W.
+fn strobe_reads(role: &str) -> Option<bool> {
+    match role {
+        "rd" | "iord" | "psen" => Some(true),
+        "wr" | "iowr" => Some(false),
+        _ => None,
+    }
+}
 
 /// A strobe role that has a channel.
 pub(super) struct Strobe {
@@ -50,6 +63,8 @@ pub(super) struct Strobe {
     pub(super) at_start: bool,
     /// Where the pulse in progress began.
     pub(super) pulse: Option<u64>,
+    /// The pulse in progress met a strobe of the other direction (`overlap`).
+    pub(super) overlapped: bool,
 }
 
 /// The pass.
@@ -61,6 +76,8 @@ pub(super) struct Parallel {
     pub(super) io_m_io_high: bool,
     /// The active level of CS is high.
     pub(super) cs_active_high: bool,
+    /// Strobes of both directions are active now; the overlap has been reported.
+    pub(super) overlap: bool,
 }
 
 /// Where a cycle is and what sampled it.
@@ -73,6 +90,8 @@ struct Sampled {
     /// The sampling edge.
     edge: u64,
     edge_rising: bool,
+    /// The pulse met a strobe of the other direction.
+    overlapped: bool,
 }
 
 fn high(level: Level) -> Option<bool> {
@@ -103,34 +122,49 @@ impl Parallel {
         reader: &SignalReader,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
-        let Some(strobe) = self.strobes.get_mut(index) else {
-            return Ok(());
-        };
+        let sampled = self.update(index, position, rising, reader);
+        self.check_overlap(position, reader, sink)?;
+        match sampled {
+            Some(sampled) => self.cycle(&sampled, reader, sink),
+            None => Ok(()),
+        }
+    }
+
+    /// Follows the pulse of strobe `index` at its edge; at the end of a complete pulse, what to sample.
+    fn update(
+        &mut self,
+        index: usize,
+        position: u64,
+        rising: bool,
+        reader: &SignalReader,
+    ) -> Option<Sampled> {
+        let strobe = self.strobes.get_mut(index)?;
         // An edge next to a gap is not an edge: one side of it is not known, and so is the pulse.
         if position == 0
             || reader.level(strobe.role, position.saturating_sub(1)) == Level::Missing
             || reader.level(strobe.role, position) == Level::Missing
         {
             strobe.pulse = None;
-            return Ok(());
+            return None;
         }
         if rising == strobe.active_high {
             strobe.pulse = Some(position);
-            return Ok(());
+            strobe.overlapped = false;
+            return None;
         }
-        let Some(start) = strobe.pulse.take() else {
-            return Ok(());
-        };
+        let start = strobe.pulse.take()?;
         if !reader.gaps_in(start, position.saturating_add(1)).is_empty() {
-            return Ok(());
+            return None;
         }
-        let sampled = if strobe.at_start {
+        let overlapped = std::mem::take(&mut strobe.overlapped);
+        Some(if strobe.at_start {
             Sampled {
                 strobe: index,
                 pulse: (start, position),
                 at: start,
                 edge: start,
                 edge_rising: strobe.active_high,
+                overlapped,
             }
         } else {
             Sampled {
@@ -139,9 +173,45 @@ impl Parallel {
                 at: position.saturating_sub(1),
                 edge: position,
                 edge_rising: !strobe.active_high,
+                overlapped,
             }
+        })
+    }
+
+    /// Strobes of both directions active at `position`: an `overlap` at the start of each overlap, and
+    /// every pulse in it marked (FR-014, research R7).
+    fn check_overlap(
+        &mut self,
+        position: u64,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        let active: Vec<bool> = self
+            .strobes
+            .iter()
+            .map(|s| high(reader.level(s.role, position)) == Some(s.active_high))
+            .collect();
+        let side = |reads: bool| {
+            self.strobes
+                .iter()
+                .zip(&active)
+                .any(|(s, a)| *a && strobe_reads(s.role) == Some(reads))
         };
-        self.cycle(&sampled, reader, sink)
+        if !(side(true) && side(false)) {
+            self.overlap = false;
+            return Ok(());
+        }
+        for (strobe, active) in self.strobes.iter_mut().zip(&active) {
+            if *active && strobe_reads(strobe.role).is_some() {
+                strobe.overlapped = true;
+            }
+        }
+        if self.overlap {
+            return Ok(());
+        }
+        self.overlap = true;
+        sink.annotate(error_mark(position, "ann-parallel-overlap", Vec::new()))?;
+        Ok(())
     }
 
     /// Makes the cycle of a complete pulse, unless CS is assigned and not active.
@@ -159,10 +229,11 @@ impl Parallel {
         if level("cs").is_some_and(|cs| cs != self.cs_active_high) {
             return Ok(());
         }
-        let direction = match strobe.role {
-            "rd" | "iord" | "psen" => READ,
-            "wr" | "iowr" => WRITE,
-            _ => match level("rw") {
+        let direction = match strobe_reads(strobe.role) {
+            _ if sampled.overlapped => DIRECTION_UNKNOWN,
+            Some(true) => READ,
+            Some(false) => WRITE,
+            None => match level("rw") {
                 Some(rw) if rw == self.rw_read_high => READ,
                 Some(_) => WRITE,
                 None => DIRECTION_UNKNOWN,
@@ -185,6 +256,18 @@ impl Parallel {
             None
         };
         let address_width = if address.is_some() { address_lines } else { 0 };
+        // The lines that change in the same sample as the sampling edge (FR-014).
+        let mut unstable = Vec::new();
+        for (prefix, name, lines) in [("d", "D", data_width), ("a", "A", address_lines)] {
+            for line in 0..lines {
+                let before = high(reader.line_level(prefix, line, sampled.edge.saturating_sub(1)));
+                let after = high(reader.line_level(prefix, line, sampled.edge));
+                if before.is_some() && after.is_some() && before != after {
+                    unstable.push(format!("{name}{line}"));
+                }
+            }
+        }
+        let error = sampled.overlapped || !unstable.is_empty();
         let mut assigned = 0_u8;
         let mut levels = 0_u8;
         for (role, bit) in CONTROLS {
@@ -201,6 +284,9 @@ impl Parallel {
         }
         if data.is_some() {
             flags |= DATA_KNOWN;
+        }
+        if error {
+            flags |= ERROR;
         }
         let mut payload = vec![direction, space, strobe.code, flags];
         payload.extend_from_slice(&address.unwrap_or(0).to_be_bytes());
@@ -237,9 +323,17 @@ impl Parallel {
             controls: &controls,
         };
         let (start, end) = sampled.pulse;
-        let lane = block(start, end, &shown);
+        let mut lane = block(start, end, &shown);
+        lane.error = error;
         let text = lane.text.clone();
         sink.annotate(lane)?;
+        if !unstable.is_empty() {
+            sink.annotate(error_mark(
+                sampled.edge,
+                "ann-parallel-unstable",
+                vec![unstable.join(", ")],
+            ))?;
+        }
         sink.annotate(Annotation {
             kind: Kind::Edge {
                 at: sampled.edge,
@@ -258,9 +352,26 @@ impl Parallel {
             start,
             end: sampled.edge.saturating_add(1),
             payload: Payload::Bytes(payload),
-            error: false,
+            error,
         })?;
         Ok(())
+    }
+}
+
+/// An error in row 1 at the sample `at`.
+fn error_mark(at: u64, key: &'static str, args: Vec<String>) -> Annotation {
+    Annotation {
+        kind: Kind::Range {
+            start: at,
+            end: at.saturating_add(1),
+        },
+        target: Target::Lane,
+        style: Style {
+            colour: Some(ERROR_COLOUR),
+            shape: Shape::Whole,
+        },
+        text: crate::model::Text::Message { key, args },
+        error: true,
     }
 }
 
