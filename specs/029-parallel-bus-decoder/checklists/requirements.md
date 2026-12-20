@@ -34,6 +34,5 @@
 - The users are engineers who probe buses, so names of signals, presets and hexadecimal values are the domain's own
   terms, not implementation details. The decoder API's version is named once in Assumptions, as in the specs of 027
   and 028.
-- Decisions taken by default, open to /speckit-clarify: the timing checks are off for virtual lines (FR-015); a preset
-  never replaces a role assigned by hand (FR-005); a role matching several channels stays empty (FR-007); the
+- Decisions taken by default, open to /speckit-clarify: a role matching several channels stays empty (FR-007); the
   sampling edge defaults to the end of the pulse.

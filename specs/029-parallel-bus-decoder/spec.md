@@ -24,7 +24,7 @@ or virtual. It knows the bus and nothing of the device on it. What the user gets
   HD44780 direct, HD44780 through an I2C backpack.
 - **Lines found by their names**: channels named `D0`, `A3`, `RD`, `E`, `RS` and the like are assigned to their roles
   when the decoder is added; the rest the user assigns by hand.
-- **Errors where the timing is real**: data that changes on the strobe edge, a strobe too short, two strobes at once.
+- **Errors where the timing is real**: data that changes on the strobe edge, two strobes at once.
 - **The `parallel` items**: one per cycle, a contract the decoders above can rely on (the HD44780 of 031 first).
 - **A generator** for the virtual device, so a bus can be tried without hardware and the decoder checks itself.
 
@@ -34,11 +34,24 @@ Out of scope:
 - the meaning of a cycle for a given chip (what a write to an address of a memory map does);
 - timing measured against a datasheet (setup and hold times in nanoseconds); only the checks named here are made;
 - buses wider than 32 lines, and buses clocked on both edges (DDR);
-- reading the bus from the items of another decoder; Parallel reads channels only.
+- reading the bus from the items of another decoder; Parallel reads channels only;
+- judging the width of a pulse, and filtering glitches; a filter can be a decoder of its own later.
 
 ## Clarifications
 
-None yet.
+### Session 2026-12-20
+
+- Q: Are the timing checks made on virtual lines, whose edges are those of the bus that carries them (I2C for an
+  expander)? → A: The checks are tied to the signals that latch the values (the strobes and ALE) and their sampling
+  edges. A virtual strobe is checked like a physical one, at the edges its decoder sets: for a backpack, data written
+  in the same byte as the fall of E is a real fault of the firmware.
+- Q: Does a strobe pulse shorter than a minimum width make a cycle? → A: Yes, every pulse makes a cycle, and the width
+  is not checked at all: devices on one bus differ in speed, so "too short" is not defined. Filtering glitches can
+  be a decoder of its own later. The clear fault is a latched line that changes in the same sample as the edge that
+  latches it, because the value is then taken in an undefined state.
+- Q: When another preset is chosen, what happens to the roles the previous preset or the names filled? → A: The roles
+  filled by a preset or by a name are cleared and filled again for the new preset; the roles the user assigned by
+  hand stay.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -105,8 +118,9 @@ the sequence.
    common wiring is assigned: P0 = RS, P1 = RW, P2 = E, P4 … P7 = D4 … D7, each marked as set by the preset.
 2. **Given** a board wired otherwise, **When** the user assigns any line by hand, **Then** their choice is kept and
    the decoder runs with it.
-3. **Given** lines that are virtual channels, **When** the decoder runs, **Then** no timing error is reported for
-   them (their edges are those of the I2C bus, not of the display).
+3. **Given** firmware that writes the data with E high and then E low with the same data, **When** the decoder runs,
+   **Then** no error is reported; **Given** firmware that changes the data in the same write as the fall of E,
+   **Then** each such cycle is marked as not stable, as on physical lines.
 
 ---
 
@@ -133,7 +147,7 @@ cycles with the expected addresses and data.
 ### User Story 5 - See what is wrong on the bus (Priority: P2)
 
 A user chases a fault on a bus. Parallel marks the places where the timing breaks: the data changes on the edge
-that samples it, a strobe pulse is shorter than the width set, two strobes are active at once.
+that samples it, or two strobes are active at once.
 
 **Why this priority**: finding faults is what a logic analyzer is for, but the cycles come first.
 
@@ -144,8 +158,8 @@ reported once, at its place, and nothing else is.
 
 1. **Given** a data line that changes in the same sample as the edge that samples it, **When** the decoder runs,
    **Then** the cycle is marked with an error that says the data was not stable.
-2. **Given** a minimum strobe width set, **When** a strobe pulse is shorter, **Then** it is marked with an error that
-   gives its width.
+2. **Given** a strobe pulse of one sample, **When** the decoder runs, **Then** it makes a cycle like any other: what is
+   too short depends on the devices on the bus, so the width is not judged.
 3. **Given** the read and the write strobes active at the same time, **When** the decoder runs, **Then** that place is
    marked with an error, and the cycle's direction is not known.
 
@@ -167,7 +181,7 @@ checks itself.
    preset carry bus cycles, and the decoded cycles equal the ones generated.
 2. **Given** a decoder stacked on Parallel (the test reader until 031), **When** the virtual device generates for that
    decoder, **Then** its content goes down through Parallel to the lines and decodes back equal.
-3. **Given** errors asked of the generator (a short strobe, data changing on the edge), **When** it records, **Then**
+3. **Given** errors asked of the generator (data changing on the edge, two strobes at once), **When** it records, **Then**
    each is reported where it was put.
 
 ---
@@ -203,11 +217,12 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
   missing middle line is assigned to the constant `0`.
 - **A chip select that changes during a strobe pulse.** The level at the sampling edge counts.
 - **ALE without a cycle after it.** The latched address is kept for the next cycle only; a second ALE replaces it.
-- **A preset chosen after lines were assigned by hand.** The preset sets the levels and edges and fills the roles that
-  are still empty; it does not replace what the user chose.
+- **A preset chosen after another.** The roles the first preset or the names filled are cleared and filled again; the
+  roles the user assigned by hand stay, and the new preset fills around them.
 - **Two expanders.** The backpack preset fills the roles only when exactly one decoder publishes `P0` … `P7`; with
   several, the user picks.
-- **Virtual and physical lines mixed.** The timing checks are made only between physical lines.
+- **Virtual and physical lines mixed.** The checks look at the edges as they are, whatever the kind of line: a virtual
+  line changes where its decoder set it, on a real edge (027).
 - **Very many cycles.** A strobe every few samples over a long capture; drawn as activity when zoomed out, like the
   cycles of the other decoders.
 - **The limits of instances.** The chain I2C → expander → Parallel → HD44780 is four deep, the most allowed; with
@@ -244,8 +259,10 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
   | HD44780 direct | E, RS, RW, D0 … D7 or D4 … D7 | falling edge of E; read when RW is high |
   | HD44780 backpack | P0 = RS, P1 = RW, P2 = E, P4 … P7 = D4 … D7 of one expander | as HD44780 direct |
 
-- **FR-005**: Choosing a preset MUST NOT replace a role the user assigned. Every role filled by a preset MUST stay
-  open to change by hand.
+- **FR-005**: Each role MUST remember whether it was assigned by hand or filled by a preset or a name. Choosing a
+  preset MUST clear the roles filled by a preset or a name and fill them again for the new preset, and MUST NOT
+  touch a role assigned by hand. A role filled by a preset or a name and then changed by the user counts as assigned
+  by hand. Every role stays open to change by hand.
 
 **Lines found by their names**
 
@@ -269,6 +286,9 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
   - the data, with its width;
   - the strobe that made it;
   - the level of each control line assigned, at the sampling edge.
+- **FR-009a**: The levels taken at a sampling edge MUST be those the lines hold while the strobe is still active: at
+  the end of a pulse, the levels just before the edge; at its start, the levels from the edge on. A line that changes
+  in the same sample as the edge has no defined level there (FR-014).
 - **FR-010**: When a chip select is assigned, a strobe pulse that ends while it is not active MUST make no cycle.
 - **FR-011**: With the address multiplexed (ALE assigned), the low bits of the address MUST be the data lines at the
   end of ALE's active pulse, and the address bus MUST give the bits above them. A cycle with no ALE since the last
@@ -281,10 +301,11 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
 **Errors**
 
 - **FR-014**: Parallel MUST report, as error annotations at their place, with a message in the six languages:
-  - a data or address line that changes in the same sample as the edge that samples it;
-  - a strobe pulse shorter than the minimum width (an option in samples, 0 turns it off);
+  - a data or address line that changes in the same sample as the edge that samples it (for ALE, the edge that
+    latches the address);
   - two strobes of different directions active at the same time.
-- **FR-015**: A check that involves a virtual line MUST NOT be made, because its edges are not those of the bus.
+- **FR-015**: The checks MUST be tied to the strobes and ALE and to their sampling edges, and MUST be made the same
+  way for physical and virtual lines: a virtual line is checked at the edges its decoder set.
 
 **What is shown**
 
@@ -314,8 +335,9 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
 
 ### Key Entities
 
-- **Parallel setup**: the roles and their channels, the preset, the active level and sampling edge of each strobe, the
-  active level of the chip select and of ALE, the settle time and the minimum strobe width.
+- **Parallel setup**: the roles and their channels, with how each was assigned (by hand, by a preset or by a name),
+  the preset, the active level and sampling edge of each strobe, the
+  active level of the chip select and of ALE, and the settle time.
 - **Bus cycle**: one transfer on the bus: when it was (the strobe pulse), direction, space, address and its width,
   data and its width, the strobe, the levels of the control lines, and whether an error was found in it.
 - **`parallel` item**: a bus cycle as data for the decoders above, in a fixed layout described by a contract.
@@ -330,11 +352,11 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
 - **SC-002**: With channels named as the preset expects, a person gets the cycles of an HD44780 on the lane in under
   30 seconds from opening Add decoder, without assigning a line by hand.
 - **SC-003**: Every fault put in by the generator is reported once at its place, and a capture without faults reports
-  none, on 100% of the test captures with physical lines.
+  none, on 100% of the test captures, with physical lines and through an expander.
 - **SC-004**: Decoding a capture of 1 million cycles on a 16-line data bus with an address takes no longer per edge
   than the I2C decoder takes on a capture of the same number of edges.
-- **SC-005**: A setup saved in a session reopens with the same preset, channels and options in 100% of the test
-  sessions.
+- **SC-005**: A setup saved in a session reopens with the same preset, channels, options and way each role was
+  assigned in 100% of the test sessions.
 
 ## Assumptions
 
