@@ -266,10 +266,10 @@ generator makes them through I2C.
 
 ## Phase 9: User Story 7 - Read a set of pins with no strobe (Priority: P3)
 
-- [ ] T034 [P] [US7] Add to `crates/decoders/tests/parallel.rs`: with no strobe, each change of any line is a cycle
+- [X] T034 [P] [US7] Add to `crates/decoders/tests/parallel.rs`: with no strobe, each change of any line is a cycle
   with the values after it, direction not known; with `settle` set, changes within it make one cycle with the values
   at its end; `final_through` holds back the pending change.
-- [ ] T035 [US7] Implement the mode without a strobe in `crates/decoders/src/decoders/parallel/cycle.rs` (merged edges
+- [X] T035 [US7] Implement the mode without a strobe in `crates/decoders/src/decoders/parallel/cycle.rs` (merged edges
   of all lines). T034 passes.
 
 ## Phase 10: Polish & Cross-Cutting Concerns

@@ -84,6 +84,10 @@ pub(super) struct Parallel {
     /// Items made and not emitted yet: a pulse in progress may still make one that ends before them
     /// (a strobe that samples at its start, with another pulse inside it).
     pub(super) pending: Vec<Item>,
+    /// Without a strobe: changes closer together than this many samples make one cycle.
+    pub(super) settle: u64,
+    /// Without a strobe: the first and the last change of the cycle waiting for the lines to settle.
+    pub(super) change: Option<(u64, u64)>,
 }
 
 /// The address latch enable (research R7).
@@ -106,8 +110,10 @@ pub(super) struct Latch {
 
 /// Where a cycle is and what sampled it.
 struct Sampled {
-    strobe: usize,
-    /// The strobe pulse: its first active sample and its end edge.
+    /// The strobe; `None` without a strobe (a change of the lines).
+    strobe: Option<usize>,
+    /// The strobe pulse: its first active sample and its end edge (without a strobe: the first change
+    /// and the sample after the last).
     pulse: (u64, u64),
     /// The position whose levels are taken.
     at: u64,
@@ -230,7 +236,7 @@ impl Parallel {
         let overlapped = std::mem::take(&mut strobe.overlapped);
         Some(if strobe.at_start {
             Sampled {
-                strobe: index,
+                strobe: Some(index),
                 pulse: (start, position),
                 at: start,
                 edge: start,
@@ -239,7 +245,7 @@ impl Parallel {
             }
         } else {
             Sampled {
-                strobe: index,
+                strobe: Some(index),
                 pulse: (start, position),
                 at: position.saturating_sub(1),
                 edge: position,
@@ -292,29 +298,38 @@ impl Parallel {
         reader: &SignalReader,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
-        let Some(strobe) = self.strobes.get(sampled.strobe) else {
-            return Ok(());
+        let strobe = match sampled.strobe {
+            Some(index) => match self.strobes.get(index) {
+                Some(strobe) => Some(strobe),
+                None => return Ok(()),
+            },
+            None => None,
         };
         let at = sampled.at;
         let level = |role: &str| high(reader.level(role, at));
-        // With ALE the latch is spent by the cycle, made or not.
-        let latch = self.ale.as_mut().map(|ale| ale.latch.take());
+        // With ALE the latch is spent by the cycle of a strobe, made or not.
+        let latch = if strobe.is_some() {
+            self.ale.as_mut().map(|ale| ale.latch.take())
+        } else {
+            None
+        };
         if level("cs").is_some_and(|cs| cs != self.cs_active_high) {
             return Ok(());
         }
-        let direction = match strobe_reads(strobe.role) {
+        let direction = match strobe.map(|s| strobe_reads(s.role)) {
             _ if sampled.overlapped => DIRECTION_UNKNOWN,
-            Some(true) => READ,
-            Some(false) => WRITE,
-            None => match level("rw") {
+            None => DIRECTION_UNKNOWN,
+            Some(Some(true)) => READ,
+            Some(Some(false)) => WRITE,
+            Some(None) => match level("rw") {
                 Some(rw) if rw == self.rw_read_high => READ,
                 Some(_) => WRITE,
                 None => DIRECTION_UNKNOWN,
             },
         };
-        let space = match strobe.role {
-            "iord" | "iowr" => IO,
-            "psen" => PROGRAM,
+        let space = match strobe.map(|s| s.role) {
+            Some("iord" | "iowr") => IO,
+            Some("psen") => PROGRAM,
             _ => match level("io_m") {
                 Some(io_m) if io_m == self.io_m_io_high => IO,
                 _ => MEMORY,
@@ -353,12 +368,17 @@ impl Parallel {
             }
         };
         let address_width = if address.is_some() { lines } else { 0 };
-        // The lines that change in the same sample as the sampling edge (FR-014).
-        let unstable = unstable_lines(
-            reader,
-            &[("d", "D", data_width), ("a", "A", address_lines)],
-            sampled.edge,
-        );
+        // The lines that change in the same sample as the sampling edge (FR-014); without a strobe a
+        // change is what makes the cycle.
+        let unstable = if strobe.is_some() {
+            unstable_lines(
+                reader,
+                &[("d", "D", data_width), ("a", "A", address_lines)],
+                sampled.edge,
+            )
+        } else {
+            Vec::new()
+        };
         let error = sampled.overlapped || !unstable.is_empty() || latch_unstable;
         let mut assigned = 0_u8;
         let mut levels = 0_u8;
@@ -383,7 +403,7 @@ impl Parallel {
         if error {
             flags |= ERROR;
         }
-        let mut payload = vec![direction, space, strobe.code, flags];
+        let mut payload = vec![direction, space, strobe.map_or(0, |s| s.code), flags];
         payload.extend_from_slice(&address.unwrap_or(0).to_be_bytes());
         payload.push(address_width);
         payload.extend_from_slice(&data.unwrap_or(0).to_be_bytes());
@@ -429,19 +449,21 @@ impl Parallel {
                 vec![unstable.join(", ")],
             ))?;
         }
-        sink.annotate(Annotation {
-            kind: Kind::Edge {
-                at: sampled.edge,
-                rising: sampled.edge_rising,
-            },
-            target: Target::Channel(strobe.channel),
-            style: Style {
-                colour: None,
-                shape: Shape::Arrow,
-            },
-            text,
-            error: false,
-        })?;
+        if let Some(strobe) = strobe {
+            sink.annotate(Annotation {
+                kind: Kind::Edge {
+                    at: sampled.edge,
+                    rising: sampled.edge_rising,
+                },
+                target: Target::Channel(strobe.channel),
+                style: Style {
+                    colour: None,
+                    shape: Shape::Arrow,
+                },
+                text,
+                error: false,
+            })?;
+        }
         self.pending.push(Item {
             kind: ITEM,
             start,
@@ -450,6 +472,57 @@ impl Parallel {
             error,
         });
         Ok(())
+    }
+
+    /// Without a strobe: follows the changes of every line in a chunk; a cycle is made once the lines
+    /// have not changed for more than `settle` samples (FR-012, research R6).
+    fn changes(
+        &mut self,
+        chunk: &Chunk,
+        reader: &SignalReader,
+        sink: &mut Sink,
+    ) -> Result<(), DecodeError> {
+        for edge in reader.edges(chunk.start, chunk.end) {
+            let position = edge.position;
+            match self.change {
+                Some((first, last)) if position <= last.saturating_add(self.settle) => {
+                    self.change = Some((first, position));
+                }
+                Some(_) => {
+                    self.settled(reader, sink)?;
+                    self.change = Some((position, position));
+                }
+                None => self.change = Some((position, position)),
+            }
+        }
+        // No change can come within the settle time of the last one any more.
+        if self
+            .change
+            .is_some_and(|(_, last)| chunk.end > last.saturating_add(self.settle))
+        {
+            self.settled(reader, sink)?;
+        }
+        Ok(())
+    }
+
+    /// The cycle of the changes that settled, with the levels after the last one; none over a gap.
+    fn settled(&mut self, reader: &SignalReader, sink: &mut Sink) -> Result<(), DecodeError> {
+        let Some((first, last)) = self.change.take() else {
+            return Ok(());
+        };
+        let after = last.saturating_add(self.settle).saturating_add(1);
+        if !reader.gaps_in(first, after).is_empty() {
+            return Ok(());
+        }
+        let sampled = Sampled {
+            strobe: None,
+            pulse: (first, last.saturating_add(1)),
+            at: last,
+            edge: last,
+            edge_rising: false,
+            overlapped: false,
+        };
+        self.cycle(&sampled, reader, sink)
     }
 
     /// Emits, in the order of their ends, the items no pulse in progress can come before: all of them
@@ -515,6 +588,10 @@ impl Run for Parallel {
         reader: &SignalReader,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
+        if self.strobes.is_empty() {
+            self.changes(chunk, reader, sink)?;
+            return self.release(true, sink);
+        }
         let mut roles: Vec<&'static str> = self.strobes.iter().map(|s| s.role).collect();
         if self.ale.is_some() {
             roles.push("ale");
@@ -535,7 +612,11 @@ impl Run for Parallel {
 
     fn final_through(&self) -> Option<u64> {
         let ale = self.ale.as_ref().and_then(|a| a.pulse);
-        let held = self.pending.iter().map(|item| item.start);
+        let held = self
+            .pending
+            .iter()
+            .map(|item| item.start)
+            .chain(self.change.map(|(first, _)| first));
         self.strobes
             .iter()
             .filter_map(|s| s.pulse)
@@ -557,6 +638,8 @@ impl Run for Parallel {
         if let Some(ale) = &mut self.ale {
             ale.pulse = None;
         }
+        // Changes the capture ends within the settle time of make no cycle.
+        self.change = None;
         self.release(true, sink)?;
         Ok(())
     }

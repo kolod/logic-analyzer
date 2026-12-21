@@ -1060,3 +1060,158 @@ mod multiplexed {
         );
     }
 }
+
+// ---- user story 7: a set of pins with no strobe (T034) ------------------------------------------
+
+mod no_strobe {
+    use std::sync::atomic::AtomicBool;
+
+    use super::common::parallel::{Bus, EIGHT, RATE, decode_all, decode_capture, setup};
+    use super::common::{Part, capture_from_parts};
+    use la_decoders::decoders::parallel::{DESCRIPTOR, create};
+    use la_decoders::run::{ChunkLimits, Outcome, Pass, Sink, run_pass};
+    use la_decoders::setup::{Setup, Value};
+    use la_decoders::store::{Budget, Limits};
+
+    fn pins(settle: i64) -> Setup {
+        let mut s = setup(&EIGHT, &[], &[]);
+        s.options.insert("settle".into(), Value::Integer(settle));
+        s
+    }
+
+    /// `(start, end, direction, strobe, data)` of every item.
+    fn cycles(bus: &Bus, setup: &Setup) -> Vec<(u64, u64, u8, u8, u32)> {
+        decode_all(bus, setup)
+            .items
+            .iter()
+            .map(|i| {
+                let f = super::common::parallel::Fields::parse(i);
+                (i.start, i.end, f.direction, f.strobe, f.data)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn each_change_is_a_cycle_with_the_values_after_it() {
+        let mut b = Bus::new();
+        b.data(0x01, &EIGHT).hold(3);
+        b.data(0x12, &EIGHT);
+        let first = b.pos();
+        b.hold(5);
+        // Two lines in one sample: one cycle.
+        b.data(0x21, &EIGHT);
+        let second = b.pos();
+        b.hold(1);
+        b.data(0x20, &EIGHT);
+        let third = b.pos();
+        b.hold(6);
+        assert_eq!(
+            cycles(&b, &pins(0)),
+            vec![
+                (first, first + 1, 2, 0, 0x12),
+                (second, second + 1, 2, 0, 0x21),
+                (third, third + 1, 2, 0, 0x20),
+            ]
+        );
+    }
+
+    #[test]
+    fn changes_within_the_settle_time_make_one_cycle() {
+        let mut b = Bus::new();
+        b.hold(3);
+        // Changes 2 and 3 samples apart: one cycle with the values after the last.
+        b.data(0x01, &EIGHT);
+        let first = b.pos();
+        b.hold(2);
+        b.data(0x03, &EIGHT).hold(3);
+        b.data(0x07, &EIGHT);
+        let last = b.pos();
+        b.hold(10);
+        // 4 samples after the one before: more than the settle time, a cycle of its own.
+        b.data(0x0F, &EIGHT);
+        let alone = b.pos();
+        b.hold(4);
+        b.data(0x1F, &EIGHT);
+        let next = b.pos();
+        b.hold(10);
+        // A change the capture ends within the settle time of: no cycle.
+        b.data(0x3F, &EIGHT).hold(2);
+        assert_eq!(
+            cycles(&b, &pins(3)),
+            vec![
+                (first, last + 1, 2, 0, 0x07),
+                (alone, alone + 1, 2, 0, 0x0F),
+                (next, next + 1, 2, 0, 0x1F),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_results_do_not_depend_on_the_chunks() {
+        let mut b = Bus::new();
+        b.hold(2);
+        for n in 0..40_u32 {
+            b.data((n * 7) & 0xFF, &EIGHT).hold(u64::from(n % 5) + 1);
+        }
+        b.hold(8);
+        for settle in [0, 2, 3] {
+            let s = pins(settle);
+            let whole = decode_all(&b, &s);
+            assert!(!whole.items.is_empty());
+            for limits in [
+                ChunkLimits {
+                    max_edges: 1,
+                    max_span: 1_000_000,
+                },
+                ChunkLimits {
+                    max_edges: 1_000,
+                    max_span: 3,
+                },
+            ] {
+                let cut = decode_capture(32, &[Part::Samples(b.words())], &s, &limits);
+                assert_eq!(cut.items, whole.items, "settle {settle}, {limits:?}");
+                assert_eq!(cut.lane, whole.lane, "settle {settle}, {limits:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn final_through_holds_back_the_pending_change() {
+        let mut b = Bus::new();
+        b.hold(2);
+        b.data(0x01, &EIGHT);
+        let change = b.pos();
+        b.hold(20);
+        let mut capture = capture_from_parts(32, RATE, &[Part::Samples(b.words())]);
+        capture.close().unwrap();
+        let s = pins(50);
+        let mut pass = Pass::new(
+            &DESCRIPTOR,
+            s.clone(),
+            create(&s).unwrap(),
+            Sink::new(Limits::default(), Budget::new(1 << 30)),
+        );
+        let mut seen = Vec::new();
+        let outcome = run_pass(
+            &mut pass,
+            &capture.reader(),
+            &ChunkLimits {
+                max_edges: 1_000,
+                max_span: 4,
+            },
+            &AtomicBool::new(false),
+            &mut || false,
+            &mut |position, sink| seen.push((position, sink.results().coverage.covered)),
+        )
+        .unwrap();
+        assert_eq!(outcome, Outcome::Complete);
+        // After the change, the coverage stays at it while the change waits for the settle time.
+        let after: Vec<u64> = seen
+            .iter()
+            .filter(|(end, _)| *end > change + 1)
+            .map(|(_, covered)| *covered)
+            .collect();
+        assert!(!after.is_empty());
+        assert!(after.iter().all(|c| *c <= change), "{seen:?}");
+    }
+}
