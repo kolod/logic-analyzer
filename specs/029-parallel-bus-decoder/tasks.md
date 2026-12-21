@@ -251,15 +251,15 @@ generator makes them through I2C.
 
 **Independent Test**: quickstart scenario 3.
 
-- [ ] T030 [P] [US3] Add to `crates/host/tests/presets.rs`: the preset `hd44780_backpack` with one `pcf8574`
+- [X] T030 [P] [US3] Add to `crates/host/tests/presets.rs`: the preset `hd44780_backpack` with one `pcf8574`
   instance maps `rs ← P0`, `rw ← P1`, `e ← P2`, `d0` … `d3` ← `P4` … `P7`, all in `filled`; with two instances, those
   roles stay empty; a role reassigned by hand is kept.
-- [ ] T031 [P] [US3] Add to `crates/decoders/tests/parallel_round_trip.rs`: I2C → expander → Parallel with the
+- [X] T031 [P] [US3] Add to `crates/decoders/tests/parallel_round_trip.rs`: I2C → expander → Parallel with the
   backpack preset: the generated cycles come back equal, with no `unstable`; firmware that changes the data in the
   same write as the fall of E gives `unstable` on each such cycle.
-- [ ] T032 [US3] Implement the preset's own names on virtual channels of one instance in
+- [X] T032 [US3] Implement the preset's own names on virtual channels of one instance in
   `crates/host/src/recognise.rs`. T030 passes.
-- [ ] T033 [US3] Add an optional pin source to `crates/decoders/src/generators/pcf8574.rs` (its frames write the
+- [X] T033 [US3] Add an optional pin source to `crates/decoders/src/generators/pcf8574.rs` (its frames write the
   given states instead of its pattern), and have `crates/decoders/src/generators/parallel.rs` give it the states of
   its cycles when its lines are pins of that instance (data with E high, then E low with the same data). The
   existing `pcf8574_roundtrip.rs` stays green. T031 passes.

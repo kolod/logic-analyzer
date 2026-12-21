@@ -17,6 +17,9 @@
 //!
 //! The state after frame `k` depends only on the frames since the last read, so a frame is drawn
 //! in at most eight steps wherever it is asked for.
+//!
+//! A decoder that reads the pins (Parallel, spec 029) can give a [`PinSource`] instead: frame `k` is
+//! then a write of the state it gives for `k`, with no reads and no planted errors.
 
 // Everything here is arithmetic on positions divided by a constant frame length greater than zero,
 // on bytes, and on frame numbers; `sample` runs for every sample of a capture, so the plain
@@ -34,6 +37,12 @@ use crate::decoders::pcf8574;
 use crate::setup::{Setup, Source};
 
 pub use super::i2c::{DEFAULT_ERROR_RATE, OPTION_ERROR_RATE, OPTION_ERRORS};
+
+/// The states the frames write, by frame number, for a decoder that reads the pins.
+pub type PinSource = Arc<dyn Fn(u64) -> u8 + Send + Sync>;
+
+/// Makes the [`PinSource`] for the seed of the capture.
+pub type MakePins = Arc<dyn Fn(u64) -> Option<PinSource> + Send + Sync>;
 
 /// Whether a state was written or read back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -205,8 +214,13 @@ impl Params {
         self.startup + k * frame_length()
     }
 
-    /// The sample word at a position.
-    fn sample(&self, position: u64, cache: &mut Option<(u64, Transaction)>) -> u32 {
+    /// The sample word at a position; with `pins`, frame `k` writes the state they give.
+    fn sample(
+        &self,
+        position: u64,
+        cache: &mut Option<(u64, Transaction)>,
+        pins: Option<&PinSource>,
+    ) -> u32 {
         let (sda, scl) = if position < self.startup {
             I2cFramer::startup_levels(position, self.startup)
         } else {
@@ -216,7 +230,11 @@ impl Params {
             let transaction = match cache {
                 Some((cached, transaction)) if *cached == k => *transaction,
                 _ => {
-                    let transaction = self.transaction(self.content(k).0);
+                    let content = match pins {
+                        Some(pins) => Content::Write(pins(k)),
+                        None => self.content(k).0,
+                    };
+                    let transaction = self.transaction(content);
                     *cache = Some((k, transaction));
                     transaction
                 }
@@ -231,13 +249,16 @@ impl Params {
 pub struct Pcf8574Source {
     params: Params,
     cache: Option<(u64, Transaction)>,
+    pins: Option<PinSource>,
 }
 
 impl SignalSource for Pcf8574Source {
     fn fill(&mut self, start: u64, out: &mut [u32]) {
         let mut position = start;
         for word in out.iter_mut() {
-            *word = self.params.sample(position, &mut self.cache);
+            *word = self
+                .params
+                .sample(position, &mut self.cache, self.pins.as_ref());
             position = position.saturating_add(1);
         }
     }
@@ -250,7 +271,56 @@ pub fn source(setup: &Setup, all: &[Setup], seed: u64) -> Option<Pcf8574Source> 
     Params::new(setup, all, seed).map(|params| Pcf8574Source {
         params,
         cache: None,
+        pins: None,
     })
+}
+
+/// The source for the setup of an expander whose frames write the states of `pins`.
+#[must_use]
+pub fn source_with_pins(
+    setup: &Setup,
+    all: &[Setup],
+    seed: u64,
+    pins: PinSource,
+) -> Option<Pcf8574Source> {
+    Params::new(setup, all, seed).map(|params| Pcf8574Source {
+        params,
+        cache: None,
+        pins: Some(pins),
+    })
+}
+
+/// The claim of an expander whose frames write the states `pins` makes for the seed: the SCL and SDA
+/// channels of the I2C instance below, as [`claim`].
+#[must_use]
+pub fn claim_with_pins(setup: &Setup, all: &[Setup], pins: MakePins) -> Option<Claim> {
+    let params = Params::new(setup, all, 0)?;
+    let channels =
+        1_u32.checked_shl(u32::from(params.scl))? | 1_u32.checked_shl(u32::from(params.sda))?;
+    let setup = setup.clone();
+    let all = all.to_vec();
+    Some(Claim {
+        channels,
+        make: Arc::new(move |seed, _sample_rate_hz| {
+            let pins = pins(seed)?;
+            source_with_pins(&setup, &all, seed, pins).map(|s| Box::new(s) as Box<dyn SignalSource>)
+        }),
+    })
+}
+
+/// Where the state written by frame `k` takes effect on the pins, when the frames write given states:
+/// the rising edge of SCL in the acknowledge bit of the data byte.
+#[must_use]
+pub fn write_effect(setup: &Setup, all: &[Setup], seed: u64, k: u64) -> Option<u64> {
+    let params = Params::new(setup, all, seed)?;
+    let transaction = params.transaction(Content::Write(0));
+    Some(params.frame_start(k) + I2cFramer::ack_edge(&transaction, 1))
+}
+
+/// Where frame `k` ends.
+#[must_use]
+pub fn frame_end(setup: &Setup, all: &[Setup], seed: u64, k: u64) -> Option<u64> {
+    Params::new(setup, all, seed).map(|params| params.frame_start(k + 1))
 }
 
 /// The claim of the generator for the virtual device: the SCL and SDA channels of the I2C instance

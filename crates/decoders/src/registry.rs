@@ -112,6 +112,11 @@ impl Registry {
             crate::decoders::modbus::ID,
             crate::generators::modbus::claim,
         );
+        // Before the expander's: a Parallel instance on its pins makes what it writes.
+        registry.register_stacked_generator(
+            crate::decoders::parallel::ID,
+            crate::generators::parallel::stacked_claim,
+        );
         registry.register_stacked_generator(
             crate::decoders::pcf8574::ID,
             crate::generators::pcf8574::claim,

@@ -30,6 +30,7 @@ use la_devices::SignalSource;
 
 use super::clocked_bits::{instance_seed, mix};
 use super::composite::Claim;
+use crate::ChannelRef;
 use crate::decoders::parallel::DESCRIPTOR;
 use crate::setup::{Setup, Value};
 
@@ -207,13 +208,22 @@ fn mask(width: usize) -> u32 {
     }
 }
 
-/// The physical channels of the lines of a bus, in order; `None` when one is not physical.
-fn lines(setup: &Setup, prefix: &str) -> Option<Vec<u8>> {
+/// Where a channel of the setup is in the words the generator makes: the bit of a physical channel
+/// below 32, or the pin of the expander whose pins the lines are; `None` when it cannot be made.
+type Place<'a> = &'a dyn Fn(ChannelRef) -> Option<u8>;
+
+/// A physical channel of the capture below 32.
+fn physical(channel: ChannelRef) -> Option<u8> {
+    channel.physical().filter(|c| *c < 32)
+}
+
+/// The bits of the lines of a bus, in order; `None` when one cannot be made.
+fn lines(setup: &Setup, prefix: &str, place: Place) -> Option<Vec<u8>> {
     let mut channels = Vec::new();
     for line in 0..32_u8 {
         let role = format!("{prefix}{line}");
         match setup.channels.get(&role) {
-            Some(channel) => channels.push(channel.physical()?),
+            Some(channel) => channels.push(place(*channel)?),
             None => break,
         }
     }
@@ -221,31 +231,28 @@ fn lines(setup: &Setup, prefix: &str) -> Option<Vec<u8>> {
 }
 
 impl Params {
-    /// The parameters for a Parallel setup: `None` unless every role it assigns is on a channel of the
-    /// capture below 32, it has data lines and a strobe, and its options are valid.
-    fn new(setup: &Setup, seed: u64, content_seed: u64) -> Option<Self> {
+    /// The parameters for a Parallel setup: `None` unless `place` places every role it assigns, it has
+    /// data lines and a strobe, and its options are valid.
+    fn new(setup: &Setup, seed: u64, content_seed: u64, place: Place) -> Option<Self> {
         if setup.decoder != crate::decoders::parallel::ID {
             return None;
         }
-        if setup
-            .channels
-            .values()
-            .any(|c| c.physical().is_none_or(|p| p >= 32))
-        {
+        if setup.channels.values().any(|c| place(*c).is_none()) {
             return None;
         }
+        let channel_of = |role: &str| setup.channels.get(role).and_then(|c| place(*c));
         let high = |id: &str| match setup.option_value(&DESCRIPTOR, id) {
             Some(Value::Choice(value)) => Some(value == "high"),
             _ => None,
         };
-        let data = lines(setup, "d")?;
-        let address = lines(setup, "a")?;
+        let data = lines(setup, "d", place)?;
+        let address = lines(setup, "a", place)?;
         if data.is_empty() {
             return None;
         }
         let mut strobes = Vec::new();
         for (role, code, reads) in STROBES {
-            if let Some(channel) = setup.physical(role) {
+            if let Some(channel) = channel_of(role) {
                 strobes.push(Strobe {
                     channel,
                     code,
@@ -260,7 +267,7 @@ impl Params {
             return None;
         }
         let with = |role: &str, option: &str| -> Option<Option<(u8, bool)>> {
-            match setup.physical(role) {
+            match channel_of(role) {
                 Some(channel) => Some(Some((channel, high(option)?))),
                 None => Some(None),
             }
@@ -274,8 +281,8 @@ impl Params {
             rw: with("rw", "rw_read")?,
             cs: with("cs", "cs_level")?,
             io_m: with("io_m", "io_m_io")?,
-            rs: setup.physical("rs"),
-            ready: setup.physical("ready"),
+            rs: channel_of("rs"),
+            ready: channel_of("ready"),
             errors: option(OPTION_ERRORS, 0) != 0,
             error_rate: option(OPTION_ERROR_RATE, DEFAULT_ERROR_RATE).clamp(2, i64::MAX) as u64,
             seed: instance_seed(seed, setup.instance),
@@ -425,9 +432,11 @@ impl Params {
         self.word(&frame, r)
     }
 
-    /// The cycle a strobe makes in frame `k`, with the latch it finds (`Some` with ALE).
+    /// The cycle a strobe makes in frame `k`, with the latch it finds (`Some` with ALE); `at` gives the
+    /// position of an offset in a frame.
     fn cycle(
         &self,
+        at: &dyn Fn(u64, u64) -> u64,
         k: u64,
         frame: &Frame,
         strobe: usize,
@@ -440,8 +449,8 @@ impl Params {
         } else {
             (OTHER_START, OTHER_END)
         };
-        let start = k * FRAME + pulse_start;
-        let end = k * FRAME + if s.at_start { pulse_start } else { pulse_end } + 1;
+        let start = at(k, pulse_start);
+        let end = at(k, if s.at_start { pulse_start } else { pulse_end }) + 1;
         let read = if unknown_direction {
             None
         } else {
@@ -457,8 +466,8 @@ impl Params {
         };
         let d = self.data.len();
         let a = self.address.len();
-        // The data at the position the edge samples.
-        let at = if s.at_start {
+        // The data at the offset the edge samples.
+        let sampled = if s.at_start {
             pulse_start
         } else {
             pulse_end - 1
@@ -480,41 +489,66 @@ impl Params {
             strobe: s.code,
             address,
             address_width,
-            data: self.data_at(frame, at),
+            data: self.data_at(frame, sampled),
             data_width: d.min(32) as u8,
         }
     }
 
     /// The cycles of frame `k`, in the order of their items' ends.
-    fn cycles(&self, k: u64) -> Vec<Expected> {
+    fn cycles(&self, at: &dyn Fn(u64, u64) -> u64, k: u64) -> Vec<Expected> {
         let frame = self.frame(k);
         let latch = self.ale.map(|_| Some(frame.low));
         let mut cycles = match frame.fault {
             Fault::Overlap(other) => vec![
                 // The strobe inside ends first, and spends the latch.
-                self.cycle(k, &frame, other, latch, true),
-                self.cycle(k, &frame, frame.strobe, self.ale.map(|_| None), true),
+                self.cycle(at, k, &frame, other, latch, true),
+                self.cycle(at, k, &frame, frame.strobe, self.ale.map(|_| None), true),
             ],
-            _ => vec![self.cycle(k, &frame, frame.strobe, latch, false)],
+            _ => vec![self.cycle(at, k, &frame, frame.strobe, latch, false)],
         };
         cycles.sort_by_key(|c| (c.end, c.start));
         cycles
     }
 
     /// The error of frame `k`.
-    fn error(&self, k: u64) -> Option<PlantedError> {
+    fn error(&self, at: &dyn Fn(u64, u64) -> u64, k: u64) -> Option<PlantedError> {
         let frame = self.frame(k);
         match frame.fault {
             Fault::None => None,
             Fault::Unstable(line) => Some(PlantedError::Unstable {
-                at: k * FRAME + self.sampling_edge(&frame),
+                at: at(k, self.sampling_edge(&frame)),
                 line: format!("D{line}"),
             }),
             Fault::Overlap(_) => Some(PlantedError::Overlap {
-                at: k * FRAME + OTHER_START,
+                at: at(k, OTHER_START),
             }),
         }
     }
+
+    /// The state of the pins that write `f` of the expander gives, for lines on its pins: each cycle is
+    /// three writes, its lines set, then its strobe active, then its strobe ended.
+    fn pin_state(&self, f: u64) -> u8 {
+        let frame = self.frame(f / 3);
+        let r = [STROBE_START - 1, STROBE_START, STROBE_END][(f % 3) as usize];
+        (self.word(&frame, r) & 0xFF) as u8
+    }
+}
+
+/// The position of an offset of frame `k` in a capture of physical lines.
+fn in_samples(k: u64, offset: u64) -> u64 {
+    k * FRAME + offset
+}
+
+/// The write of the expander that holds an offset of a frame (see [`Params::pin_state`]).
+fn write_of(k: u64, offset: u64) -> u64 {
+    3 * k
+        + if offset < STROBE_START {
+            0
+        } else if offset < STROBE_END {
+            1
+        } else {
+            2
+        }
 }
 
 /// The signal source of one Parallel generator.
@@ -548,7 +582,7 @@ pub fn source(setup: &Setup, seed: u64) -> Option<ParallelSource> {
 /// [`Content::draw`]): what a decoder above it gives.
 #[must_use]
 pub fn source_with(setup: &Setup, seed: u64, content_seed: u64) -> Option<ParallelSource> {
-    Params::new(setup, seed, content_seed).map(|params| ParallelSource {
+    Params::new(setup, seed, content_seed, &physical).map(|params| ParallelSource {
         params,
         cache: None,
     })
@@ -556,7 +590,7 @@ pub fn source_with(setup: &Setup, seed: u64, content_seed: u64) -> Option<Parall
 
 /// The channels of the roles of a setup that can be generated.
 fn channels(setup: &Setup) -> Option<u32> {
-    Params::new(setup, 0, 0)?;
+    Params::new(setup, 0, 0, &physical)?;
     Some(
         setup
             .channels
@@ -596,11 +630,11 @@ fn whole_frames(length: u64) -> std::ops::Range<u64> {
 /// The cycles a correct decode of the first `length` samples shows, for the content of `content_seed`.
 #[must_use]
 pub fn expected_with(setup: &Setup, seed: u64, content_seed: u64, length: u64) -> Vec<Expected> {
-    let Some(params) = Params::new(setup, seed, content_seed) else {
+    let Some(params) = Params::new(setup, seed, content_seed, &physical) else {
         return Vec::new();
     };
     whole_frames(length)
-        .flat_map(|k| params.cycles(k))
+        .flat_map(|k| params.cycles(&in_samples, k))
         .collect()
 }
 
@@ -613,10 +647,110 @@ pub fn expected(setup: &Setup, seed: u64, length: u64) -> Vec<Expected> {
 /// The errors planted in the frames that end within `length` samples.
 #[must_use]
 pub fn expected_errors(setup: &Setup, seed: u64, length: u64) -> Vec<PlantedError> {
-    let Some(params) = Params::new(setup, seed, 0) else {
+    let Some(params) = Params::new(setup, seed, own_content(setup, seed), &physical) else {
         return Vec::new();
     };
     whole_frames(length)
-        .filter_map(|k| params.error(k))
+        .filter_map(|k| params.error(&in_samples, k))
         .collect()
+}
+
+// ---- lines on the pins of a PCF8574 (the backpack of a display, research R10) ----------------------
+
+/// The expander whose pins are every line of a setup: one `pcf8574` instance of the capture.
+fn expander_of<'a>(setup: &Setup, all: &'a [Setup]) -> Option<&'a Setup> {
+    let mut instance = None;
+    for channel in setup.channels.values() {
+        let ChannelRef::Virtual { instance: of, .. } = channel else {
+            return None;
+        };
+        if instance.is_some_and(|i| i != *of) {
+            return None;
+        }
+        instance = Some(*of);
+    }
+    let instance = instance?;
+    all.iter()
+        .find(|s| s.instance == instance && s.decoder == crate::decoders::pcf8574::ID)
+}
+
+/// The pin of `expander` that a channel is.
+fn pin_of(expander: u32) -> impl Fn(ChannelRef) -> Option<u8> {
+    move |channel| match channel {
+        ChannelRef::Virtual { instance, channel } if instance == expander && channel < 8 => {
+            Some(channel)
+        }
+        _ => None,
+    }
+}
+
+/// The claim of a Parallel setup whose lines are pins of one expander: the expander's generator, below
+/// it, writes the states of the cycles, and its claim takes the place of the expander's own.
+#[must_use]
+pub fn stacked_claim(setup: &Setup, all: &[Setup]) -> Option<Claim> {
+    let expander = expander_of(setup, all)?;
+    let place = pin_of(expander.instance);
+    Params::new(setup, 0, 0, &place)?;
+    let setup = setup.clone();
+    let pins: super::pcf8574::MakePins = Arc::new(move |seed| {
+        let params = Params::new(&setup, seed, own_content(&setup, seed), &place)?;
+        Some(Arc::new(move |f| params.pin_state(f)) as super::pcf8574::PinSource)
+    });
+    super::pcf8574::claim_with_pins(expander, all, pins)
+}
+
+/// Where an offset of a frame is in the capture: `(frame, offset) -> position`.
+type Positions = Box<dyn Fn(u64, u64) -> u64>;
+
+/// The parameters of a setup among the setups of a capture, and where an offset of a frame is: on
+/// physical lines or on the pins of an expander.
+fn placed(
+    setup: &Setup,
+    all: &[Setup],
+    seed: u64,
+    content_seed: u64,
+    length: u64,
+) -> Option<(Params, Positions, u64)> {
+    if let Some(params) = Params::new(setup, seed, content_seed, &physical) {
+        return Some((params, Box::new(in_samples), length / FRAME));
+    }
+    let expander = expander_of(setup, all)?.clone();
+    let params = Params::new(setup, seed, content_seed, &pin_of(expander.instance))?;
+    let all = all.to_vec();
+    // The cycles whose last write ends within the length.
+    let mut frames = 0;
+    while super::pcf8574::frame_end(&expander, &all, seed, write_of(frames, STROBE_END))? <= length
+    {
+        frames += 1;
+    }
+    let at = move |k: u64, offset: u64| {
+        super::pcf8574::write_effect(&expander, &all, seed, write_of(k, offset)).unwrap_or(0)
+    };
+    Some((params, Box::new(at), frames))
+}
+
+/// The cycles a correct decode of the first `length` samples shows, for a setup among the setups of a
+/// capture: on physical lines as [`expected`], or on the pins of an expander.
+#[must_use]
+pub fn expected_in(setup: &Setup, all: &[Setup], seed: u64, length: u64) -> Vec<Expected> {
+    let Some((params, at, frames)) = placed(setup, all, seed, own_content(setup, seed), length)
+    else {
+        return Vec::new();
+    };
+    (0..frames).flat_map(|k| params.cycles(&at, k)).collect()
+}
+
+/// The errors planted in the cycles that end within `length` samples, as [`expected_in`].
+#[must_use]
+pub fn expected_errors_in(
+    setup: &Setup,
+    all: &[Setup],
+    seed: u64,
+    length: u64,
+) -> Vec<PlantedError> {
+    let Some((params, at, frames)) = placed(setup, all, seed, own_content(setup, seed), length)
+    else {
+        return Vec::new();
+    };
+    (0..frames).filter_map(|k| params.error(&at, k)).collect()
 }

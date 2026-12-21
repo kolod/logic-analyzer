@@ -441,3 +441,207 @@ fn the_results_do_not_depend_on_the_chunks() {
         }
     }
 }
+
+/// T031: a display behind an I2C backpack. The generator of Parallel gives the expander's generator the
+/// states of its cycles; I2C, the expander and Parallel decode them as the application does, each in
+/// its own job, Parallel reading the expander's pins.
+mod backpack {
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::{RATE, Shown, got, planted, row_1, wanted};
+    use crate::common::parallel::Fields;
+    use crate::common::{Part, capture_from_parts};
+    use la_decoders::ChannelRef;
+    use la_decoders::decoders::{i2c, parallel, pcf8574};
+    use la_decoders::descriptor::Descriptor;
+    use la_decoders::generators::parallel::{expected_errors_in, expected_in};
+    use la_decoders::model::Annotation;
+    use la_decoders::registry::Registry;
+    use la_decoders::run::{
+        ChunkLimits, Deadlines, DerivedSource, Ended, Job, JobEnd, JobSpec, Outcome,
+    };
+    use la_decoders::setup::{InstanceId, Setup, Source, Value};
+    use la_decoders::stack::ItemStream;
+    use la_decoders::store::{Budget, Limits};
+    use la_storage::Capture;
+
+    const LENGTH: usize = 40_000;
+
+    /// I2C (1) on channels 0 and 1, an expander (2) on it, and Parallel (3) on the expander's pins with
+    /// the backpack preset.
+    fn setups(errors: bool) -> Vec<Setup> {
+        let mut lower = Setup::new(1, i2c::ID);
+        lower.channels.insert("scl".into(), ChannelRef::Physical(0));
+        lower.channels.insert("sda".into(), ChannelRef::Physical(1));
+        let mut expander = Setup::new(2, pcf8574::ID);
+        expander.source = Source::Instance(1);
+        expander.options.insert("address".into(), Value::Integer(7));
+        let mut display = Setup::new(3, parallel::ID);
+        let pin = |channel| ChannelRef::Virtual {
+            instance: 2,
+            channel,
+        };
+        for (role, channel) in [("rs", 0), ("rw", 1), ("e", 2)] {
+            display.channels.insert(role.into(), pin(channel));
+        }
+        for line in 0..4_u8 {
+            display.channels.insert(format!("d{line}"), pin(line + 4));
+        }
+        let preset = parallel::DESCRIPTOR
+            .presets
+            .iter()
+            .find(|p| p.id == "hd44780_backpack")
+            .unwrap();
+        display
+            .options
+            .insert("preset".into(), Value::Choice(preset.id.into()));
+        for (option, value) in preset.options {
+            display
+                .options
+                .insert((*option).into(), Value::Choice((*value).into()));
+        }
+        if errors {
+            display.generator.insert("errors".into(), 1);
+            display.generator.insert("error_rate".into(), 3);
+        }
+        vec![lower, expander, display]
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn spawn(
+        capture: &Capture,
+        setup: &Setup,
+        descriptor: &'static Descriptor,
+        output: ItemStream,
+        inputs: Vec<(u8, ItemStream)>,
+        sources: Vec<(InstanceId, DerivedSource)>,
+        channels: Option<DerivedSource>,
+    ) -> Job {
+        Job::spawn(JobSpec {
+            descriptor,
+            run: Registry::builtin().create(setup).unwrap(),
+            setup: setup.clone(),
+            capture: Arc::new(capture.reader()),
+            chunk_limits: ChunkLimits::default(),
+            limits: Limits::default(),
+            budget: Budget::new(1 << 30),
+            deadlines: Deadlines::default(),
+            output,
+            inputs,
+            channel_sources: sources,
+            channel_output: channels,
+        })
+    }
+
+    fn wait(job: &mut Job) -> JobEnd {
+        let started = Instant::now();
+        loop {
+            if let Some(ended) = job.poll() {
+                return match ended {
+                    Ended::Done(end) => end,
+                    Ended::Panicked { failure, .. } => panic!("{failure}"),
+                };
+            }
+            assert!(started.elapsed() < Duration::from_secs(60), "did not end");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    /// Generates with the registry's claims and decodes the stack: Parallel's items and lane.
+    fn round(all: &[Setup], seed: u64) -> (Vec<la_decoders::model::Item>, Vec<Annotation>) {
+        let claims = Registry::builtin().claims(all);
+        // One claim: Parallel's, through the expander, in place of the expander's and of I2C's.
+        assert_eq!(claims.len(), 1);
+        assert_eq!(claims[0].channels, 0b11);
+        let mut words = vec![0_u32; LENGTH];
+        (claims[0].make)(seed, RATE).unwrap().fill(0, &mut words);
+        let mut capture = capture_from_parts(2, RATE, &[Part::Samples(words)]);
+        capture.close().unwrap();
+        let i2c_items = ItemStream::new();
+        let pins = DerivedSource::new();
+        let items = ItemStream::new();
+        let mut jobs = [
+            spawn(
+                &capture,
+                &all[0],
+                &i2c::DESCRIPTOR,
+                i2c_items.clone(),
+                Vec::new(),
+                Vec::new(),
+                None,
+            ),
+            spawn(
+                &capture,
+                &all[1],
+                &pcf8574::DESCRIPTOR,
+                ItemStream::new(),
+                vec![(0, i2c_items)],
+                Vec::new(),
+                Some(pins.clone()),
+            ),
+            spawn(
+                &capture,
+                &all[2],
+                &parallel::DESCRIPTOR,
+                items.clone(),
+                Vec::new(),
+                vec![(2, pins)],
+                None,
+            ),
+        ];
+        let mut ends: Vec<JobEnd> = jobs.iter_mut().map(wait).collect();
+        for end in &ends {
+            assert_eq!(end.outcome.as_ref().unwrap(), &Outcome::Complete);
+        }
+        let display = ends.pop().unwrap();
+        let lane = display
+            .results
+            .lane
+            .window(0, u64::MAX)
+            .iter()
+            .map(|e| e.annotation.clone())
+            .collect();
+        (items.items(), lane)
+    }
+
+    fn compared(items: &[la_decoders::model::Item]) -> Vec<Shown> {
+        items
+            .iter()
+            .map(|i| got((i.start, i.end), &Fields::parse(i)))
+            .collect()
+    }
+
+    #[test]
+    fn the_cycles_come_back_through_the_expander() {
+        let all = setups(false);
+        for seed in 0..8_u64 {
+            let (items, lane) = round(&all, seed);
+            let want: Vec<Shown> = expected_in(&all[2], &all, seed, LENGTH as u64)
+                .iter()
+                .map(wanted)
+                .collect();
+            assert!(want.len() >= 10, "{} cycles", want.len());
+            assert_eq!(compared(&items), want, "seed {seed}");
+            assert!(row_1(&lane).is_empty(), "seed {seed}: {:?}", row_1(&lane));
+        }
+    }
+
+    #[test]
+    fn data_changed_with_the_fall_of_e_is_unstable_on_each_such_cycle() {
+        let all = setups(true);
+        let mut planted_any = false;
+        for seed in 0..8_u64 {
+            let (items, lane) = round(&all, seed);
+            let errors = expected_errors_in(&all[2], &all, seed, LENGTH as u64);
+            planted_any |= !errors.is_empty();
+            assert_eq!(row_1(&lane), planted(&errors), "seed {seed}");
+            let want: Vec<Shown> = expected_in(&all[2], &all, seed, LENGTH as u64)
+                .iter()
+                .map(wanted)
+                .collect();
+            assert_eq!(compared(&items), want, "seed {seed}");
+        }
+        assert!(planted_any);
+    }
+}

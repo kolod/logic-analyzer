@@ -476,3 +476,126 @@ fn the_preset_i8051_fills_the_multiplexed_bus() {
         );
     }
 }
+
+/// T030: the backpack preset takes its lines from the pins of one PCF8574 instance.
+mod backpack {
+    use super::common::{TempDir, finished_shell};
+    use super::{add_parallel, done, setup_of};
+    use la_decoders::ChannelRef;
+    use la_decoders::setup::{Source, Value};
+    use la_host::{Command, Shell};
+
+    fn add(shell: &mut Shell, decoder: &str) -> u32 {
+        done(
+            shell,
+            Command::AddDecoder {
+                decoder: decoder.into(),
+            },
+        );
+        shell.state().decoders.instances.last().unwrap().id
+    }
+
+    /// An I2C instance and `count` expanders reading it.
+    fn expanders(shell: &mut Shell, count: usize) -> Vec<u32> {
+        let i2c = add(shell, "i2c");
+        (0..count)
+            .map(|_| {
+                let expander = add(shell, "pcf8574");
+                done(
+                    shell,
+                    Command::StackDecoder {
+                        id: expander,
+                        source: Source::Instance(i2c),
+                    },
+                );
+                expander
+            })
+            .collect()
+    }
+
+    fn pin(instance: u32, channel: u8) -> ChannelRef {
+        ChannelRef::Virtual { instance, channel }
+    }
+
+    fn preset(shell: &mut Shell, id: u32) {
+        done(
+            shell,
+            Command::SetDecoderOption {
+                id,
+                option: "preset".into(),
+                value: Value::Choice("hd44780_backpack".into()),
+            },
+        );
+    }
+
+    #[test]
+    fn one_expander_gives_every_line() {
+        let dir = TempDir::new("presets-backpack-one");
+        let mut shell = finished_shell(&dir, 0b11, 10_000, 3);
+        let expander = expanders(&mut shell, 1)[0];
+        let id = add_parallel(&mut shell);
+        preset(&mut shell, id);
+        let setup = setup_of(&shell, id);
+        let mut expected = std::collections::BTreeMap::new();
+        expected.insert("rs".to_owned(), pin(expander, 0));
+        expected.insert("rw".to_owned(), pin(expander, 1));
+        expected.insert("e".to_owned(), pin(expander, 2));
+        for line in 0..4_u8 {
+            expected.insert(format!("d{line}"), pin(expander, line + 4));
+        }
+        assert_eq!(setup.channels, expected);
+        assert_eq!(setup.filled_roles().count(), 7);
+        for (option, value) in [("e_level", "high"), ("e_edge", "end"), ("rw_read", "high")] {
+            assert_eq!(
+                setup.options.get(option),
+                Some(&Value::Choice(value.into())),
+                "{option}"
+            );
+        }
+    }
+
+    #[test]
+    fn two_expanders_leave_the_roles_empty() {
+        let dir = TempDir::new("presets-backpack-two");
+        let mut shell = finished_shell(&dir, 0b11, 10_000, 3);
+        expanders(&mut shell, 2);
+        let id = add_parallel(&mut shell);
+        preset(&mut shell, id);
+        let setup = setup_of(&shell, id);
+        for role in ["rs", "rw", "e", "d0"] {
+            assert!(!setup.channels.contains_key(role), "{role}");
+        }
+    }
+
+    #[test]
+    fn a_role_set_by_hand_is_kept() {
+        let dir = TempDir::new("presets-backpack-hand");
+        let mut shell = finished_shell(&dir, 0b111, 10_000, 3);
+        let expander = expanders(&mut shell, 1)[0];
+        let id = add_parallel(&mut shell);
+        preset(&mut shell, id);
+        // E by hand on a channel of the capture, then the preset again.
+        done(
+            &mut shell,
+            Command::SetDecoderChannel {
+                id,
+                role: "e".into(),
+                channel: Some(ChannelRef::Physical(2)),
+            },
+        );
+        done(
+            &mut shell,
+            Command::SetDecoderOption {
+                id,
+                option: "preset".into(),
+                value: Value::Choice("none".into()),
+            },
+        );
+        preset(&mut shell, id);
+        let setup = setup_of(&shell, id);
+        assert_eq!(setup.channels.get("e"), Some(&ChannelRef::Physical(2)));
+        assert!(!setup.is_filled("e"));
+        assert_eq!(setup.channels.get("rs"), Some(&pin(expander, 0)));
+        assert!(setup.is_filled("rs"));
+    }
+}
