@@ -258,7 +258,6 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     options: &OPTIONS,
     input: Input::Signals,
     outputs: &[ITEM],
-    // The generator comes with user story 5 (T034).
     generator: true,
     lane_rows: 2,
     needs_one_of: &[],
@@ -316,6 +315,7 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
         io_m_io_high: choice("io_m_io")? == "high",
         cs_active_high: choice("cs_level")? == "high",
         overlap: false,
+        pending: Vec::new(),
         ale: setup
             .channels
             .contains_key("ale")

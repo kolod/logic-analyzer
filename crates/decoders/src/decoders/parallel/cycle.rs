@@ -81,6 +81,9 @@ pub(super) struct Parallel {
     pub(super) overlap: bool,
     /// ALE, when it has a channel.
     pub(super) ale: Option<Ale>,
+    /// Items made and not emitted yet: a pulse in progress may still make one that ends before them
+    /// (a strobe that samples at its start, with another pulse inside it).
+    pub(super) pending: Vec<Item>,
 }
 
 /// The address latch enable (research R7).
@@ -439,13 +442,36 @@ impl Parallel {
             text,
             error: false,
         })?;
-        sink.emit(Item {
+        self.pending.push(Item {
             kind: ITEM,
             start,
             end: sampled.edge.saturating_add(1),
             payload: Payload::Bytes(payload),
             error,
-        })?;
+        });
+        Ok(())
+    }
+
+    /// Emits, in the order of their ends, the items no pulse in progress can come before: all of them
+    /// when `all`.
+    fn release(&mut self, all: bool, sink: &mut Sink) -> Result<(), DecodeError> {
+        let limit = if all {
+            None
+        } else {
+            self.strobes
+                .iter()
+                .filter_map(|s| s.pulse)
+                .min()
+                .map(|start| start.saturating_add(1))
+        };
+        self.pending.sort_by_key(|item| (item.end, item.start));
+        let ready = match limit {
+            None => self.pending.len(),
+            Some(limit) => self.pending.partition_point(|item| item.end <= limit),
+        };
+        for item in self.pending.drain(..ready) {
+            sink.emit(item)?;
+        }
         Ok(())
     }
 }
@@ -502,20 +528,27 @@ impl Run for Parallel {
                 continue;
             };
             self.on_edge(index, edge.position, edge.rising, reader, sink)?;
+            self.release(false, sink)?;
         }
         Ok(())
     }
 
     fn final_through(&self) -> Option<u64> {
         let ale = self.ale.as_ref().and_then(|a| a.pulse);
-        self.strobes.iter().filter_map(|s| s.pulse).chain(ale).min()
+        let held = self.pending.iter().map(|item| item.start);
+        self.strobes
+            .iter()
+            .filter_map(|s| s.pulse)
+            .chain(ale)
+            .chain(held)
+            .min()
     }
 
     fn finish(
         &mut self,
         _end: End,
         _reader: &SignalReader,
-        _sink: &mut Sink,
+        sink: &mut Sink,
     ) -> Result<(), DecodeError> {
         // A pulse the capture ends inside makes no cycle.
         for strobe in &mut self.strobes {
@@ -524,6 +557,7 @@ impl Run for Parallel {
         if let Some(ale) = &mut self.ale {
             ale.pulse = None;
         }
+        self.release(true, sink)?;
         Ok(())
     }
 }

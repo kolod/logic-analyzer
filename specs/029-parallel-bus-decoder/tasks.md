@@ -231,14 +231,14 @@ a decoder above.
 
 **Independent Test**: generate, decode and compare for each preset.
 
-- [ ] T027 [P] [US6] Add `testing::parallel_reader` to `crates/decoders/src/testing.rs`: a test decoder that reads
+- [X] T027 [P] [US6] Add `testing::parallel_reader` to `crates/decoders/src/testing.rs`: a test decoder that reads
   `parallel` items and annotates each with its bytes in hexadecimal; its stacked generator gives Parallel a list of
   cycles from a seed.
-- [ ] T028 [P] [US6] Write `crates/decoders/tests/parallel_round_trip.rs`, for every preset but the backpack:
+- [X] T028 [P] [US6] Write `crates/decoders/tests/parallel_round_trip.rs`, for every preset but the backpack:
   - the cycles decoded equal the cycles generated (count, order, direction, space, address, data);
   - with `parallel_reader` above, its content goes down and comes back equal;
   - with errors on, each planted error is reported once at its place, and nothing else.
-- [ ] T029 [US6] Implement `crates/decoders/src/generators/parallel.rs`: frames of fixed length, one cycle each, a
+- [X] T029 [US6] Implement `crates/decoders/src/generators/parallel.rs`: frames of fixed length, one cycle each, a
   pure function of the seed and the frame; the preset's strobe, level and edge; the claim of the role channels;
   errors `unstable` and `overlap`; register it in `crates/decoders/src/registry.rs` (plain and stacked). The case of
   `parallel` in `crates/decoders/tests/version_guard.rs` uses the generator instead of its signal made by hand. T028

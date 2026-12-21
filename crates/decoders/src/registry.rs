@@ -98,6 +98,10 @@ impl Registry {
         registry
             .generators
             .push((crate::decoders::i2c::ID, crate::generators::i2c::claim));
+        registry.generators.push((
+            crate::decoders::parallel::ID,
+            crate::generators::parallel::claim,
+        ));
         registry
             .group_generators
             .push((crate::decoders::spi::ID, crate::generators::spi::claims));

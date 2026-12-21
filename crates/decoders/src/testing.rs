@@ -121,6 +121,16 @@ pub static MODBUS_READER: Descriptor = Descriptor {
     outputs: &[],
     ..descriptor("test.modbus_reader")
 };
+/// Reads the `parallel` items of the Parallel decoder and annotates every one with its payload as
+/// hexadecimal text (a trailing `!` marks an item with the error flag): the upper decoder of the
+/// Parallel round trip. Its stacked generator ([`parallel_reader_claim`]) gives the Parallel instance
+/// below it cycles of its own content.
+pub static PARALLEL_READER: Descriptor = Descriptor {
+    signals: &[],
+    input: Input::Items("parallel"),
+    outputs: &[],
+    ..descriptor("test.parallel_reader")
+};
 /// Counts chunks and emits a range for each: the healthy neighbour of the faulty ones.
 pub static HEALTHY: Descriptor = descriptor("test.healthy");
 /// Healthy, but takes 20 ms for every chunk.
@@ -146,6 +156,7 @@ enum Kind0 {
     Roles,
     I2cReader,
     ModbusReader,
+    ParallelReader,
     Slow,
     ReturnsError,
     Panics,
@@ -192,7 +203,11 @@ impl Run for Fixture {
             end: chunk.end,
         };
         match self.kind {
-            Kind0::Upper | Kind0::Roles | Kind0::I2cReader | Kind0::ModbusReader => {}
+            Kind0::Upper
+            | Kind0::Roles
+            | Kind0::I2cReader
+            | Kind0::ModbusReader
+            | Kind0::ParallelReader => {}
             Kind0::Lower => {
                 sink.emit(Item {
                     kind: "byte",
@@ -318,7 +333,10 @@ impl Run for Fixture {
             }
             return Ok(());
         }
-        if matches!(self.kind, Kind0::I2cReader | Kind0::ModbusReader) {
+        if matches!(
+            self.kind,
+            Kind0::I2cReader | Kind0::ModbusReader | Kind0::ParallelReader
+        ) {
             for item in &chunk.items {
                 let mut text = String::new();
                 if let Payload::Bytes(bytes) = &item.payload {
@@ -402,6 +420,7 @@ create!(create_upper, Kind0::Upper);
 create!(create_roles, Kind0::Roles);
 create!(create_i2c_reader, Kind0::I2cReader);
 create!(create_modbus_reader, Kind0::ModbusReader);
+create!(create_parallel_reader, Kind0::ParallelReader);
 create!(create_returns_error, Kind0::ReturnsError);
 create!(create_panics, Kind0::Panics);
 create!(create_never_returns, Kind0::NeverReturns);
@@ -602,6 +621,7 @@ pub fn fixtures() -> Vec<(&'static Descriptor, crate::registry::Create)> {
         (&TWO_ROLES, create_roles),
         (&I2C_READER, create_i2c_reader),
         (&MODBUS_READER, create_modbus_reader),
+        (&PARALLEL_READER, create_parallel_reader),
         (&RETURNS_ERROR, create_returns_error),
         (&PANICS, create_panics),
         (&NEVER_RETURNS, create_never_returns),
@@ -650,4 +670,27 @@ pub fn setup_above(descriptor: &Descriptor, instance: u32, below: u32) -> Setup 
     let mut setup = Setup::new(instance, descriptor.id);
     setup.source = crate::setup::Source::Instance(below);
     setup
+}
+
+/// The seed of the content [`PARALLEL_READER`] gives the Parallel instance below it, for the seed of the
+/// capture.
+#[must_use]
+pub fn parallel_reader_content(seed: u64) -> u64 {
+    crate::generators::clocked_bits::instance_seed(seed ^ 0x2EAD, 0)
+}
+
+/// The stacked generator of [`PARALLEL_READER`]: the Parallel instance it reads makes cycles of the
+/// content of [`parallel_reader_content`] (register it with `Registry::register_stacked_generator`).
+#[must_use]
+pub fn parallel_reader_claim(
+    setup: &Setup,
+    all: &[Setup],
+) -> Option<crate::generators::composite::Claim> {
+    let crate::setup::Source::Instance(below) = setup.source else {
+        return None;
+    };
+    let lower = all
+        .iter()
+        .find(|s| s.instance == below && s.decoder == crate::decoders::parallel::ID)?;
+    crate::generators::parallel::claim_with(lower, Some(parallel_reader_content))
 }

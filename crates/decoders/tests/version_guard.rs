@@ -38,7 +38,7 @@ const TABLE: [(&str, u16, u64); 7] = [
     ("uart", 1, 0x6913_3d5f_0a1f_eba4),
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
-    ("parallel", 1, 0xb912_4cac_800a_30ae),
+    ("parallel", 1, 0xce6b_b9b2_4064_2a78),
 ];
 
 /// The seeds the generators run with.
@@ -143,8 +143,6 @@ fn interface(d: &Descriptor) -> String {
 /// A capture the guard decodes: the setups of a stack, the decoder under test last.
 struct Case {
     setups: Vec<Setup>,
-    /// The signal by hand, for a decoder whose generator is not there yet; `None`: the generators'.
-    signal: Option<fn(u64, usize) -> Vec<u32>>,
     channels: u8,
     rate: u64,
     length: usize,
@@ -183,7 +181,6 @@ fn case(id: &str) -> Case {
             physical(&mut setup, "clock", 0);
             physical(&mut setup, "data", 1);
             Case {
-                signal: None,
                 setups: vec![with_errors(setup)],
                 channels: 2,
                 rate: 1_000_000,
@@ -191,7 +188,6 @@ fn case(id: &str) -> Case {
             }
         }
         "i2c" => Case {
-            signal: None,
             setups: vec![with_errors(i2c(1))],
             channels: 2,
             rate: 1_000_000,
@@ -203,7 +199,6 @@ fn case(id: &str) -> Case {
                 physical(&mut setup, role, channel);
             }
             Case {
-                signal: None,
                 setups: vec![with_errors(setup)],
                 channels: 4,
                 rate: 1_000_000,
@@ -211,7 +206,6 @@ fn case(id: &str) -> Case {
             }
         }
         "uart" => Case {
-            signal: None,
             setups: vec![with_errors(uart(1, 0))],
             channels: 1,
             rate: 1_000_000,
@@ -222,7 +216,6 @@ fn case(id: &str) -> Case {
             modbus.inputs.insert("tx".into(), 1);
             modbus.inputs.insert("rx".into(), 2);
             Case {
-                signal: None,
                 setups: vec![uart(1, 0), uart(2, 1), with_errors(modbus)],
                 channels: 2,
                 rate: 1_000_000,
@@ -234,7 +227,6 @@ fn case(id: &str) -> Case {
             expander.source = Source::Instance(1);
             expander.options.insert("address".into(), Value::Integer(5));
             Case {
-                signal: None,
                 setups: vec![i2c(1), with_errors(expander)],
                 channels: 2,
                 rate: 1_000_000,
@@ -256,8 +248,7 @@ fn case(id: &str) -> Case {
                     .insert(option.into(), Value::Choice(value.into()));
             }
             Case {
-                signal: Some(parallel_signal),
-                setups: vec![setup],
+                setups: vec![with_errors(setup)],
                 channels: 11,
                 rate: 1_000_000,
                 length: 100_000,
@@ -267,25 +258,8 @@ fn case(id: &str) -> Case {
     }
 }
 
-/// Cycles of 40 samples: the data a function of the seed and the cycle, E high from 10 to 30, RS the
-/// cycle's lowest bit, R/W low; a write on a display wired directly. Until the generator of T029.
-fn parallel_signal(seed: u64, length: usize) -> Vec<u32> {
-    (0..length)
-        .map(|i| {
-            let cycle = (i / 40) as u64;
-            let data = (seed.wrapping_mul(31).wrapping_add(cycle) & 0xff) as u32;
-            let e = u32::from((10..30).contains(&(i % 40))) << 8;
-            let rs = ((cycle & 1) as u32) << 9;
-            data | e | rs
-        })
-        .collect()
-}
-
 /// The signal of the generators of a case.
 fn generate(registry: &Registry, case: &Case, seed: u64) -> Vec<u32> {
-    if let Some(signal) = case.signal {
-        return signal(seed, case.length);
-    }
     let mut words = vec![0_u32; case.length];
     let mut part = vec![0_u32; case.length];
     let claims = registry.claims(&case.setups);
