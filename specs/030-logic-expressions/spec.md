@@ -232,8 +232,8 @@ inputs change, the two captures are equal, and the outputs equal the reference e
 - Names in another case (`a(3)` for `A(3)`, `Cs_Lcd`): VHDL ignores case; the formulas do too, and an output keeps the
   case it was written in.
 - A name that is a word of the language (`and`, `else`) or not a VHDL name (`3X`, `A__B`): refused with a message.
-- An output whose name is also the name of an input or of a channel of the capture: refused, since a picker would show
-  two channels of one name.
+- An output whose name is also the name of an input of the same decoder: refused. It may equal the name of a channel
+  of the capture, since the pickers show it with its decoder (`logic_1.CS`).
 - A slice in the wrong direction (`A(12 downto 15)`) or written with `to` (`A(12 to 15)`): refused, with a message
   that asks for `downto` with the higher index first, the order of the bits of a bus.
 - A constant written as bits, in hexadecimal or as one bit (`"1000"`, `x"8"`, `b"1000"`, `'1'`), and `x"8"` against
@@ -293,7 +293,7 @@ inputs change, the two captures are equal, and the outputs equal the reference e
 - **FR-010**: Each error MUST be shown in the block with the line, the column and a message in the user's language:
   a syntax error, a name that is not an input or an output above, an index or a slice outside its bus, a constant and
   a slice of different widths, an output assigned twice, a loop or a use before definition, an output name that
-  clashes with a channel, a word of the language used as a name, and a limit exceeded.
+  clashes with an input, a word of the language used as a name, and a limit exceeded.
 - **FR-011**: While the formulas have an error, the decoder MUST keep the outputs of the last formulas that were
   right, and MUST say that it shows those.
 - **FR-012**: A decoder that reads an output that the new formulas no longer define MUST lose that channel, with one
@@ -315,8 +315,8 @@ inputs change, the two captures are equal, and the outputs equal the reference e
 
 **The lane, saving and limits**
 
-- **FR-017**: The lane of the decoder MUST show, when the formulas have errors, one mark that says so; it shows no
-  other annotation.
+- **FR-017**: The lane of the decoder MUST show no annotation of its own: the formulas that apply never have an error
+  (a text with errors is not applied, FR-011), and the decoder is marked incomplete while an input has no channel.
 - **FR-017a**: An output that applying the formulas creates MUST be shown at once as a lane under the decoder's lane,
   in the order of the formulas; an output that leaves the formulas MUST take its lane with it; a lane the user hid
   MUST stay hidden when the formulas are applied again. Otherwise the lanes of the outputs behave as those of the

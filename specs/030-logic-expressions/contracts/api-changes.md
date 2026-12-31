@@ -1,0 +1,47 @@
+# Contract: decoder API 2.2, host API 5.3 and `DECO` 5
+
+## Decoder API 2.2 (`docs/decoder-api.md`)
+
+Additive: a decoder of 2.1 gets `None` for the new fields, and its behaviour is unchanged.
+
+- `OptionKind::Text { max_bytes: u32, multiline: bool }` and `Value::Text(String)`. A text value is sanitised like a
+  name (no control characters except LF and TAB when `multiline`) and at most `max_bytes` bytes. The default is
+  empty.
+- `Descriptor::check_text: Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` (setup, option id, text):
+  `TextIssue { line: u32, column: u32, length: u32, key: &'static str, args: Vec<(&'static str, String)> }`. Called by
+  the host and by setup validation; a setup whose text has issues is not valid.
+- `Descriptor::channels_of: Option<fn(&Setup) -> Vec<String>>`: the channels the instance publishes, in order, each
+  a valid virtual channel name, at most `MAX_VIRTUAL_CHANNELS`. When set, `virtual_channels` must be empty, and every
+  use of the published channels (validation of `ChannelRef::Virtual`, `Sink::set_virtual_channels`, the host's
+  pickers and lanes) takes the names from it.
+- `Descriptor::free_inputs: Option<FreeInputs { max_lines: u8 }>`: roles `{name}.{line}`, where `name` is accepted by
+  the decoder (`fn(&str) -> bool` in `FreeInputs`) and `line` is 0 to 31, the lines of one name from 0 without a gap;
+  at most `max_lines` roles. The reader sees them as buses with the prefix `{name}.`.
+- The registry checks: `channels_of` with an empty `virtual_channels`; `free_inputs` with no `signals` and no `buses`.
+
+## Host API 5.3 (`docs/host-api.md`)
+
+Additive:
+
+| Command or field | Change |
+|---|---|
+| `SetDecoderOption` with `Value::Text` | checked by `check_text`; refused with `decoder.text_invalid`, the issues in `DecoderRefusal::issues` |
+| `DecoderRefusal::issues` | new: `Vec<TextIssueView { line, column, length, text }>`, the message localised |
+| `RenameDecoderInput { id, from, to }` | new, for a decoder with free inputs |
+| `RemoveDecoderInput { id, name }` | new; refused with `decoder.input_in_use` while the text names it |
+| channels by name | after a change of `channels_of`: readers, `VLAN` lanes and bus lines remapped by name; the removed ones cleared, one notice `notice-outputs-removed` |
+| `CatalogueEntry::options` | text options with their limits |
+| `InstanceView::channels` | the published names, from `channels_of` or the descriptor |
+| lanes of new outputs | after a change of `channels_of`, a lane for each name that was not published before; the lanes of the others are kept as they are, hidden ones included |
+
+New codes: `decoder.text_invalid`, `decoder.input_in_use`.
+
+## `DECO` version 5
+
+As version 4, except:
+
+- an option value tag 3: `Text`, a string of 0 to 16 000 bytes, validated against the option's `Text` kind;
+- **Writer**: version 5 when a record has a text value, else as before (4 or 3). The output stays canonical.
+- **Reader**: reads 3, 4 and 5; version 5 with no record that needs it is `Invalid`. A version above 5 is
+  `Rejection::Newer`. A text that `check_text` refuses keeps the record raw (`decoder.options_skipped`), as an option
+  the reader does not know.
