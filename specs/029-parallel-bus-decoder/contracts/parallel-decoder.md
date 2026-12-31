@@ -66,7 +66,7 @@ The edge that sampled each cycle gets an edge arrow on its strobe channel, as Cl
 
 ## Generator
 
-Options: `errors` (boolean, off), `error_rate` (integer 2..=1000, 20).
+Options: `errors` (boolean, off), `error_rate` (integer, at least 2, 8: the keys and default of Clocked bits).
 
 - Frames of fixed length per sample rate; frame `k` is one cycle, a pure function of the seed and `k`, with the
   preset's strobe, level and edge, a pseudo-random address (when `a` is assigned) and data.
