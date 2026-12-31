@@ -1,7 +1,7 @@
 //! What the user chooses for one decoder instance, and the rules a choice must obey
 //! (`data-model.md`, "Decoder setup").
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use la_core::Error;
 
@@ -68,6 +68,9 @@ pub struct Setup {
     pub lane_visible: bool,
     /// The options of the generator of the decoder, kept with the instance.
     pub generator: BTreeMap<String, i64>,
+    /// The roles filled by a preset or by a name (decoder API 2.1), not by the user. Only the roles
+    /// that also have a channel count: see [`Setup::is_filled`].
+    pub filled: BTreeSet<String>,
 }
 
 impl Setup {
@@ -85,7 +88,21 @@ impl Setup {
             options: BTreeMap::new(),
             lane_visible: true,
             generator: BTreeMap::new(),
+            filled: BTreeSet::new(),
         }
+    }
+
+    /// Whether `role` has a channel that a preset or a name filled (not the user).
+    #[must_use]
+    pub fn is_filled(&self, role: &str) -> bool {
+        self.channels.contains_key(role) && self.filled.contains(role)
+    }
+
+    /// The roles that have a channel a preset or a name filled, in ascending order.
+    pub fn filled_roles(&self) -> impl Iterator<Item = &String> {
+        self.filled
+            .iter()
+            .filter(|role| self.channels.contains_key(role.as_str()))
     }
 
     /// The instances this one reads: the `source` instance, the instances of `inputs` in role order,

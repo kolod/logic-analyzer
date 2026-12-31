@@ -29,3 +29,13 @@ pub fn sanitize(text: &str) -> String {
     let filtered: String = text.chars().filter(|c| !is_removed(*c)).collect();
     filtered.trim().to_owned()
 }
+
+/// As [`sanitize`], keeping `text` itself when there is nothing to remove (no allocation).
+#[must_use]
+pub fn sanitize_owned(text: String) -> String {
+    if text.chars().any(is_removed) || text.trim().len() != text.len() {
+        sanitize(&text)
+    } else {
+        text
+    }
+}

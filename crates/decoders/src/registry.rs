@@ -85,6 +85,12 @@ impl Registry {
         ) {
             tracing::error!(code = e.code(), "a built-in decoder was not registered");
         }
+        if let Err(e) = registry.register_decoder(
+            &crate::decoders::parallel::DESCRIPTOR,
+            crate::decoders::parallel::create,
+        ) {
+            tracing::error!(code = e.code(), "a built-in decoder was not registered");
+        }
         registry.generators.push((
             crate::decoders::clocked_bits::ID,
             crate::generators::clocked_bits::claim,
@@ -92,6 +98,10 @@ impl Registry {
         registry
             .generators
             .push((crate::decoders::i2c::ID, crate::generators::i2c::claim));
+        registry.generators.push((
+            crate::decoders::parallel::ID,
+            crate::generators::parallel::claim,
+        ));
         registry
             .group_generators
             .push((crate::decoders::spi::ID, crate::generators::spi::claims));
@@ -101,6 +111,11 @@ impl Registry {
         registry.register_stacked_generator(
             crate::decoders::modbus::ID,
             crate::generators::modbus::claim,
+        );
+        // Before the expander's: a Parallel instance on its pins makes what it writes.
+        registry.register_stacked_generator(
+            crate::decoders::parallel::ID,
+            crate::generators::parallel::stacked_claim,
         );
         registry.register_stacked_generator(
             crate::decoders::pcf8574::ID,

@@ -9,7 +9,7 @@ pub const MAX_LANE_ROWS: usize = 3;
 /// The most signal roles a decoder can have.
 pub const MAX_SIGNALS: usize = 16;
 /// The most options a decoder can have.
-pub const MAX_OPTIONS: usize = 16;
+pub const MAX_OPTIONS: usize = 24;
 /// The longest identifier (decoder id, role, option, choice value), in characters.
 pub const MAX_ID_LEN: usize = 48;
 /// The most virtual channels a decoder can publish (decoder API 2.0).
@@ -20,6 +20,12 @@ pub const MAX_VIRTUAL_NAME_LEN: usize = 16;
 pub const MAX_BUS_LINES: u8 = 32;
 /// The longest prefix of a bus, in bytes.
 pub const MAX_BUS_PREFIX_LEN: usize = 8;
+/// The longest channel name a role recognises, in bytes (decoder API 2.1).
+pub const MAX_NAME_LEN: usize = 8;
+/// The most presets of one decoder (decoder API 2.1).
+pub const MAX_PRESETS: usize = 16;
+/// The value of the preset option that applies no preset.
+pub const NO_PRESET: &str = "none";
 /// The most channels one instance reads: its signal roles plus the maximum lines of its buses.
 pub const MAX_CHANNELS_READ: usize = 96;
 
@@ -75,6 +81,9 @@ pub struct Signal {
     pub required: bool,
     /// Whether this role may use a channel another role also uses.
     pub may_share: bool,
+    /// The channel names it recognises (decoder API 2.1): upper-case ASCII letters and digits, at most
+    /// [`MAX_NAME_LEN`] bytes each. The host assigns a channel so named; the decoder never reads names.
+    pub names: &'static [&'static str],
 }
 
 /// A channel a decoder publishes (decoder API 2.0): the next decoders read it like a physical one.
@@ -98,6 +107,24 @@ pub struct Bus {
     pub min: u8,
     /// The most lines, 1 to [`MAX_BUS_LINES`], at least `min`.
     pub max: u8,
+    /// The prefixes of the channel names it recognises (decoder API 2.1, `D` for `D0`, `D1` …): as
+    /// [`Signal::names`]. The host fills the bus from a run of channels with one of them.
+    pub names: &'static [&'static str],
+}
+
+/// A preset (decoder API 2.1): values of options and names of channels for a known wiring, applied by
+/// the host when the user chooses it in the option [`Descriptor::preset_option`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Preset {
+    /// The id: a choice of the preset option.
+    pub id: &'static str,
+    /// The message key of the label.
+    pub label: &'static str,
+    /// The `(option id, value id)` it sets, each a `Choice` option of the decoder.
+    pub options: &'static [(&'static str, &'static str)],
+    /// The names it looks for, per role (a signal role, or a bus prefix for a bus), before the role's own
+    /// names.
+    pub names: &'static [(&'static str, &'static [&'static str])],
 }
 
 impl Bus {
@@ -178,6 +205,11 @@ pub struct Descriptor {
     pub buses: &'static [Bus],
     /// The channels it publishes (decoder API 2.0); empty for a decoder that publishes none.
     pub virtual_channels: &'static [VirtualChannel],
+    /// Its presets (decoder API 2.1); empty for most decoders.
+    pub presets: &'static [Preset],
+    /// The `Choice` option that selects a preset: its choices are [`NO_PRESET`] and the ids of
+    /// `presets`. `None` exactly when `presets` is empty.
+    pub preset_option: Option<&'static str>,
 }
 
 /// Splits a role into a prefix of lowercase letters and a number without leading zeros.
@@ -192,6 +224,16 @@ pub(crate) fn split_line(role: &str) -> Option<(&str, u8)> {
         return None;
     }
     Some((prefix, number.parse().ok()?))
+}
+
+/// Whether `name` is a channel name a role may recognise: upper-case ASCII letters and digits, at most
+/// [`MAX_NAME_LEN`] bytes, not empty.
+fn is_channel_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= MAX_NAME_LEN
+        && name
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit())
 }
 
 fn is_virtual_name(name: &str) -> bool {
@@ -328,7 +370,91 @@ impl Descriptor {
             return Err("an output item kind is malformed or repeated".to_owned());
         }
         self.validate_virtual_channels()?;
-        self.validate_buses()
+        self.validate_buses()?;
+        self.validate_names()?;
+        self.validate_presets()
+    }
+
+    fn validate_names(&self) -> Result<(), String> {
+        let lists = self
+            .signals
+            .iter()
+            .map(|s| (s.role, s.names))
+            .chain(self.buses.iter().map(|b| (b.prefix, b.names)));
+        for (role, names) in lists {
+            if let Some(name) = names.iter().find(|n| !is_channel_name(n)) {
+                return Err(format!(
+                    "role `{role}` recognises a malformed name `{name}`"
+                ));
+            }
+            if !unique(names.iter().copied()) {
+                return Err(format!("role `{role}` repeats a name"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_presets(&self) -> Result<(), String> {
+        let Some(option_id) = self.preset_option else {
+            return if self.presets.is_empty() {
+                Ok(())
+            } else {
+                Err("presets without a preset option".to_owned())
+            };
+        };
+        if self.presets.is_empty() || self.presets.len() > MAX_PRESETS {
+            return Err(format!("the presets are not one to {MAX_PRESETS}"));
+        }
+        let Some(OptionKind::Choice { choices, default }) = self.option(option_id).map(|o| o.kind)
+        else {
+            return Err(format!("the preset option `{option_id}` is not a choice"));
+        };
+        if default != NO_PRESET {
+            return Err("the preset option does not default to none".to_owned());
+        }
+        let ids = std::iter::once(NO_PRESET).chain(self.presets.iter().map(|p| p.id));
+        if !unique(ids.clone())
+            || choices.len() != self.presets.len().saturating_add(1)
+            || ids
+                .clone()
+                .any(|id| !choices.iter().any(|(value, _)| *value == id))
+        {
+            return Err("the preset option's choices are not none and the presets".to_owned());
+        }
+        for preset in self.presets {
+            for (option, value) in preset.options {
+                let fits = *option != option_id
+                    && matches!(self.option(option).map(|o| o.kind),
+                        Some(OptionKind::Choice { choices, .. }) if choices.iter().any(|(v, _)| v == value));
+                if !fits {
+                    return Err(format!(
+                        "preset `{}` sets `{option}` to `{value}`, which is not a choice of it",
+                        preset.id
+                    ));
+                }
+            }
+            if !unique(preset.options.iter().map(|(option, _)| *option)) {
+                return Err(format!("preset `{}` sets an option twice", preset.id));
+            }
+            for (role, names) in preset.names {
+                if self.signal(role).is_none() && self.bus(role).is_none() {
+                    return Err(format!(
+                        "preset `{}` names an unknown role `{role}`",
+                        preset.id
+                    ));
+                }
+                if names.is_empty() || names.iter().any(|n| !is_channel_name(n)) {
+                    return Err(format!(
+                        "preset `{}` has malformed names for `{role}`",
+                        preset.id
+                    ));
+                }
+            }
+            if !unique(preset.names.iter().map(|(role, _)| *role)) {
+                return Err(format!("preset `{}` names a role twice", preset.id));
+            }
+        }
+        Ok(())
     }
 
     fn validate_virtual_channels(&self) -> Result<(), String> {

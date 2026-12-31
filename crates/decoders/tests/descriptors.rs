@@ -12,8 +12,8 @@
 
 use la_decoders::ChannelRef;
 use la_decoders::descriptor::{
-    Bus, Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Signal,
-    VirtualChannel, is_identifier,
+    Bus, Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Preset,
+    Signal, VirtualChannel, is_identifier,
 };
 use la_decoders::error;
 use la_decoders::registry::Registry;
@@ -25,6 +25,7 @@ const fn signal(role: &'static str, required: bool, may_share: bool) -> Signal {
         label: "decoder-test-signal",
         required,
         may_share,
+        names: &[],
     }
 }
 
@@ -78,6 +79,8 @@ static LOW: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// Reads `byte` items and produces `word` items.
@@ -96,6 +99,8 @@ static MIDDLE: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// Reads `word` items and produces nothing.
@@ -114,6 +119,8 @@ static TOP: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 fn registry() -> Registry {
@@ -558,6 +565,8 @@ const fn group(needs_one_of: &'static [&'static str]) -> Descriptor {
         block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
         buses: &[],
         virtual_channels: &[],
+        presets: &[],
+        preset_option: None,
     }
 }
 
@@ -673,6 +682,7 @@ const fn bus(prefix: &'static str, min: u8, max: u8) -> Bus {
         label: "decoder-test-signal",
         min,
         max,
+        names: &[],
     }
 }
 
@@ -707,6 +717,8 @@ static TWO_BUSES: [Bus; 2] = [bus("d", 0, 32), bus("a", 0, 32)];
 fn virtual_channels_are_validated() {
     let ok = Descriptor {
         virtual_channels: &PINS,
+        presets: &[],
+        preset_option: None,
         ..LOW
     };
     assert_eq!(ok.validate(), Ok(()));
@@ -722,12 +734,16 @@ fn virtual_channels_are_validated() {
     for channels in BAD {
         let d = Descriptor {
             virtual_channels: channels,
+            presets: &[],
+            preset_option: None,
             ..LOW
         };
         assert!(d.validate().is_err(), "{channels:?}");
     }
     let too_many = Descriptor {
         virtual_channels: &THIRTY_THREE,
+        presets: &[],
+        preset_option: None,
         ..LOW
     };
     assert!(too_many.validate().is_err());
@@ -737,6 +753,8 @@ fn virtual_channels_are_validated() {
         signals: &[],
         needs_one_of: &[],
         virtual_channels: &PINS,
+        presets: &[],
+        preset_option: None,
         ..LOW
     };
     assert_eq!(reader.validate(), Ok(()));
@@ -844,6 +862,161 @@ fn at_most_96_channels_are_read() {
 }
 
 #[test]
-fn the_decoder_api_is_version_2_0() {
-    assert_eq!(la_decoders::DECODER_API_VERSION, "2.0");
+fn the_decoder_api_is_version_2_1() {
+    assert_eq!(la_decoders::DECODER_API_VERSION, "2.1");
+}
+
+/// Options for the preset tests: a preset option and a level, both choices.
+static PRESET_OPTIONS: [OptionSpec; 3] = [
+    OptionSpec {
+        id: "preset",
+        label: "decoder-test-option",
+        kind: OptionKind::Choice {
+            choices: &[
+                ("none", "decoder-test-choice"),
+                ("fast", "decoder-test-choice"),
+            ],
+            default: "none",
+        },
+    },
+    OptionSpec {
+        id: "clock_level",
+        label: "decoder-test-option",
+        kind: OptionKind::Choice {
+            choices: &[
+                ("low", "decoder-test-choice"),
+                ("high", "decoder-test-choice"),
+            ],
+            default: "high",
+        },
+    },
+    OptionSpec {
+        id: "bits",
+        label: "decoder-test-option",
+        kind: OptionKind::Integer {
+            min: 1,
+            max: 16,
+            default: 8,
+        },
+    },
+];
+
+const fn preset(
+    options: &'static [(&'static str, &'static str)],
+    names: &'static [(&'static str, &'static [&'static str])],
+) -> Preset {
+    Preset {
+        id: "fast",
+        label: "decoder-test-choice",
+        options,
+        names,
+    }
+}
+
+static FAST: [Preset; 1] = [preset(
+    &[("clock_level", "low")],
+    &[("clock", &["SCK"]), ("d", &["DB"])],
+)];
+
+const fn with_presets(
+    presets: &'static [Preset],
+    preset_option: Option<&'static str>,
+) -> Descriptor {
+    Descriptor {
+        options: &PRESET_OPTIONS,
+        buses: &D_BUS,
+        presets,
+        preset_option,
+        ..LOW
+    }
+}
+
+#[test]
+fn names_and_presets_are_validated() {
+    static NAMED: [Signal; 3] = [
+        Signal {
+            names: &["CLK", "SCK"],
+            ..signal("clock", true, false)
+        },
+        signal("data", true, false),
+        signal("enable", false, true),
+    ];
+    let ok = Descriptor {
+        signals: &NAMED,
+        ..with_presets(&FAST, Some("preset"))
+    };
+    assert_eq!(ok.validate(), Ok(()));
+
+    // Malformed or repeated names of a role.
+    for names in [
+        &["clk"][..],
+        &[""],
+        &["ABCDEFGHI"],
+        &["R/W"],
+        &["CLK", "CLK"],
+    ] {
+        let signals: &'static [Signal] = Box::leak(Box::new([
+            Signal {
+                names,
+                ..signal("clock", true, false)
+            },
+            signal("data", true, false),
+        ]));
+        let d = Descriptor {
+            signals,
+            needs_one_of: &[],
+            ..LOW
+        };
+        assert!(d.validate().is_err(), "{names:?}");
+    }
+
+    let bad: [Descriptor; 9] = [
+        // Presets with no preset option, and a preset option with no presets.
+        with_presets(&FAST, None),
+        with_presets(&[], Some("preset")),
+        // The preset option is not a choice, or not there.
+        with_presets(&FAST, Some("bits")),
+        with_presets(&FAST, Some("missing")),
+        // A preset sets an unknown option, a value that is not a choice, or the preset option itself.
+        with_presets(
+            Box::leak(Box::new([preset(&[("speed", "low")], &[])])),
+            Some("preset"),
+        ),
+        with_presets(
+            Box::leak(Box::new([preset(&[("clock_level", "medium")], &[])])),
+            Some("preset"),
+        ),
+        with_presets(
+            Box::leak(Box::new([preset(&[("preset", "fast")], &[])])),
+            Some("preset"),
+        ),
+        // A preset names an unknown role, or gives a malformed name.
+        with_presets(
+            Box::leak(Box::new([preset(&[], &[("strobe", &["STB"])])])),
+            Some("preset"),
+        ),
+        with_presets(
+            Box::leak(Box::new([preset(&[], &[("clock", &["sck"])])])),
+            Some("preset"),
+        ),
+    ];
+    for d in bad {
+        assert!(d.validate().is_err(), "{:?}", d.presets);
+    }
+    // The preset ids must be the choices of the preset option, besides `none`.
+    static OTHER: [Preset; 1] = [Preset {
+        id: "slow",
+        ..preset(&[], &[])
+    }];
+    assert!(with_presets(&OTHER, Some("preset")).validate().is_err());
+}
+
+#[test]
+fn every_built_in_decoder_and_fixture_follows_the_rules_of_2_1() {
+    for descriptor in Registry::builtin().list() {
+        assert_eq!(descriptor.validate(), Ok(()), "{}", descriptor.id);
+    }
+    for (descriptor, _) in la_decoders::testing::fixtures() {
+        assert_eq!(descriptor.validate(), Ok(()), "{}", descriptor.id);
+    }
 }

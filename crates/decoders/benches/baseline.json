@@ -5,6 +5,9 @@
   "decode_modbus": {
     "microseconds_per_million_items": 264154.0
   },
+  "decode_parallel": {
+    "microseconds_per_million_edges": 249233.0
+  },
   "decode_spi": {
     "microseconds_per_million_samples": 20590.0
   },

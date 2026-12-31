@@ -477,7 +477,7 @@ Escape, or a click on a decoder's lane, which shows no channel, leaves the chann
 first line of a bus, a click on a bus fills the lines from it; for any other signal, a bus shown as a value
 gives nothing (show it as lines and click the line).
 
-**Buses.** A decoder that reads a bus of several lines (none of the built-in decoders does yet) shows a
+**Buses.** A decoder that reads a bus of several lines (the **Parallel bus** decoder) shows a
 picker for the first line; once a line is chosen, a picker for the next one appears, up to the most lines
 the decoder takes. The bin by the last line removes it. Once the first line is chosen, two buttons fill the
 rest in one step: **Fill with the following channels** takes the channels that come after it in the list,
@@ -518,9 +518,56 @@ signals, for example **SPI** with `pcf8574_1.P0` as the clock and `pcf8574_1.P1`
 simulated device the expander has a generator of its own: its writes and reads, and with **Plant deliberate
 errors** some writes to another address and some bytes not acknowledged.
 
+### Decoding a parallel bus
+
+The **Parallel bus** decoder reads a bus of data and address lines with read and write strobes: a memory or a
+peripheral on a microprocessor bus, an 8051 with its multiplexed address, or a character display (see
+[decoders/parallel.md](decoders/parallel.md)). It makes one **cycle** at each sampling edge of a strobe, with its
+direction (read or write), its address and its data.
+
+- **Adding it.** When you add **Parallel bus**, the signals whose channels are named as on a schematic are filled
+  at once: `D0`, `D1` … or `DB0` … or `AD0` … for the data, `A0` … for the address, and `RD`, `WR`, `E`, `ALE`,
+  `CS`, `RS`, `R/W` and the others in the decoder's block. Names are compared ignoring case, and a mark of an active
+  low line (`/RD`, `#WR`, `nCS`, `CS#`, `RD_n`) sets that strobe's level to **Low**. A name shared by two channels
+  fills nothing: choose the channel yourself. Only the data is required; every other signal is optional.
+- **Found by name.** A channel the decoder found itself says *found by name* in its picker, closed or open. Choosing
+  a channel yourself, filling a bus, assigning one from a bus or picking a lane removes the mark, and the decoder
+  then keeps your choice.
+- **Presets.** **Preset** sets the levels and edges of a known bus and fills the signals it names: **Memory** (RD,
+  WR and CS active low), **Intel 8080** (with IO/M), **Motorola 6800** (E and R/W), **Intel 8051** (ALE, PSEN, the
+  data on `AD0` …), **Multibus** (with XACK), **HD44780 display, wired directly** and **HD44780 display through a
+  PCF8574 backpack**. Choosing a preset replaces the signals found by name and keeps the ones you chose yourself;
+  choosing it again applies it again. You can change any setting after a preset: the preset stays what you chose
+  last.
+- **The settings.** For each strobe its **active level** and its **sampling edge** (**End of the pulse**, the
+  usual one, or **Start of the pulse**); the levels of **CS**, of **R/W** for a read and of **IO/M** for I/O; and
+  **Settle time without strobes**. With ALE, the end of each ALE pulse keeps the data lines as the low part of
+  the address of the next cycle. Without any strobe, every change of the lines is a cycle, and changes closer
+  than the settle time make one.
+- **The lane** has hexagons over the strobe pulses: blue writes `W 0x1234 0x5A`, green reads `R 0x1234 0x5A`,
+  grey cycles of unknown direction. `IO` or `PRG` comes before the address of an I/O or program cycle, and
+  `RS=1` or `CS=0` gives the level of those lines when they are assigned. When the text does not fit, the address
+  goes first, then the data, and then only `W` or `R` is left. An arrow on the strobe marks the edge that
+  sampled each cycle. A pulse while CS does not select the chip makes no cycle.
+- **Errors**, in red on the second row: **not stable** names the lines that changed in the very sample of the
+  sampling edge (`not stable: D3`), and **read and write strobes together** marks where strobes of a read and
+  of a write overlap; the cycles inside an overlap have no direction. A pulse cut by the start or the end of the
+  capture, or by lost samples, makes no cycle.
+- **A display behind an I2C backpack.** Add **I2C** for the bus, then **I2C port expander** on it (above), then
+  **Parallel bus** with the preset **HD44780 display through a PCF8574 backpack**: RS, R/W, E and the four data
+  lines are taken from the pins `P0`, `P1`, `P2` and `P4` to `P7` of the expander. With two expanders the preset
+  cannot tell them apart and leaves those signals empty: choose the pins in the pickers.
+- **Without hardware.** With the simulated device, the lines of a Parallel decoder carry one cycle every 24
+  samples, reads and writes at random addresses, with the levels and edges of its settings; for the backpack, the
+  I2C traffic to the expander carries the display's cycles. Tick **Plant deliberate errors in the simulated
+  signals** to get unstable lines and overlapping strobes.
+
+Other decoders can read the cycles of a Parallel decoder, as Modbus RTU reads UART.
+
 **Saving.** The decoders you set up are saved with the session and decode again when it is opened. The
 setting **Save decoded results with the session** also saves what they found, so that it shows at once
-when the file is opened (the file is larger); change a channel or an option to decode anew. A file from a newer
+when the file is opened (the file is larger); change a channel or an option to decode anew. Which signals were
+found by name is saved too. A file from a newer
 version keeps decoders this version does not have, and they are written back unchanged. The saved results of a
 decoder are used only if that decoder and every decoder it reads are still the versions that found them; the
 others decode again, and a message names them.

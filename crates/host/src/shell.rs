@@ -1066,22 +1066,56 @@ impl Shell {
                 changed(Changes::SETTINGS)
             }
             Command::AddDecoder { decoder } => self.add_decoder(state, &decoder),
-            Command::ConfigureDecoder { id, setup } => self.configure_decoder(state, id, setup),
+            Command::ConfigureDecoder { id, mut setup } => {
+                // A role stays filled by a preset or a name (029) only if it was and keeps its channel.
+                if let Some(current) = state.decoders.instance(id) {
+                    let old = &current.setup;
+                    setup.filled.retain(|role| {
+                        old.is_filled(role) && old.channels.get(role) == setup.channels.get(role)
+                    });
+                }
+                self.configure_decoder(state, id, setup)
+            }
             Command::SetDecoderChannel { id, role, channel } => {
-                self.edit_decoder(state, id, |setup| match channel {
-                    Some(channel) => {
-                        setup.channels.insert(role, channel);
-                    }
-                    None => {
-                        setup.channels.remove(&role);
+                self.edit_decoder(state, id, |setup| {
+                    // Assigned or cleared by hand (029).
+                    setup.filled.remove(&role);
+                    match channel {
+                        Some(channel) => {
+                            setup.channels.insert(role, channel);
+                        }
+                        None => {
+                            setup.channels.remove(&role);
+                        }
                     }
                 })
             }
             Command::FillBus { id, prefix, by } => self.fill_bus(state, id, &prefix, by),
             Command::SetDecoderOption { id, option, value } => {
-                self.edit_decoder(state, id, |setup| {
-                    setup.options.insert(option, value);
-                })
+                // The preset option applies the preset (029, research R3).
+                let preset = state
+                    .decoders
+                    .instance(id)
+                    .and_then(|view| self.decoders.registry.get(&view.setup.decoder))
+                    .filter(|d| d.preset_option == Some(option.as_str()));
+                match (preset, &value) {
+                    (Some(descriptor), la_decoders::setup::Value::Choice(choice))
+                        if descriptor.option(&option).is_some_and(|spec| {
+                            matches!(spec.kind, la_decoders::descriptor::OptionKind::Choice { choices, .. }
+                                if choices.iter().any(|(c, _)| c == choice))
+                        }) =>
+                    {
+                        let names = self.names_in(state, id);
+                        let choice = choice.clone();
+                        self.edit_decoder(state, id, |setup| {
+                            setup.options.insert(option, value);
+                            crate::recognise::apply_preset(setup, descriptor, &names, &choice);
+                        })
+                    }
+                    _ => self.edit_decoder(state, id, |setup| {
+                        setup.options.insert(option, value);
+                    }),
+                }
             }
             Command::RenameDecoder { id, name } => {
                 self.edit_decoder(state, id, |setup| setup.name = name)

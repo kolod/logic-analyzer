@@ -31,13 +31,14 @@ use la_decoders::stack::{ItemInput, ItemStream};
 use la_decoders::store::{Budget, Limits};
 
 /// `(decoder id, version, fingerprint)` of every built-in decoder.
-const TABLE: [(&str, u16, u64); 6] = [
+const TABLE: [(&str, u16, u64); 7] = [
     ("sample.clocked_bits", 1, 0x1cea_2241_868e_9302),
     ("i2c", 1, 0x85dd_7acf_ac3a_18a6),
     ("spi", 1, 0x9708_3ddf_dd40_ba26),
     ("uart", 1, 0x6913_3d5f_0a1f_eba4),
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
+    ("parallel", 1, 0x3327_192f_8e0b_190d),
 ];
 
 /// The seeds the generators run with.
@@ -75,6 +76,10 @@ fn interface(d: &Descriptor) -> String {
             "signal {} {} {} {}",
             s.role, s.label, s.required, s.may_share
         );
+        // Names (2.1) only when there are some, so that the fingerprints of 2.0 stay.
+        if !s.names.is_empty() {
+            let _ = writeln!(out, "names {}", s.names.join(","));
+        }
     }
     for o in d.options {
         let kind = match o.kind {
@@ -106,6 +111,28 @@ fn interface(d: &Descriptor) -> String {
     let _ = writeln!(out, "outline {:?}", d.block_outline);
     for b in d.buses {
         let _ = writeln!(out, "bus {} {} {} {}", b.prefix, b.label, b.min, b.max);
+        if !b.names.is_empty() {
+            let _ = writeln!(out, "names {}", b.names.join(","));
+        }
+    }
+    for p in d.presets {
+        let options: Vec<String> = p.options.iter().map(|(o, v)| format!("{o}={v}")).collect();
+        let names: Vec<String> = p
+            .names
+            .iter()
+            .map(|(r, n)| format!("{r}={}", n.join("|")))
+            .collect();
+        let _ = writeln!(
+            out,
+            "preset {} {} [{}] [{}]",
+            p.id,
+            p.label,
+            options.join(","),
+            names.join(",")
+        );
+    }
+    if let Some(option) = d.preset_option {
+        let _ = writeln!(out, "preset option {option}");
     }
     for c in d.virtual_channels {
         let _ = writeln!(out, "virtual {}", c.name);
@@ -202,6 +229,27 @@ fn case(id: &str) -> Case {
             Case {
                 setups: vec![i2c(1), with_errors(expander)],
                 channels: 2,
+                rate: 1_000_000,
+                length: 100_000,
+            }
+        }
+        "parallel" => {
+            // HD44780 wired directly: D0..D7 on 0..7, E on 8, RS on 9, R/W on 10.
+            let mut setup = Setup::new(1, id);
+            for line in 0..8 {
+                physical(&mut setup, &format!("d{line}"), line);
+            }
+            for (role, channel) in [("e", 8), ("rs", 9), ("rw", 10)] {
+                physical(&mut setup, role, channel);
+            }
+            for (option, value) in [("preset", "hd44780"), ("e_level", "high")] {
+                setup
+                    .options
+                    .insert(option.into(), Value::Choice(value.into()));
+            }
+            Case {
+                setups: vec![with_errors(setup)],
+                channels: 11,
                 rate: 1_000_000,
                 length: 100_000,
             }

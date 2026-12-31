@@ -34,24 +34,28 @@ static SIGNALS: [Signal; 4] = [
         label: "decoder-spi-signal-mosi",
         required: false,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "miso",
         label: "decoder-spi-signal-miso",
         required: false,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "clk",
         label: "decoder-spi-signal-clk",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "enable",
         label: "decoder-spi-signal-enable",
         required: false,
         may_share: false,
+        names: &[],
     },
 ];
 
@@ -127,6 +131,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: BlockOutline::Hexagon,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// The state of one pass.

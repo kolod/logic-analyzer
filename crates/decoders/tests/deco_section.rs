@@ -143,12 +143,14 @@ static SIGNALS: [Signal; 2] = [
         label: "k",
         required: true,
         may_share: false,
+        names: &[],
     },
     Signal {
         role: "data",
         label: "k",
         required: true,
         may_share: false,
+        names: &[],
     },
 ];
 static OPTIONS: [OptionSpec; 3] = [
@@ -190,6 +192,8 @@ static ALL_KINDS: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 static READER: Descriptor = Descriptor {
     id: "test.reader",
@@ -206,6 +210,8 @@ static READER: Descriptor = Descriptor {
     block_outline: la_decoders::descriptor::BlockOutline::Rectangle,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 fn registry() -> Registry {
@@ -356,10 +362,11 @@ fn a_maximal_section_of_eight_instances_is_accepted() {
 fn every_rule_of_the_contract_has_a_failing_fixture() {
     let ok = |spec: &Spec<'_>| payload(3, &[spec.bytes()]);
     // The version and the framing.
-    assert_eq!(rejected(&[0, 0]), "the version is not 3");
+    assert_eq!(rejected(&[0, 0]), "the version is not 3 or 4");
+    assert_eq!(rejected(&[4, 0, 0]), "no record needs version 4");
     assert_eq!(rejected(&[1, 0]), "too old");
     assert_eq!(rejected(&[2, 0]), "too old");
-    assert_eq!(rejected(&[4, 0]), "newer");
+    assert_eq!(rejected(&[5, 0]), "newer");
     assert_eq!(rejected(&[]), "payload ends");
     assert_eq!(rejected(&[3, 0x80, 0x00]), "varint is not canonical");
     let mut trailing = ok(&Spec::sample(1));

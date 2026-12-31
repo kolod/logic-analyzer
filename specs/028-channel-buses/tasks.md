@@ -492,7 +492,7 @@ the lines' edges.
   tests in `crates/host/tests/{buses,bus_rule,side_panel}.rs` and the app; `docs/user-guide.md`, `docs/host-api.md`.
 - [ ] T044 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
   `specs/028-channel-buses/quickstart.md`.
-- [ ] T045 After the merge, mark 028 as merged in `roadmap.md`.
+- [X] T045 After the merge, mark 028 as merged in `roadmap.md`.
 
 ---
 

@@ -47,7 +47,7 @@ pub struct ChannelChoice {
     /// For a physical channel: whether it is recorded. A channel that is assigned but not recorded
     /// is still offered, so that the assignment is not lost silently.
     pub recorded: bool,
-    /// Whether the channel's name was recognised for the role (always false until feature 029).
+    /// Whether a preset or a name filled the role with this channel (feature 029), not the user.
     pub recognised: bool,
 }
 
@@ -127,7 +127,9 @@ impl Shell {
             colour: None,
             used_by: used_by(channel),
             recorded: true,
-            recognised: false,
+            // A channel a preset or a name filled the role with (029).
+            recognised: view.setup.is_filled(role)
+                && view.setup.channels.get(role) == Some(&channel),
         };
         let mut choices = Vec::new();
         if !required {
@@ -337,7 +339,10 @@ impl Shell {
         }
         self.edit_decoder(state, id, |setup| {
             for line in 1..bus.max {
-                setup.channels.remove(&bus.line_role(line));
+                let role = bus.line_role(line);
+                setup.channels.remove(&role);
+                // Assigned by hand now (029).
+                setup.filled.remove(&role);
             }
             for (line, channel) in (0..bus.max).zip(lines).skip(1) {
                 setup.channels.insert(bus.line_role(line), channel);

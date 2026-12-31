@@ -78,6 +78,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: BlockOutline::Hexagon,
     buses: &[],
     virtual_channels: &PINS,
+    presets: &[],
+    preset_option: None,
 };
 
 /// The address the instance answers: `0x20 + address` or `0x38 + address`.

@@ -525,7 +525,8 @@ pub fn annotation_text_short(localizer: &Localizer, text: &Text) -> Option<Strin
 /// The shorter forms of the text of a block, longest first, each of which the block shows if the one
 /// before it does not fit. A message whose key ends in `-long` has one (the key without that ending); a
 /// message whose key ends in `-full` has two: the key without that ending, and that key with `-bare`
-/// added. All take the same arguments.
+/// added; a message whose key ends in `-max` (decoder API 2.1) has three: the key with `-full` instead,
+/// the key without the ending, and that key with `-bare`. All take the same arguments.
 #[must_use]
 pub fn annotation_text_fallbacks(localizer: &Localizer, text: &Text) -> Vec<String> {
     let Text::Message { key, args } = text else {
@@ -534,6 +535,13 @@ pub fn annotation_text_fallbacks(localizer: &Localizer, text: &Text) -> Vec<Stri
     let form = |key: Key| localizer.message(&key, &message_args(args));
     if let Some(short) = key.strip_suffix("-long") {
         return vec![form(Key::from_static(short))];
+    }
+    if let Some(stem) = key.strip_suffix("-max") {
+        return vec![
+            form(Key::owned(format!("{stem}-full"))),
+            form(Key::owned(stem.to_owned())),
+            form(Key::owned(format!("{stem}-bare"))),
+        ];
     }
     if let Some(middle) = key.strip_suffix("-full") {
         return vec![
@@ -1266,6 +1274,11 @@ impl Shell {
             .or_insert(1);
         setup.ordinal = *next;
         *next = next.saturating_add(1);
+        // The roles whose names match one channel alone are filled (029, research R4).
+        if let Some(descriptor) = self.decoders.registry.get(decoder) {
+            let names = self.names_in(state, id);
+            crate::recognise::fill_by_names(&setup, descriptor, &names, None).apply_to(&mut setup);
+        }
         state.decoders.refusal = None;
         state.decoders.instances.push(InstanceView {
             id,
@@ -1855,6 +1868,8 @@ impl Shell {
         };
         let executed = self.edit_decoder(state, instance, |setup| {
             setup.channels.insert(role.clone(), channel);
+            // Assigned by hand now (029).
+            setup.filled.remove(&role);
         })?;
         let taken = state
             .decoders

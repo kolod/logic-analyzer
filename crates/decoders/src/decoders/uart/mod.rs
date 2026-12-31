@@ -34,6 +34,7 @@ static SIGNALS: [Signal; 1] = [Signal {
     label: "decoder-uart-signal-line",
     required: true,
     may_share: false,
+    names: &[],
 }];
 
 static OPTIONS: [OptionSpec; 7] = [
@@ -127,6 +128,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     block_outline: BlockOutline::Hexagon,
     buses: &[],
     virtual_channels: &[],
+    presets: &[],
+    preset_option: None,
 };
 
 /// The state of one pass.

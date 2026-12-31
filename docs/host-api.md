@@ -1,6 +1,6 @@
 # Host API
 
-Version: 5.1
+Version: 5.2
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -147,12 +147,12 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | | `SetWindowGeometry(WindowGeometry)` | kept in memory; written by `save_settings` |
 | Notices | `DismissNotice(NoticeId)` | |
 | | `DismissAllNotices` | |
-| Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options and no channels yet; refused with `decoder.too_many_instances` at eight instances |
-| | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass |
+| Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options; since 5.2 the roles whose names match one channel alone are filled (see *Roles filled by names and presets*); refused with `decoder.too_many_instances` at eight instances |
+| | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass. Since 5.2 a role of `setup.filled` stays filled only when it was filled and keeps its channel |
 | | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect. For a bus line `{prefix}{n}`, `n` is at most the number of lines assigned (equal appends) and only the last line can be cleared, so a bus has no gap; anything else is refused with `decoder.bus_size` |
 | | `FillBus { id, prefix, by }` | fills the bus role `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
 | | `AssignBus { id, prefix, bus }` | fills the bus role `prefix` from the bus `bus` of the capture (5.0), bit 0 to line 0: a missing line of the bus gives `Constant(false)`, and the lines after the bus's width are cleared; a bus wider than the role's `max` fills it up to its last line, with the notice `bus-lines-left-out`. Refused as `SetDecoderChannel`; ignored for a role that is not a bus |
-| | `SetDecoderOption { id, option, value }` | one option value; same validation and effect |
+| | `SetDecoderOption { id, option, value }` | one option value; same validation and effect. Since 5.2, on the descriptor's `preset_option` with one of its choices, it applies the preset: its options are set, the filled roles are cleared, and the empty roles are filled again |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
 | | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare. Since 5.0 `shown: false` is refused with `bus.line_in_bus` for a channel that is a line of a bus |
@@ -410,6 +410,33 @@ its lane, and `used_by`, the label of another role of the instance that already 
 `Shell::channel_identifier(ChannelRef)` and `Shell::channel_name(ChannelRef)` give the same texts for
 any channel.
 
+### Roles filled by names and presets
+
+Since 5.2 (decoder API 2.1, `specs/029-parallel-bus-decoder`, research R3 to R5) a decoder may declare the channel
+names its roles recognise (`Signal::names`, `Bus::names`) and presets (`Descriptor::presets`, selected by the option
+`Descriptor::preset_option`). The host matches the names; the decoder never reads them.
+
+- **The names compared** are those a channel shows: the user's name of a recorded channel, else its default label; for
+  a virtual channel, its lane name when renamed, else its own name (`P4`). The constants and the channels of the
+  instance's other roles are not candidates, nor the channels of the instances that read from it.
+  `Shell::names_for(instance)` returns what a role of an instance may be filled from (`recognise::Names`).
+- **A name is normalised** before it is compared, case ignored: a leading `/`, `#`, `~`, or `n` before an upper-case
+  letter, or a trailing `#`, `_n`, `_N` or `'`, is removed and marks the line active low; `R/W` equals `RW`. A role
+  filled from an active-low name sets its option `{role}_level` to `low` when it has that choice.
+- **A single role** takes the one channel whose normalised name is one of its names; none, or two or more, leave it
+  empty. **A bus role** takes the lowest run of channels with one of its prefixes (028's rule of names), or the lines
+  of a bus of the capture with that prefix; a prefix that ends in a number (`P4`) starts the run there.
+- **`AddDecoder`** fills the roles by their own names. **Choosing a preset** sets its options, clears the roles that
+  were filled, and fills the empty roles from the preset's names first, then from the roles' own names; with the
+  preset's names, a match of two or more leaves the role empty.
+- **`Setup::filled`** holds the roles filled this way; `Setup::is_filled(role)` is true only for a role that also
+  has a channel. Assigning or clearing a role by hand (`SetDecoderChannel`, `FillBus`, `AssignBus`, `PickLane`)
+  takes it out, so a later preset leaves it as the user set it.
+- **`ChannelChoice::recognised`** is true on the row of the channel a filled role has; the picker marks it.
+
+The lane text of a block may since 5.2 be a message whose key ends in `-max`, with three shorter forms: the key with
+`-full` in place of `-max`, the key without the ending, and that key with `-bare` (`annotation_text_fallbacks`).
+
 At most half of the cores (at least one) decode at once; the other instances are `Waiting` and take their
 turn. A pass yields after every chunk and follows a capture that is still growing, finishing only when
 the capture is closed. A change of the setup that alters results starts a new pass and keeps the old
@@ -421,7 +448,9 @@ once. The decoder side of the contract is `docs/decoder-api.md`.
 Saving writes `DECO` (the setup of every instance, in stack order) when there are instances, and `DANN`
 (the annotations and items) only when `SetSaveDecoderResults` is on and results exist; the writer emits
 format minor 2. The payloads are defined by `specs/007-decoder-framework-annotations/contracts/deco-section.md`
-(canonical varints, every value validated, the same state giving the same bytes). Opening restores the
+(canonical varints, every value validated, the same state giving the same bytes). Since 5.2 the writer writes
+`DECO` 4 (`specs/029-parallel-bus-decoder/contracts/api-changes.md`) when a record has a filled role or more than 16
+options, else `DECO` 3; version 4 adds the filled roles after the channels block, and both are read. Opening restores the
 instances and starts their passes again, or, when the file has valid results, shows them at once flagged
 `loaded` without starting a pass until the user runs one or changes the setup. A damaged section never
 fails the open: the capture opens, a warning with `decoder.section_invalid` is shown and the section is
@@ -431,7 +460,7 @@ byte (`decoder.unknown_decoder`, `decoder.options_skipped`); a section of a newe
 untouched with an information notice. `Unsaved` becomes `Dirty` when a setup changes, not when a pass
 finishes.
 
-Since 4.0 (`specs/027-virtual-channels`, R12, R17): only `DECO` 3 and `DANN` 2 are read. A `DECO` of
+Since 4.0 (`specs/027-virtual-channels`, R12, R17): only `DECO` 3 (and since 5.2 `DECO` 4) and `DANN` 2 are read. A `DECO` of
 version 1 or 2 (with its `DANN`) is dropped, never the file: the capture, `VIEW`, markers and `LAYT` open
 without decoders with the warning `session.decoders_dropped`, and the old sections are not written back.
 This holds for the temporary files of the tabs too, so no capture is lost. Records may come in any order:
@@ -518,6 +547,13 @@ text), capture and operation lifecycle, and every failure with its code and tech
 signal data, channel names or marker names.
 
 ## Compatibility
+
+Version 5.2 (the Parallel decoder, spec 029; decoder API 2.1) fills the roles of a decoder from the names of the
+channels: `AddDecoder` fills them, `SetDecoderOption` on a decoder's preset option applies the preset, and
+`ConfigureDecoder`, `SetDecoderChannel`, `FillBus`, `AssignBus` and `PickLane` keep `Setup::filled` up to date. It
+adds `Setup::filled`, `Shell::names_for`, the module `recognise`, the `-max` message forms of lane texts, and
+`DECO` 4; `ChannelChoice::recognised` is now set. A shell needs no change; the picker of `la-app` marks the
+recognised channel.
 
 Version 5.1 adds `SetLegendWidth` and `Settings::legend_width`, and makes the names of buses
 case-sensitive: the rule of names compares prefixes with their case (`d0` and `D1` are of other

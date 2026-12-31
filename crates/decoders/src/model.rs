@@ -8,7 +8,7 @@
 //! counted and never stored.
 
 use crate::ChannelRef;
-use crate::text::sanitize;
+use crate::text::sanitize_owned;
 
 /// The number of colours in the fixed palette an annotation can choose from.
 pub const COLOURS: u8 = 8;
@@ -122,10 +122,10 @@ impl Text {
     #[must_use]
     pub fn sanitized(self) -> Self {
         match self {
-            Text::Literal(text) => Text::Literal(sanitize(&text)),
+            Text::Literal(text) => Text::Literal(sanitize_owned(text)),
             Text::Message { key, args } => Text::Message {
                 key,
-                args: args.iter().map(|a| sanitize(a)).collect(),
+                args: args.into_iter().map(sanitize_owned).collect(),
             },
         }
     }
