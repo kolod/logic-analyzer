@@ -278,7 +278,7 @@ generator makes them through I2C.
   and `/WR`) and compare per edge with `decode_i2c` (SC-004); record the result in research.md.
 - [X] T037 [P] Write `docs/decoders/parallel.md`: roles and their names, options, presets, the lane, the errors, and
   the item contract of contracts/parallel-items.md.
-- [ ] T038 [P] Update `docs/host-api.md` to 5.2 (`AddDecoder`, `SetDecoderOption` on the preset option,
+- [X] T038 [P] Update `docs/host-api.md` to 5.2 (`AddDecoder`, `SetDecoderOption` on the preset option,
   `Setup::filled`, `ChannelChoice::recognised`) and set `HOST_API_VERSION` to `"5.2"` in `crates/host/src/lib.rs`.
 - [ ] T039 [P] Add a Parallel section to `docs/user-guide.md`: adding it, presets, names found, the mark, changing a
   preset, the errors, the backpack.
