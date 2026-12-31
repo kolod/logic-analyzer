@@ -280,7 +280,7 @@ generator makes them through I2C.
   the item contract of contracts/parallel-items.md.
 - [X] T038 [P] Update `docs/host-api.md` to 5.2 (`AddDecoder`, `SetDecoderOption` on the preset option,
   `Setup::filled`, `ChannelChoice::recognised`) and set `HOST_API_VERSION` to `"5.2"` in `crates/host/src/lib.rs`.
-- [ ] T039 [P] Add a Parallel section to `docs/user-guide.md`: adding it, presets, names found, the mark, changing a
+- [X] T039 [P] Add a Parallel section to `docs/user-guide.md`: adding it, presets, names found, the mark, changing a
   preset, the errors, the backpack.
 - [ ] T040 Check every new key in the six languages with the localization tests of `crates/i18n`.
 - [ ] T041 Run the whole check:
