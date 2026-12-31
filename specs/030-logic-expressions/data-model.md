@@ -16,6 +16,9 @@ The types this feature adds or changes, and their rules. The decisions behind th
 
 A role of a free input is `{name}.{line}`: `accepts(name)`, `line` 0 to 31, the lines of one name from 0 with no gap.
 
+An *issue* (`TextIssue`) is what the spec calls an error of a formula: the type the decoder returns and the host
+shows.
+
 ## The decoder `logic`
 
 | Entity | Fields | Rules |

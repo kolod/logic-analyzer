@@ -323,8 +323,8 @@ inputs change, the two captures are equal, and the outputs equal the reference e
   virtual channels of 027 (renamed, recoloured, moved, shown and hidden from the decoder's block).
 - **FR-018**: The formulas and the inputs MUST be saved with the session and restored when it is opened; the outputs
   are computed again.
-- **FR-019**: The decoder MUST refuse, with a message, more than 32 outputs, a text of more than 16 000 characters,
-  and more inputs than the capture can have lines.
+- **FR-019**: The decoder MUST refuse, with a message, more than 32 outputs, a text of more than 16 000 bytes,
+  more than 96 input lines in all, and more than 32 lines in one input.
 - **FR-020**: The decoder MUST count as one instance and one level of the stack toward the existing limits (8
   instances, a stack 4 deep).
 - **FR-021**: The decoder MUST have a generator that drives with random levels, reproducibly from the seed, the

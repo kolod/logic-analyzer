@@ -95,7 +95,7 @@ with free names; the session format that saves the text; the descriptor of `logi
 ### The descriptor of `logic` (R1)
 
 - [ ] T011 Write `crates/decoders/src/decoders/logic/mod.rs`: the descriptor of contracts/logic-decoder.md (option
-  `formulas`, `free_inputs`, `channels_of`, `check_text` calling the parser of T014, which returns nothing until
+  `formulas`, `free_inputs`, `channels_of`, `check_text` calling the parser of T016, which returns nothing until
   then), `create`; register it in `crates/decoders/src/registry.rs`; add its fingerprint to
   `crates/decoders/tests/version_guard.rs`.
 - [ ] T012 [P] Document decoder API 2.2 in `docs/decoder-api.md`: text options, `check_text` and `TextIssue`,
@@ -135,7 +135,9 @@ sample, and Parallel with `CS_LCD` as CS makes cycles only there.
 - [ ] T019 [P] [US1] Write the host tests of applying in `crates/host/tests/logic.rs`: `SetDecoderOption` with a valid
   text sets it and starts a pass; the inputs it names are added and filled by names (`A` from `A0` … `A15` or a bus
   `A` of 028, `E` from `E`), marked in `filled`; the outputs are offered in the pickers of other decoders in order; a
-  lane is shown for each new output; Parallel with `logic_1.CS_LCD` as CS makes cycles only where it is high.
+  lane is shown for each new output; Parallel with `logic_1.CS_LCD` as CS makes cycles only where it is high; a
+  chain I2C → expander → `logic` → Parallel counts four levels, and a fifth instance on top is refused with
+  `decoder.stack_too_deep` (FR-020).
 - [ ] T020 [US1] Implement in `crates/host/src/decoders.rs` and `crates/host/src/free_inputs.rs`: applying a text
   option, filling the new inputs by names with `recognise` (R8), the lanes of new outputs (R10). T019 passes.
 - [ ] T021 [US1] Write `crates/app/src/formula_editor.rs` and its use in the block of a `logic` instance in
@@ -166,7 +168,9 @@ changes nothing; the draft mark; leaving the field applies.
   the localisation of the keys; log the count of issues, never the text. T025 passes.
 - [ ] T027 [US2] In `crates/app/src/formula_editor.rs`: the issues under the field (`line:column  message`), the mark
   "changes not applied" while the draft differs from the setup, and applying when the editor loses the focus (a mouse
-  press outside it or another widget focused, R10); `iced_test` for each.
+  press outside it or another widget focused, R10); `iced_test` for each. If the loss of focus cannot be caught
+  reliably in iced 0.14, keep Apply and Ctrl+Enter only, record the deviation in research.md R10 and in spec.md
+  FR-002, and tell the owner.
 - [ ] T028 [US2] Add the 17 issue keys, `logic-not-applied` and `error-decoder-text-invalid` in the six languages.
 
 **Checkpoint**: Stories 1 and 2 work.
@@ -191,6 +195,10 @@ it with one notice; the hidden lane of another stays hidden.
   copying decoders to another tab.
 - [ ] T032 [US3] Implement the remapping by name in `crates/host/src/decoders.rs` (and the presentation for `VLAN`
   lanes and bus lines), with the notice and its key in the six languages. T031 passes.
+- [ ] T032a [P] [US3] Write the session test of `crates/host/tests/logic.rs`: save a session with formulas, inputs
+  (some filled by names, some by hand), a hidden output lane and a Parallel reading an output; close and open it;
+  the setup (formulas, inputs, `filled`), the lanes and the reader are the same, and the reader decodes the same
+  cycles (SC-005, FR-018).
 
 **Checkpoint**: Stories 1 to 3 work.
 
@@ -206,10 +214,12 @@ in the block and in the formulas at once.
   incomplete; an input no formula names keeps its channels; `RenameDecoderInput` renames the roles and the names in
   the formulas in one change, and is refused for a name in use; `RemoveDecoderInput` is refused with
   `decoder.input_in_use` while a formula names the input; `logic-error-index` for an index beyond an input that has
-  channels; `FillBus` and `AssignBus` on a free input.
+  channels; `FillBus` and `AssignBus` on a free input; an input added in the block with no channel and named by no
+  formula is not kept in the setup (it has no role), and once a channel is chosen for it, it is kept and saved.
 - [ ] T034 [US4] Implement `RenameDecoderInput` and `RemoveDecoderInput` in `crates/host/src/free_inputs.rs` (the
   renaming by the token places of the parser), the width of an input from its channels in `check_text`. T033 passes.
-- [ ] T035 [US4] In `crates/app/src/formula_editor.rs`: each input with its pickers (one per line, the fill buttons
+- [ ] T035 [US4] In `crates/app/src/formula_editor.rs`: an **Add input** field (a name, checked as a VHDL name),
+  each input with its pickers (one per line, the fill buttons
   of 027, a bus of 028), a rename field and a bin; the "to be chosen" note; `iced_test`; the keys in six languages.
 
 **Checkpoint**: Stories 1 to 4 work.
@@ -222,7 +232,8 @@ in the block and in the formulas at once.
 
 - [ ] T036 [P] [US5] Extend `crates/decoders/tests/logic.rs`: `'0' and U`, `'1' or U`, `xor` with `U`, comparisons with
   an unknown bit and a differing known bit, `when` with an unknown condition and equal branches; a gap of the capture;
-  an input on a virtual channel before its first state; all against the reference.
+  an input on a virtual channel before its first state; a capture that ends one sample after an input edge, and one
+  whose last sample is in a gap (constitution IX: truncated input); all against the reference.
 - [ ] T037 [US5] Make `run.rs` handle gaps (every dependent output unknown from the gap's start, evaluated again after
   it) and not-known lines. T036 passes.
 
@@ -261,7 +272,7 @@ in the block and in the formulas at once.
   - `cargo test --workspace --exclude la-app` and `cargo test -p la-app --bin logic-analyzer`;
   - Debian through the pre-push hook.
 - [ ] T046 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
-  `specs/030-logic-expressions/quickstart.md`.
+  `specs/030-logic-expressions/quickstart.md`, with the time of scenario 1, steps 3 to 8 (SC-002).
 - [ ] T047 After the merge, mark 030 as merged in `roadmap.md`.
 
 ---
