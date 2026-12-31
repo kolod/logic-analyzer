@@ -291,7 +291,7 @@ generator makes them through I2C.
   - Debian through the pre-push hook.
 - [ ] T042 Run quickstart scenarios 1–3 by hand on Windows and on Debian, and record the results in
   `specs/029-parallel-bus-decoder/quickstart.md`.
-- [ ] T043 After the merge, mark 029 as merged in `roadmap.md`.
+- [X] T043 After the merge, mark 029 as merged in `roadmap.md`.
 
 ---
 
