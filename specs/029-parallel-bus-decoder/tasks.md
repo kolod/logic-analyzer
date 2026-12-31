@@ -283,7 +283,7 @@ generator makes them through I2C.
 - [X] T039 [P] Add a Parallel section to `docs/user-guide.md`: adding it, presets, names found, the mark, changing a
   preset, the errors, the backpack.
 - [X] T040 Check every new key in the six languages with the localization tests of `crates/i18n`.
-- [ ] T041 Run the whole check:
+- [X] T041 Run the whole check:
   - `cargo fmt --all --check`;
   - `cargo clippy --workspace --all-targets -- -D warnings`;
   - `cargo +1.85 check --workspace --exclude la-app --all-targets --all-features`;
