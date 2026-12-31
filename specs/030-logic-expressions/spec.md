@@ -57,6 +57,11 @@ Out of scope:
 - Q: What does the generator of the decoder do on the virtual device? → A: It drives with random levels the inputs no
   other generator drives, so the outputs change; the outputs are checked against a reference evaluation. Making the
   inputs give the outputs a decoder above needs is left to 031, which extends this generator.
+- Q: Is a new output shown as a lane at once? → A: Yes: an output that applying the formulas creates is shown as a
+  lane under the decoder's lane; an output that leaves the formulas takes its lane with it; a lane the user hid is not
+  shown again when the formulas are applied again.
+- Q: When do the formulas take effect? → A: When the user applies them: the **Apply** button, Ctrl+Enter in the
+  field, or leaving the field; not while typing.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -64,10 +69,10 @@ Out of scope:
 
 A user has a 6800-type processor that reaches a character display at the addresses 0x8000 to 0x8FFF: the display
 is selected when A15 to A12 are `1000` and E is high. The address lines A0 to A15 and E are recorded; the chip select
-is made inside a decoder chip and cannot be probed. The user adds **Logic expressions**, gives it the address lines
-and E, and writes `CS_LCD <= '1' when A(15 downto 12) = x"8" and E = '1' else '0';`. A new channel `CS_LCD` appears;
-the user shows it as a lane and chooses it as the chip select of a Parallel decoder, which then shows only the cycles
-of the display.
+is made inside a decoder chip and cannot be probed. The user adds **Logic expressions**, writes
+`CS_LCD <= '1' when A(15 downto 12) = x"8" and E = '1' else '0';` and applies it: the inputs `A` and `E` are filled
+from the channels of those names, and a new channel `CS_LCD` appears, shown at once as a lane. The user chooses it as
+the chip select of a Parallel decoder, which then shows only the cycles of the display.
 
 **Why this priority**: this is why the decoder is on the roadmap: the select of a device on a processor bus, which
 Parallel (029) and HD44780 (031) need.
@@ -81,8 +86,8 @@ cycles only there.
 1. **Given** the address lines named `A0` … `A15` and a line `E`, **When** the user writes the formula above, **Then**
    one output `CS_LCD` is offered, and its value at every sample is what the formula gives for the inputs at that
    sample.
-2. **Given** the output, **When** the user shows it as a lane, **Then** each of its edges lies on the edge of the
-   input line that changed it, and a marker snaps to it as to a recorded edge.
+2. **Given** the output, **When** the formulas are applied, **Then** it is shown as a lane under the decoder, each
+   of its edges lies on the edge of the input line that changed it, and a marker snaps to it as to a recorded edge.
 3. **Given** a Parallel decoder, **When** the user chooses `CS_LCD` as its chip select, **Then** it makes cycles
    only where `CS_LCD` selects the chip, and it decodes again whenever the formula changes.
 
@@ -229,8 +234,8 @@ inputs change, the two captures are equal, and the outputs equal the reference e
 - A name that is a word of the language (`and`, `else`) or not a VHDL name (`3X`, `A__B`): refused with a message.
 - An output whose name is also the name of an input or of a channel of the capture: refused, since a picker would show
   two channels of one name.
-- A slice in the wrong direction (`A(12 downto 15)`) or `to`: refused, or read as written, as the plan decides; the
-  message says which.
+- A slice in the wrong direction (`A(12 downto 15)`) or written with `to` (`A(12 to 15)`): refused, with a message
+  that asks for `downto` with the higher index first, the order of the bits of a bus.
 - A constant written as bits, in hexadecimal or as one bit (`"1000"`, `x"8"`, `b"1000"`, `'1'`), and `x"8"` against
   a slice of 3 bits: refused, the widths must match.
 - Comments (`-- the LCD`) and empty lines: allowed anywhere.
@@ -252,7 +257,9 @@ inputs change, the two captures are equal, and the outputs equal the reference e
   constant) and publishes one channel for each output of its formulas, which every other decoder can read and which
   can be shown as a lane, as the virtual channels of 027.
 - **FR-002**: The decoder MUST take its formulas as text written in the block of the decoder, over several lines, and
-  MUST apply them only when the user asks (a button, or leaving the field), not at every key.
+  MUST apply them when the user presses **Apply**, presses Ctrl+Enter in the field, or leaves the field, and not while
+  the user types. Until the text is applied, the block MUST say that it has changes not applied; the errors are
+  checked and shown when it is applied.
 - **FR-003**: Each input MUST have a name the formulas use and its channels, one line or the lines of a bus, bit 0
   first; the user MUST be able to add, rename and remove inputs and choose each channel in the pickers of 027,
   including a bus of the capture (028) for an input of several lines.
@@ -298,15 +305,22 @@ inputs change, the two captures are equal, and the outputs equal the reference e
 - **FR-014**: Each edge of an output MUST lie on an edge of the input whose change caused it; inputs changing in the
   same sample are applied together, so an output makes no edge that the levels after the sample do not give.
 - **FR-015**: An output MUST be not known where its value depends on an input that is not known (before its first
-  state, in a gap of the capture), and known where the known inputs fix it, as the logic of VHDL's `std_logic` gives
-  for `'0'`, `'1'` and an unknown value.
+  state, in a gap of the capture), and known where the known inputs fix it: the operators follow the logic of VHDL's
+  `std_logic` for `'0'`, `'1'` and an unknown value (`'0' and` anything is `'0'`, `'1' or` anything is `'1'`), and a
+  comparison is the `and` of the comparisons of its bits, so a known bit that differs makes it `'0'`, and otherwise an
+  unknown bit makes it not known. A condition of `when` that is not known makes the result not known, unless every
+  branch it could take gives the same known value.
 - **FR-016**: The outputs MUST be named after their formulas (`CS_LCD`), with the identifier of the decoder before
   them as for every virtual channel (`logic_1.CS_LCD`), and offered in the pickers in the order of the formulas.
 
 **The lane, saving and limits**
 
 - **FR-017**: The lane of the decoder MUST show, when the formulas have errors, one mark that says so; it shows no
-  other annotation. The outputs are shown as lanes when the user asks, as virtual channels are.
+  other annotation.
+- **FR-017a**: An output that applying the formulas creates MUST be shown at once as a lane under the decoder's lane,
+  in the order of the formulas; an output that leaves the formulas MUST take its lane with it; a lane the user hid
+  MUST stay hidden when the formulas are applied again. Otherwise the lanes of the outputs behave as those of the
+  virtual channels of 027 (renamed, recoloured, moved, shown and hidden from the decoder's block).
 - **FR-018**: The formulas and the inputs MUST be saved with the session and restored when it is opened; the outputs
   are computed again.
 - **FR-019**: The decoder MUST refuse, with a message, more than 32 outputs, a text of more than 16 000 characters,
