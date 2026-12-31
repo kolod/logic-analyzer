@@ -282,7 +282,7 @@ generator makes them through I2C.
   `Setup::filled`, `ChannelChoice::recognised`) and set `HOST_API_VERSION` to `"5.2"` in `crates/host/src/lib.rs`.
 - [X] T039 [P] Add a Parallel section to `docs/user-guide.md`: adding it, presets, names found, the mark, changing a
   preset, the errors, the backpack.
-- [ ] T040 Check every new key in the six languages with the localization tests of `crates/i18n`.
+- [X] T040 Check every new key in the six languages with the localization tests of `crates/i18n`.
 - [ ] T041 Run the whole check:
   - `cargo fmt --all --check`;
   - `cargo clippy --workspace --all-targets -- -D warnings`;
