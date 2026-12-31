@@ -293,6 +293,10 @@ ROM (A00 or A02); the contents of the display row by row for the chosen geometry
 rows of a 20×4 are not consecutive in the DDRAM); the characters written to the CGRAM; a write while an
 instruction still runs (clear takes about 1.52 ms), from the times of the items.
 
+**Its generator on a processor bus** extends the generator of Logic expressions (030): where the display's select
+comes from a formula, the address lines and the enable are chosen so that the formula selects the display for its
+cycles (030 only drives the free inputs with random levels).
+
 **Chain recipes**: the chain through a backpack is four decoders, each with its settings and its
 sources, too many to build by hand. Add decoder offers recipes besides the single decoders:
 
