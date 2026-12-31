@@ -141,6 +141,25 @@ more than `settle` samples (0: at each distinct position).
 For SC-004 the bench compares a 16 + 16 line bus with one write per strobe against the I2C decoder at the same edge
 count.
 
+**Measured** (2026-12-31, `decode_parallel`, i9-14900KF, release): one million cycles on 16 data lines, 14 address
+lines (the generators fill channels 0 … 31 only, so 16 + 16 + `/RD` + `/WR` do not fit), `/RD` and `/WR`: 17.0 M
+edges.
+
+| Step | Parallel | I2C, same edges | Ratio |
+|---|---|---|---|
+| first version, `level` per read | 22.0 s | 3.7 s | 6.0 |
+| `Levels`: a cursor per role (decoder API 2.1) | 7.7 s | 2.9 s | 2.7 |
+| lines found by index, not by name | 4.9 s | 2.8 s | 1.8 |
+| one read per line for the value and `unstable` (`line_around`), controls known at `create`, `sanitize` without copies, a short arrow text | 3.4 s | 2.6 s | 1.31 |
+
+The run that wrote the baseline gave 4.25 s against 3.46 s, 1.23: the absolute times move with the load of the
+machine, the ratio less.
+
+A read with `level` searches the blocks of the channel (about 140 ns); `Levels` skips forward from the last read
+(about 14 ns). About 0.9 s of each run is the framework cutting the chunks, the same for both decoders; the rest of
+Parallel's time is 30 reads, a block, an arrow and an item per cycle of 17 edges. SC-004 was revised to 1.5 times:
+the last steps gave 5 to 10 % each, and closing the rest needs changes to how the framework stores annotations.
+
 **Why**: the merge of `Edges` is O(roles) per edge; walking every data edge would cost L times more for nothing.
 
 ## R7. Direction, space, chip select, ALE

@@ -5,7 +5,7 @@
 //! edge the levels from it on (FR-009a).
 
 use crate::ChannelRef;
-use crate::input::{Chunk, Level, SignalReader};
+use crate::input::{Chunk, Level, Levels, SignalReader};
 use crate::model::{Annotation, Item, Kind, Payload, Shape, Style, Target};
 use crate::run::{DecodeError, End, Run, Sink};
 
@@ -23,7 +23,8 @@ pub(super) const STROBES: [(&str, u8); 6] = [
 ];
 
 /// The control roles and their bits in the item (bytes 14 and 15).
-const CONTROLS: [(&str, u8); 5] = [("cs", 1), ("io_m", 2), ("rs", 4), ("ready", 8), ("rw", 16)];
+pub(super) const CONTROLS: [(&str, u8); 5] =
+    [("cs", 1), ("io_m", 2), ("rs", 4), ("ready", 8), ("rw", 16)];
 
 /// Byte 0 of an item.
 const WRITE: u8 = 0;
@@ -84,6 +85,8 @@ pub(super) struct Parallel {
     /// Items made and not emitted yet: a pulse in progress may still make one that ends before them
     /// (a strobe that samples at its start, with another pulse inside it).
     pub(super) pending: Vec<Item>,
+    /// The control roles that have a channel, as the bits of [`CONTROLS`].
+    pub(super) controls: u8,
     /// Without a strobe: changes closer together than this many samples make one cycle.
     pub(super) settle: u64,
     /// Without a strobe: the first and the last change of the cycle waiting for the lines to settle.
@@ -133,10 +136,10 @@ fn high(level: Level) -> Option<bool> {
 }
 
 /// The value of the bus `prefix` at `at`, bit 0 on line 0; `None` when a line is not known.
-fn bus_value(reader: &SignalReader, prefix: &str, width: u8, at: u64) -> Option<u32> {
+fn bus_value(levels: &mut Levels<'_>, prefix: &str, width: u8, at: u64) -> Option<u32> {
     let mut value = 0_u32;
     for line in 0..width.min(32) {
-        if high(reader.line_level(prefix, line, at))? {
+        if high(levels.line_level(prefix, line, at))? {
             value |= 1_u32.checked_shl(u32::from(line)).unwrap_or(0);
         }
     }
@@ -149,13 +152,13 @@ impl Parallel {
         index: usize,
         position: u64,
         rising: bool,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
-        let sampled = self.update(index, position, rising, reader);
-        self.check_overlap(position, reader, sink)?;
+        let sampled = self.update(index, position, rising, levels);
+        self.check_overlap(position, levels, sink)?;
         match sampled {
-            Some(sampled) => self.cycle(&sampled, reader, sink),
+            Some(sampled) => self.cycle(&sampled, levels, sink),
             None => Ok(()),
         }
     }
@@ -165,15 +168,15 @@ impl Parallel {
         &mut self,
         position: u64,
         rising: bool,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
         let Some(ale) = &mut self.ale else {
             return Ok(());
         };
         if position == 0
-            || reader.level("ale", position.saturating_sub(1)) == Level::Missing
-            || reader.level("ale", position) == Level::Missing
+            || levels.level("ale", position.saturating_sub(1)) == Level::Missing
+            || levels.level("ale", position) == Level::Missing
         {
             ale.pulse = None;
             ale.latch = None;
@@ -188,13 +191,18 @@ impl Parallel {
         let Some(start) = ale.pulse.take() else {
             return Ok(());
         };
-        if !reader.gaps_in(start, position.saturating_add(1)).is_empty() {
+        if !levels
+            .reader()
+            .gaps_in(start, position.saturating_add(1))
+            .is_empty()
+        {
             return Ok(());
         }
-        let width = reader.bus_len("d").min(32);
-        let unstable = unstable_lines(reader, &[("d", "D", width)], position);
+        let width = levels.reader().bus_len("d").min(32);
+        let mut unstable = Vec::new();
+        let value = sample_bus(levels, ("d", "D", width), position, false, &mut unstable);
         ale.latch = Some(Latch {
-            value: bus_value(reader, "d", width, position.saturating_sub(1)),
+            value,
             unstable: !unstable.is_empty(),
         });
         if !unstable.is_empty() {
@@ -213,13 +221,13 @@ impl Parallel {
         index: usize,
         position: u64,
         rising: bool,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
     ) -> Option<Sampled> {
         let strobe = self.strobes.get_mut(index)?;
         // An edge next to a gap is not an edge: one side of it is not known, and so is the pulse.
         if position == 0
-            || reader.level(strobe.role, position.saturating_sub(1)) == Level::Missing
-            || reader.level(strobe.role, position) == Level::Missing
+            || levels.level(strobe.role, position.saturating_sub(1)) == Level::Missing
+            || levels.level(strobe.role, position) == Level::Missing
         {
             strobe.pulse = None;
             return None;
@@ -230,7 +238,11 @@ impl Parallel {
             return None;
         }
         let start = strobe.pulse.take()?;
-        if !reader.gaps_in(start, position.saturating_add(1)).is_empty() {
+        if !levels
+            .reader()
+            .gaps_in(start, position.saturating_add(1))
+            .is_empty()
+        {
             return None;
         }
         let overlapped = std::mem::take(&mut strobe.overlapped);
@@ -260,13 +272,17 @@ impl Parallel {
     fn check_overlap(
         &mut self,
         position: u64,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
+        let reads = |r: bool| self.strobes.iter().any(|s| strobe_reads(s.role) == Some(r));
+        if !(reads(true) && reads(false)) {
+            return Ok(());
+        }
         let active: Vec<bool> = self
             .strobes
             .iter()
-            .map(|s| high(reader.level(s.role, position)) == Some(s.active_high))
+            .map(|s| high(levels.level(s.role, position)) == Some(s.active_high))
             .collect();
         let side = |reads: bool| {
             self.strobes
@@ -295,7 +311,7 @@ impl Parallel {
     fn cycle(
         &mut self,
         sampled: &Sampled,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
         let strobe = match sampled.strobe {
@@ -306,14 +322,28 @@ impl Parallel {
             None => None,
         };
         let at = sampled.at;
-        let level = |role: &str| high(reader.level(role, at));
+        let controls_assigned = self.controls;
+        let bit_of = |role: &str| {
+            CONTROLS
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map_or(0, |(_, b)| *b)
+        };
+        // A control role without a channel is not known, and not read.
+        let level = |levels: &mut Levels<'_>, role: &str| {
+            if controls_assigned & bit_of(role) == 0 {
+                None
+            } else {
+                high(levels.level(role, at))
+            }
+        };
         // With ALE the latch is spent by the cycle of a strobe, made or not.
         let latch = if strobe.is_some() {
             self.ale.as_mut().map(|ale| ale.latch.take())
         } else {
             None
         };
-        if level("cs").is_some_and(|cs| cs != self.cs_active_high) {
+        if level(levels, "cs").is_some_and(|cs| cs != self.cs_active_high) {
             return Ok(());
         }
         let direction = match strobe.map(|s| strobe_reads(s.role)) {
@@ -321,7 +351,7 @@ impl Parallel {
             None => DIRECTION_UNKNOWN,
             Some(Some(true)) => READ,
             Some(Some(false)) => WRITE,
-            Some(None) => match level("rw") {
+            Some(None) => match level(levels, "rw") {
                 Some(rw) if rw == self.rw_read_high => READ,
                 Some(_) => WRITE,
                 None => DIRECTION_UNKNOWN,
@@ -330,33 +360,57 @@ impl Parallel {
         let space = match strobe.map(|s| s.role) {
             Some("iord" | "iowr") => IO,
             Some("psen") => PROGRAM,
-            _ => match level("io_m") {
+            _ => match level(levels, "io_m") {
                 Some(io_m) if io_m == self.io_m_io_high => IO,
                 _ => MEMORY,
             },
         };
-        let data_width = reader.bus_len("d").min(32);
-        let data = bus_value(reader, "d", data_width, at);
-        let address_lines = reader.bus_len("a").min(32);
-        let high_part = || {
-            if address_lines > 0 {
-                bus_value(reader, "a", address_lines, at)
+        let data_width = levels.reader().bus_len("d").min(32);
+        let address_lines = levels.reader().bus_len("a").min(32);
+        // The lines that change in the same sample as the sampling edge (FR-014); without a strobe a
+        // change is what makes the cycle.
+        let mut unstable = Vec::new();
+        let (data, high_part) = if strobe.is_some() {
+            let after = at >= sampled.edge;
+            let data = sample_bus(
+                levels,
+                ("d", "D", data_width),
+                sampled.edge,
+                after,
+                &mut unstable,
+            );
+            let high = if address_lines > 0 {
+                sample_bus(
+                    levels,
+                    ("a", "A", address_lines),
+                    sampled.edge,
+                    after,
+                    &mut unstable,
+                )
             } else {
                 Some(0)
-            }
+            };
+            (data, high)
+        } else {
+            let high = if address_lines > 0 {
+                bus_value(levels, "a", address_lines, at)
+            } else {
+                Some(0)
+            };
+            (bus_value(levels, "d", data_width, at), high)
         };
         // The width the address has, or would have, and whether it is cut to 32 bits.
         let (lines, truncated, address, latch_unstable) = match &latch {
             None => (
                 address_lines,
                 false,
-                if address_lines > 0 { high_part() } else { None },
+                if address_lines > 0 { high_part } else { None },
                 false,
             ),
             Some(latch) => {
                 let full = u16::from(data_width).saturating_add(u16::from(address_lines));
                 let value = latch.as_ref().and_then(|l| l.value).and_then(|low| {
-                    let high = high_part()?;
+                    let high = high_part?;
                     Some(low | high.checked_shl(u32::from(data_width)).unwrap_or(0))
                 });
                 (
@@ -368,25 +422,14 @@ impl Parallel {
             }
         };
         let address_width = if address.is_some() { lines } else { 0 };
-        // The lines that change in the same sample as the sampling edge (FR-014); without a strobe a
-        // change is what makes the cycle.
-        let unstable = if strobe.is_some() {
-            unstable_lines(
-                reader,
-                &[("d", "D", data_width), ("a", "A", address_lines)],
-                sampled.edge,
-            )
-        } else {
-            Vec::new()
-        };
         let error = sampled.overlapped || !unstable.is_empty() || latch_unstable;
         let mut assigned = 0_u8;
-        let mut levels = 0_u8;
+        let mut control_levels = 0_u8;
         for (role, bit) in CONTROLS {
-            if reader.role_assigned(role) {
+            if controls_assigned & bit != 0 {
                 assigned |= bit;
-                if level(role) == Some(true) {
-                    levels |= bit;
+                if level(levels, role) == Some(true) {
+                    control_levels |= bit;
                 }
             }
         }
@@ -409,12 +452,12 @@ impl Parallel {
         payload.extend_from_slice(&data.unwrap_or(0).to_be_bytes());
         payload.push(data_width);
         payload.push(assigned);
-        payload.push(levels);
+        payload.push(control_levels);
 
         let mut controls = Vec::new();
         for (role, name) in [("rs", "RS"), ("cs", "CS")] {
-            if reader.role_assigned(role) {
-                let value = match level(role) {
+            if controls_assigned & bit_of(role) != 0 {
+                let value = match level(levels, role) {
                     Some(true) => "1",
                     Some(false) => "0",
                     None => "?",
@@ -440,7 +483,8 @@ impl Parallel {
         let (start, end) = sampled.pulse;
         let mut lane = block(start, end, &shown);
         lane.error = error;
-        let text = lane.text.clone();
+        // The arrow shows the data the edge sampled, as Clocked bits shows its bit.
+        let text = crate::model::Text::Literal(shown.data.clone());
         sink.annotate(lane)?;
         if !unstable.is_empty() {
             sink.annotate(error_mark(
@@ -479,17 +523,17 @@ impl Parallel {
     fn changes(
         &mut self,
         chunk: &Chunk,
-        reader: &SignalReader,
+        levels: &mut Levels<'_>,
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
-        for edge in reader.edges(chunk.start, chunk.end) {
+        for edge in levels.reader().edges(chunk.start, chunk.end) {
             let position = edge.position;
             match self.change {
                 Some((first, last)) if position <= last.saturating_add(self.settle) => {
                     self.change = Some((first, position));
                 }
                 Some(_) => {
-                    self.settled(reader, sink)?;
+                    self.settled(levels, sink)?;
                     self.change = Some((position, position));
                 }
                 None => self.change = Some((position, position)),
@@ -500,18 +544,18 @@ impl Parallel {
             .change
             .is_some_and(|(_, last)| chunk.end > last.saturating_add(self.settle))
         {
-            self.settled(reader, sink)?;
+            self.settled(levels, sink)?;
         }
         Ok(())
     }
 
     /// The cycle of the changes that settled, with the levels after the last one; none over a gap.
-    fn settled(&mut self, reader: &SignalReader, sink: &mut Sink) -> Result<(), DecodeError> {
+    fn settled(&mut self, levels: &mut Levels<'_>, sink: &mut Sink) -> Result<(), DecodeError> {
         let Some((first, last)) = self.change.take() else {
             return Ok(());
         };
         let after = last.saturating_add(self.settle).saturating_add(1);
-        if !reader.gaps_in(first, after).is_empty() {
+        if !levels.reader().gaps_in(first, after).is_empty() {
             return Ok(());
         }
         let sampled = Sampled {
@@ -522,7 +566,7 @@ impl Parallel {
             edge_rising: false,
             overlapped: false,
         };
-        self.cycle(&sampled, reader, sink)
+        self.cycle(&sampled, levels, sink)
     }
 
     /// Emits, in the order of their ends, the items no pulse in progress can come before: all of them
@@ -537,7 +581,9 @@ impl Parallel {
                 .min()
                 .map(|start| start.saturating_add(1))
         };
-        self.pending.sort_by_key(|item| (item.end, item.start));
+        if self.pending.len() > 1 {
+            self.pending.sort_by_key(|item| (item.end, item.start));
+        }
         let ready = match limit {
             None => self.pending.len(),
             Some(limit) => self.pending.partition_point(|item| item.end <= limit),
@@ -549,19 +595,32 @@ impl Parallel {
     }
 }
 
-/// The lines of the buses `(prefix, name, lines)` that change in the same sample as `edge`, as `D3`.
-fn unstable_lines(reader: &SignalReader, buses: &[(&str, &str, u8)], edge: u64) -> Vec<String> {
-    let mut unstable = Vec::new();
-    for (prefix, name, lines) in buses {
-        for line in 0..*lines {
-            let before = high(reader.line_level(prefix, line, edge.saturating_sub(1)));
-            let after = high(reader.line_level(prefix, line, edge));
-            if before.is_some() && after.is_some() && before != after {
-                unstable.push(format!("{name}{line}"));
+/// The value of the bus `prefix` at a sampling edge, bit 0 on line 0 (`None` when a line is not known): the
+/// levels just before the edge, or from it on with `after`. The names of the lines that change in the
+/// sample of the edge (`D3`) are added to `unstable`.
+fn sample_bus(
+    levels: &mut Levels<'_>,
+    (prefix, name, width): (&str, &str, u8),
+    edge: u64,
+    after: bool,
+    unstable: &mut Vec<String>,
+) -> Option<u32> {
+    let mut value = Some(0_u32);
+    for line in 0..width.min(32) {
+        let (before, at) = levels.line_around(prefix, line, edge);
+        let (before, at) = (high(before), high(at));
+        if before.is_some() && at.is_some() && before != at {
+            unstable.push(format!("{name}{line}"));
+        }
+        match if after { at } else { before } {
+            Some(true) => {
+                value = value.map(|v| v | 1_u32.checked_shl(u32::from(line)).unwrap_or(0));
             }
+            Some(false) => {}
+            None => value = None,
         }
     }
-    unstable
+    value
 }
 
 /// An error in row 1 at the sample `at`.
@@ -589,22 +648,23 @@ impl Run for Parallel {
         sink: &mut Sink,
     ) -> Result<(), DecodeError> {
         if self.strobes.is_empty() {
-            self.changes(chunk, reader, sink)?;
+            self.changes(chunk, &mut reader.levels(), sink)?;
             return self.release(true, sink);
         }
         let mut roles: Vec<&'static str> = self.strobes.iter().map(|s| s.role).collect();
         if self.ale.is_some() {
             roles.push("ale");
         }
+        let mut levels = reader.levels();
         for edge in reader.edges_of(&roles, chunk.start, chunk.end) {
             if edge.role == "ale" {
-                self.on_ale(edge.position, edge.rising, reader, sink)?;
+                self.on_ale(edge.position, edge.rising, &mut levels, sink)?;
                 continue;
             }
             let Some(index) = self.strobes.iter().position(|s| s.role == edge.role) else {
                 continue;
             };
-            self.on_edge(index, edge.position, edge.rising, reader, sink)?;
+            self.on_edge(index, edge.position, edge.rising, &mut levels, sink)?;
             self.release(false, sink)?;
         }
         Ok(())

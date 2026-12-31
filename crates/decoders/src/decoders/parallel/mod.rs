@@ -316,6 +316,10 @@ pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
         cs_active_high: choice("cs_level")? == "high",
         overlap: false,
         pending: Vec::new(),
+        controls: cycle::CONTROLS
+            .iter()
+            .filter(|(role, _)| setup.channels.contains_key(*role))
+            .fold(0, |mask, (_, bit)| mask | bit),
         settle: match setup.option_value(&DESCRIPTOR, "settle") {
             Some(Value::Integer(settle)) => u64::try_from(settle).unwrap_or(0),
             _ => 0,

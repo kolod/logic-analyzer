@@ -300,6 +300,205 @@ impl SignalReader {
     }
 }
 
+/// The levels of the roles of a [`SignalReader`], read with one cursor per role (decoder API 2.1): a read at a
+/// position at or after the last read of the same role skips the transitions in between instead of searching,
+/// so a decoder that samples many lines at increasing positions pays little per read. A read before the last
+/// one, of a channel another instance publishes, or in a capture with gaps searches as
+/// [`SignalReader::level`] does. The levels are always those of [`SignalReader::level`].
+pub struct Levels<'a> {
+    reader: &'a SignalReader,
+    cursors: Vec<Option<Cursor<'a>>>,
+    /// For each bus, the input of each line.
+    lines: Vec<(&'static str, Vec<Option<usize>>)>,
+    /// The inputs of the single roles.
+    singles: Vec<usize>,
+    /// The capture has no gap: every position before its length has a level.
+    sequential: bool,
+}
+
+/// Where a cursor is: the level at `at`, and the transitions after it.
+struct Cursor<'a> {
+    at: u64,
+    high: bool,
+    next: Peekable<TransitionIter<'a>>,
+}
+
+impl SignalReader {
+    /// Reads levels with one cursor per role (see [`Levels`]).
+    #[must_use]
+    pub fn levels(&self) -> Levels<'_> {
+        let mut lines: Vec<(&'static str, Vec<Option<usize>>)> = Vec::new();
+        let mut singles = Vec::new();
+        for (index, input) in self.inputs.iter().enumerate() {
+            if !input.bus {
+                singles.push(index);
+                continue;
+            }
+            let slot = match lines.iter().position(|(prefix, _)| *prefix == input.name) {
+                Some(slot) => slot,
+                None => {
+                    lines.push((input.name, Vec::new()));
+                    lines.len().saturating_sub(1)
+                }
+            };
+            if let Some((_, by_line)) = lines.get_mut(slot) {
+                let line = usize::from(input.line);
+                if by_line.len() <= line {
+                    by_line.resize(line.saturating_add(1), None);
+                }
+                if let Some(entry) = by_line.get_mut(line) {
+                    *entry = Some(index);
+                }
+            }
+        }
+        Levels {
+            reader: self,
+            cursors: self.inputs.iter().map(|_| None).collect(),
+            lines,
+            singles,
+            sequential: self.snapshot.gaps().is_empty(),
+        }
+    }
+}
+
+impl<'a> Levels<'a> {
+    /// The reader the levels come from.
+    #[must_use]
+    pub fn reader(&self) -> &'a SignalReader {
+        self.reader
+    }
+
+    /// The level of the channel of `role` at `position`, as [`SignalReader::level`].
+    pub fn level(&mut self, role: &str, position: u64) -> Level {
+        match self.index(role) {
+            Some(index) => self.at(index, position),
+            None => Level::Missing,
+        }
+    }
+
+    /// Whether the role has a channel, as [`SignalReader::role_assigned`].
+    #[must_use]
+    pub fn assigned(&self, role: &str) -> bool {
+        self.index(role).is_some()
+    }
+
+    /// The input of a role: a single role, or a bus line by its role (`d3`).
+    fn index(&self, role: &str) -> Option<usize> {
+        let inputs = &self.reader.inputs;
+        if let Some(index) = self
+            .singles
+            .iter()
+            .copied()
+            .find(|i| inputs.get(*i).is_some_and(|input| input.role == role))
+        {
+            return Some(index);
+        }
+        let digits = role.trim_end_matches(|c: char| c.is_ascii_digit());
+        let line: u8 = role.get(digits.len()..)?.parse().ok()?;
+        self.lines
+            .iter()
+            .find(|(p, _)| *p == digits)
+            .and_then(|(_, by_line)| by_line.get(usize::from(line)).copied().flatten())
+    }
+
+    /// The level of line `line` of the bus `prefix` at `position`, as [`SignalReader::line_level`].
+    pub fn line_level(&mut self, prefix: &str, line: u8, position: u64) -> Level {
+        let found = self
+            .lines
+            .iter()
+            .find(|(p, _)| *p == prefix)
+            .and_then(|(_, by_line)| by_line.get(usize::from(line)).copied().flatten());
+        match found {
+            Some(index) => self.at(index, position),
+            None => Level::Missing,
+        }
+    }
+
+    /// The levels of line `line` of the bus `prefix` just before `edge` and at it: a line that changes in
+    /// the sample of an edge differs between the two. One read of the cursor where
+    /// [`Levels::line_level`] at both positions would be two.
+    pub fn line_around(&mut self, prefix: &str, line: u8, edge: u64) -> (Level, Level) {
+        let found = self
+            .lines
+            .iter()
+            .find(|(p, _)| *p == prefix)
+            .and_then(|(_, by_line)| by_line.get(usize::from(line)).copied().flatten());
+        let Some(index) = found else {
+            return (Level::Missing, Level::Missing);
+        };
+        let before = self.at(index, edge.saturating_sub(1));
+        if edge == 0 {
+            return (before, before);
+        }
+        // Where the cursor is just before the edge, the next transition says whether the level changes
+        // at it.
+        if let Some(Some(cursor)) = self.cursors.get_mut(index) {
+            if cursor.at == edge.saturating_sub(1) && before != Level::Missing {
+                let after = match cursor.next.next_if(|e| e.position == edge) {
+                    Some(transition) => {
+                        cursor.high = transition.rising;
+                        if transition.rising {
+                            Level::High
+                        } else {
+                            Level::Low
+                        }
+                    }
+                    None => before,
+                };
+                cursor.at = edge;
+                if edge < self.reader.snapshot.length() {
+                    return (before, after);
+                }
+            }
+        }
+        (before, self.at(index, edge))
+    }
+
+    fn at(&mut self, index: usize, position: u64) -> Level {
+        let reader = self.reader;
+        let Some(input) = reader.inputs.get(index) else {
+            return Level::Missing;
+        };
+        let ChannelSource::Recorded(channel) = input.source else {
+            return reader.level_of(&input.source, position);
+        };
+        let length = reader.snapshot.length();
+        if !self.sequential || position >= length {
+            return reader.level_of(&input.source, position);
+        }
+        let Some(slot) = self.cursors.get_mut(index) else {
+            return reader.level_of(&input.source, position);
+        };
+        if let Some(cursor) = slot.as_mut().filter(|c| c.at <= position) {
+            while let Some(edge) = cursor.next.next_if(|e| e.position <= position) {
+                cursor.high = edge.rising;
+            }
+            cursor.at = position;
+            return if cursor.high { Level::High } else { Level::Low };
+        }
+        let level = reader.level_of(&input.source, position);
+        if slot.is_none() {
+            let high = match level {
+                Level::High => true,
+                Level::Low => false,
+                Level::Missing => return level,
+            };
+            if let Ok(next) =
+                reader
+                    .snapshot
+                    .transitions(channel, position, length.saturating_sub(1))
+            {
+                *slot = Some(Cursor {
+                    at: position,
+                    high,
+                    next: next.peekable(),
+                });
+            }
+        }
+        level
+    }
+}
+
 /// The merged edges of a [`SignalReader`] over a range.
 pub struct Edges<'a> {
     sources: Vec<(&'static str, u8, Peekable<TransitionIter<'a>>)>,

@@ -47,5 +47,9 @@ harness = false
 name = "decode_modbus"
 harness = false
 
+[[bench]]
+name = "decode_parallel"
+harness = false
+
 [lints]
 workspace = true

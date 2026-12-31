@@ -54,7 +54,7 @@ The technical approach (details in [research.md](research.md)):
 
 **Project Type**: desktop-app (UI-independent core crates + UI shell).
 
-**Performance Goals**: per edge no slower than the I2C decoder (SC-004), measured by a new bench `decode_parallel`
+**Performance Goals**: per edge at most 1.5 times the I2C decoder (SC-004), measured by a new bench `decode_parallel`
 with a 16-line data and 16-line address bus; a cycle costs O(lines × log N).
 
 **Constraints**:

@@ -59,16 +59,20 @@ pub fn block(start: u64, end: u64, shown: &Shown<'_>) -> Annotation {
         Some(true) => ("ann-parallel-read-max", READ),
         None => ("ann-parallel-cycle-max", UNKNOWN),
     };
-    let mut middle: Vec<&str> = Vec::new();
-    if let Some(space) = shown.space {
-        middle.push(space);
+    let mut middle = String::with_capacity(32);
+    for part in [shown.space, shown.address.as_deref()]
+        .into_iter()
+        .flatten()
+    {
+        middle.push_str(part);
+        middle.push(' ');
     }
-    if let Some(address) = &shown.address {
-        middle.push(address);
-    }
-    middle.push(&shown.data);
+    middle.push_str(&shown.data);
     let mut long = middle.clone();
-    long.extend(shown.controls.iter().map(String::as_str));
+    for control in shown.controls {
+        long.push(' ');
+        long.push_str(control);
+    }
     Annotation {
         kind: Kind::Range { start, end },
         target: Target::Lane,
@@ -78,7 +82,7 @@ pub fn block(start: u64, end: u64, shown: &Shown<'_>) -> Annotation {
         },
         text: Text::Message {
             key,
-            args: vec![long.join(" "), middle.join(" "), shown.data.clone()],
+            args: vec![long, middle, shown.data.clone()],
         },
         error: false,
     }

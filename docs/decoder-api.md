@@ -149,6 +149,21 @@ role_assigned(role) -> bool
 length() -> u64
 bus_len(prefix) -> u8                                             // 2.0: the lines assigned, from {prefix}0
 line_level(prefix, line, position) -> Level                       // 2.0: level("{prefix}{line}", position)
+levels() -> Levels                                                // 2.1: levels read with a cursor per role
+```
+
+**`Levels`** (2.1) reads the same levels as `level` and `line_level` with one cursor per role: a read at a
+position at or after the last read of that role skips the transitions in between instead of searching, so a
+decoder that samples many lines at increasing positions (Parallel samples every line of its buses at each strobe)
+pays a few nanoseconds per read instead of a search. A read before the last one, of a virtual channel, or in a
+capture with gaps searches as `level` does; the result is always the same.
+
+```text
+levels.level(role, position) -> Level
+levels.line_level(prefix, line, position) -> Level
+levels.line_around(prefix, line, edge) -> (Level, Level)          // just before the edge and at it: one read
+levels.assigned(role) -> bool
+levels.reader() -> &SignalReader
 ```
 
 **Every kind of channel** (2.0) is read with the same calls:

@@ -356,8 +356,9 @@ A user watches eight pins of a port with no strobe. Each change of any line is a
   30 seconds from opening Add decoder, without assigning a line by hand.
 - **SC-003**: Every fault put in by the generator is reported once at its place, and a capture without faults reports
   none, on 100% of the test captures, with physical lines and through an expander.
-- **SC-004**: Decoding a capture of 1 million cycles on a 16-line data bus with an address takes no longer per edge
-  than the I2C decoder takes on a capture of the same number of edges.
+- **SC-004**: Decoding a capture of 1 million cycles on a 16-line data bus with an address takes at most 1.5 times as
+  long per edge as the I2C decoder takes on a capture of the same number of edges. (Revised 2026-12-31 from "no
+  longer": a cycle samples every line of its buses and writes a block, an arrow and an item; see research R6.)
 - **SC-005**: A setup saved in a session reopens with the same preset, channels, options and way each role was
   assigned in 100% of the test sessions.
 

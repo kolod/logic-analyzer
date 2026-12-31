@@ -38,7 +38,7 @@ const TABLE: [(&str, u16, u64); 7] = [
     ("uart", 1, 0x6913_3d5f_0a1f_eba4),
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
-    ("parallel", 1, 0xce6b_b9b2_4064_2a78),
+    ("parallel", 1, 0x3327_192f_8e0b_190d),
 ];
 
 /// The seeds the generators run with.
