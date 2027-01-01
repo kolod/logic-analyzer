@@ -185,19 +185,19 @@ change.
 **Independent Test**: twelve formulas give twelve outputs equal to the reference; renaming one makes its reader lose
 it with one notice; the hidden lane of another stays hidden.
 
-- [ ] T029 [P] [US3] Extend `crates/decoders/tests/logic.rs` and `logic_language.rs`: twelve outputs, outputs read by
+- [X] T029 [P] [US3] Extend `crates/decoders/tests/logic.rs` and `logic_language.rs`: twelve outputs, outputs read by
   later ones, `logic-error-order` for a use before or in its own assignment, `logic-error-twice`,
   `logic-error-input-output`, 32 outputs accepted and 33 refused.
-- [ ] T030 [US3] Outputs read by later formulas in `compile.rs` and `run.rs` (evaluated in order, the dependants
+- [X] T030 [US3] Outputs read by later formulas in `compile.rs` and `run.rs` (evaluated in order, the dependants
   through outputs). T029 passes.
-- [ ] T031 [P] [US3] Write the remapping tests of `crates/host/tests/logic.rs`: a reader of an output keeps it when
+- [X] T031 [P] [US3] Write the remapping tests of `crates/host/tests/logic.rs`: a reader of an output keeps it when
   outputs are added or reordered; a `VLAN` lane and a bus line of 028 keep theirs; a renamed or removed output is
   cleared from readers (incomplete), its lane and bus line removed, and one `notice-outputs-removed` names the
   readers; a lane the user hid stays hidden; the remapping happens on `SetDecoderOption`, `ConfigureDecoder` and
   copying decoders to another tab.
-- [ ] T032 [US3] Implement the remapping by name in `crates/host/src/decoders.rs` (and the presentation for `VLAN`
+- [X] T032 [US3] Implement the remapping by name in `crates/host/src/decoders.rs` (and the presentation for `VLAN`
   lanes and bus lines), with the notice and its key in the six languages. T031 passes.
-- [ ] T032a [P] [US3] Write the session test of `crates/host/tests/logic.rs`: save a session with formulas, inputs
+- [X] T032a [P] [US3] Write the session test of `crates/host/tests/logic.rs`: save a session with formulas, inputs
   (some filled by names, some by hand), a hidden output lane and a Parallel reading an output; close and open it;
   the setup (formulas, inputs, `filled`), the lanes and the reader are the same, and the reader decodes the same
   cycles (SC-005, FR-018).

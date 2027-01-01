@@ -532,6 +532,7 @@ notice-buses-newer = Los buses de este archivo proceden de una versión más rec
 notice-buses-changed = Buses que no se pudieron restaurar tal como se guardaron: { $text }. Se quitaron sus líneas que faltan, y se desagrupó el bus cuyos nombres de canal ya no lo forman o al que le quedan menos de dos líneas.
 notice-buses-decoder-removed = El decodificador eliminado quitó sus canales de estos buses: { $text }. Se desagrupó el bus que quedó con menos de dos líneas.
 notice-source-removed = Se quitó { $text }: los decodificadores que leían sus canales tienen ahora esos roles vacíos. Elija otros canales para ellos.
+notice-outputs-removed = Una fórmula que leían otros decodificadores ya no existe, así que perdieron ese canal: { $text }. Elija otros canales para ellos.
 notice-channel-names-cleared = Algunos nombres de canal de este archivo ya no se permiten (un nombre repetido o con un punto), así que estos canales muestran su etiqueta predeterminada: { $text }. Cámbieles el nombre si lo desea.
 notice-results-outdated = Los resultados guardados de estos decodificadores proceden de una versión anterior, así que se vuelven a decodificar: { $text }.
 settings-save-decoder-results = Guardar los resultados decodificados con la sesión

@@ -1379,6 +1379,12 @@ impl Shell {
                 b.inputs.clone(),
             ) || a.generator != b.generator
         };
+        // The channels it publishes before and after, for a decoder that takes them from its setup.
+        let published = self
+            .decoders
+            .registry
+            .get(&setup.decoder)
+            .map(|d| (d.published(&current.setup), d.published(&setup)));
         if let Some(slot) = state.decoders.instance_mut(id) {
             slot.setup = setup;
         }
@@ -1386,7 +1392,113 @@ impl Shell {
         if changes_results || current.state == InstanceState::Waiting {
             self.start_pass_keeping(state, id, true);
         }
-        Ok(Executed::Changed(Changes::DECODERS))
+        let mut changes = Changes::DECODERS;
+        if let Some((before, after)) = published {
+            if before != after {
+                changes.insert(self.remap_outputs(state, id, &before, &after));
+            }
+        }
+        Ok(Executed::Changed(changes))
+    }
+
+    /// After the channels instance `id` publishes changed from `before` to `after` (decoder API 2.2): every
+    /// reference to one of them, in the readers, the lanes and the buses, follows its name to its new index
+    /// (the case of the name ignored, as the formulas ignore it). The references to a name that is gone are
+    /// cleared: the readers lose that role, its lane and its bus line go, and one notice names the readers.
+    fn remap_outputs(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        before: &[String],
+        after: &[String],
+    ) -> Changes {
+        let new_index = |old: u8| -> Option<u8> {
+            let name = before.get(usize::from(old))?;
+            let index = after.iter().position(|n| n.eq_ignore_ascii_case(name))?;
+            u8::try_from(index).ok()
+        };
+        let remapped = |channel: ChannelRef| -> Option<Option<ChannelRef>> {
+            match channel {
+                ChannelRef::Virtual { instance, channel } if instance == id => Some(
+                    new_index(channel).map(|channel| ChannelRef::Virtual { instance, channel }),
+                ),
+                _ => None,
+            }
+        };
+        let mut moved: Vec<u32> = Vec::new();
+        let mut lost: Vec<(u32, String)> = Vec::new();
+        for instance in &mut state.decoders.instances {
+            if instance.id == id {
+                continue;
+            }
+            let mut changed = false;
+            let mut cleared = false;
+            instance
+                .setup
+                .channels
+                .retain(|_, channel| match remapped(*channel) {
+                    None => true,
+                    Some(Some(new)) => {
+                        changed |= new != *channel;
+                        *channel = new;
+                        true
+                    }
+                    Some(None) => {
+                        cleared = true;
+                        false
+                    }
+                });
+            if cleared {
+                lost.push((instance.id, instance.identifier_prefix()));
+            } else if changed {
+                moved.push(instance.id);
+            }
+        }
+        for reader in &moved {
+            self.start_pass_keeping(state, *reader, true);
+        }
+        for (reader, _) in &lost {
+            // Not ready any more, like a reader of a removed instance.
+            self.start_pass_keeping(state, *reader, false);
+            if let Some(view) = state.decoders.instance_mut(*reader) {
+                view.incomplete = true;
+            }
+        }
+        // The lanes and the bus lines: moved to the new index, or removed.
+        let presentation = &mut state.presentation;
+        presentation
+            .virtual_lanes
+            .retain_mut(|lane| match remapped(lane.channel) {
+                None => true,
+                Some(Some(new)) => {
+                    lane.channel = new;
+                    true
+                }
+                Some(None) => false,
+            });
+        presentation.drop_bus_lines(|channel| matches!(remapped(channel), Some(None)));
+        for bus in &mut presentation.buses {
+            for line in &mut bus.lines {
+                if let Some(Some(new)) = remapped(line.channel) {
+                    line.channel = new;
+                }
+            }
+        }
+        let mut changes = Changes::PRESENTATION;
+        if !lost.is_empty() {
+            let names: Vec<&str> = lost.iter().map(|(_, name)| name.as_str()).collect();
+            tracing::info!(target: "la_host", readers = lost.len(), "outputs removed from their readers");
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-outputs-removed",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
+        }
+        changes
     }
 
     /// The annotation `reference` of `instance`, with the text in the current language.

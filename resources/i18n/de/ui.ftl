@@ -532,6 +532,7 @@ notice-buses-newer = Die Busse in dieser Datei stammen aus einer neueren Version
 notice-buses-changed = Busse, die nicht wie gespeichert wiederhergestellt werden konnten: { $text }. Fehlende Leitungen wurden entfernt, und ein Bus, den die Kanalnamen nicht mehr bilden oder der weniger als zwei Leitungen hat, wurde aufgelöst.
 notice-buses-decoder-removed = Der entfernte Decoder hat seine Kanäle aus diesen Bussen genommen: { $text }. Ein Bus mit weniger als zwei Leitungen wurde aufgelöst.
 notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
+notice-outputs-removed = Eine Formel, die andere Decoder lesen, gibt es nicht mehr, deshalb haben sie diesen Kanal verloren: { $text }. Wählen Sie andere Kanäle für sie.
 notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
 notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.
 settings-save-decoder-results = Decodierte Ergebnisse mit der Sitzung speichern

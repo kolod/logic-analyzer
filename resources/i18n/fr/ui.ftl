@@ -532,6 +532,7 @@ notice-buses-newer = Les bus de ce fichier proviennent d'une version plus récen
 notice-buses-changed = Bus qui n'ont pas pu être restaurés tels qu'enregistrés : { $text }. Leurs lignes manquantes ont été retirées, et un bus que les noms des voies ne forment plus, ou qui garde moins de deux lignes, a été dissocié.
 notice-buses-decoder-removed = Le décodeur supprimé a retiré ses voies de ces bus : { $text }. Un bus resté avec moins de deux lignes a été dissocié.
 notice-source-removed = { $text } a été supprimé : les décodeurs qui lisaient ses canaux ont maintenant ces rôles vides. Choisissez-leur d'autres canaux.
+notice-outputs-removed = Une formule que lisaient d'autres décodeurs n'existe plus, ils ont donc perdu ce canal : { $text }. Choisissez-leur d'autres canaux.
 notice-channel-names-cleared = Certains noms de canaux de ce fichier ne sont plus autorisés (un nom utilisé deux fois ou contenant un point), ces canaux affichent donc leur libellé par défaut : { $text }. Renommez-les si vous le souhaitez.
 notice-results-outdated = Les résultats enregistrés de ces décodeurs proviennent d'une version antérieure, ils sont donc décodés à nouveau : { $text }.
 settings-save-decoder-results = Enregistrer les résultats décodés avec la session

@@ -247,3 +247,34 @@ fn an_output_that_reads_a_line_in_a_gap_is_not_known_there_and_comes_back_after(
     // reference is not known there for every output.)
     compare(FORMULAS, &all, &parts);
 }
+
+/// The glue logic of a board: twelve outputs, several read by later ones, a chain four deep.
+const BOARD: &str = "\
+-- address decoding
+rom_cs <= '1' when a(7 downto 6) = \"00\" else '0';
+ram_cs <= '1' when a(7 downto 6) = \"01\" else '0';
+io_cs <= '1' when a(7 downto 5) = \"110\" else '0';
+lcd_cs <= io_cs and a(4);
+key_cs <= io_cs and not a(4);
+-- strobes
+rd <= e and not w;
+wr <= e and w;
+lcd_e <= lcd_cs and (rd or wr);
+lcd_rw <= lcd_cs and rd;
+key_oe <= key_cs and rd;
+any_cs <= rom_cs or ram_cs or io_cs;
+busy <= lcd_e xor key_oe when any_cs = '1' else '0';
+";
+
+#[test]
+fn twelve_outputs_of_a_board_equal_the_reference_and_read_the_ones_above() {
+    assert_eq!(
+        la_decoders::decoders::logic::parser::outputs(BOARD).len(),
+        12
+    );
+    for (seed, hold) in [(21, 5), (22, 60), (23, 900)] {
+        let words = random_words(seed, hold);
+        let known: Vec<Option<u32>> = words.iter().map(|w| Some(*w)).collect();
+        compare(BOARD, &known, &[Part::Samples(words)]);
+    }
+}

@@ -627,3 +627,44 @@ fn random_texts_and_random_bytes_never_panic() {
         let _ = compile(&text, &|_| None);
     }
 }
+
+#[test]
+fn thirty_two_outputs_are_accepted_and_the_thirty_third_is_refused() {
+    let text = |count: usize| -> String {
+        (0..count)
+            .map(|i| {
+                if i == 0 {
+                    "o0 <= b;\n".to_owned()
+                } else {
+                    format!("o{i} <= o{} xor b;\n", i - 1)
+                }
+            })
+            .collect()
+    };
+    let program = program(&text(32));
+    assert_eq!(program.outputs.len(), 32);
+    assert_eq!(outputs(&text(32)).len(), 32);
+    let found = issues(&text(33));
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].key, found[0].line), ("logic-error-too-many", 33));
+}
+
+#[test]
+fn an_output_read_through_a_chain_follows_its_inputs() {
+    // o3 reads b only through o0, o1 and o2.
+    let text = "o0 <= b;\no1 <= not o0;\no2 <= o1 and c;\no3 <= not o2;\n";
+    for b in ALL {
+        for c in ALL {
+            let got = eval(text, &[("b", 0, b), ("c", 0, c)]);
+            let o1 = !b;
+            let o2 = o1.and(c);
+            assert_eq!(got, [b, o1, o2, !o2], "b={b:?} c={c:?}");
+        }
+    }
+    let program = program(text);
+    let b_slot = program.inputs.iter().find(|i| i.name == "b").unwrap().first;
+    assert!(
+        program.outputs[3].depends.contains(&b_slot),
+        "the dependants through outputs"
+    );
+}

@@ -20,6 +20,7 @@ use la_decoders::setup::{Source, Value};
 use la_decoders::testing;
 use la_host::channels::ChoiceGroup;
 use la_host::decoders::InstanceState;
+use la_host::notices::NoticeContent;
 use la_host::{BusFrom, Command, Outcome, Shell};
 
 fn done(shell: &mut Shell, command: Command) {
@@ -414,4 +415,300 @@ fn another_refusal_has_no_issues() {
     let refusal = shell.state().decoders.refusal.clone().unwrap();
     assert_ne!(refusal.code, error::TEXT_INVALID);
     assert!(refusal.issues.is_empty());
+}
+
+fn virt(instance: u32, channel: u8) -> ChannelRef {
+    ChannelRef::Virtual { instance, channel }
+}
+
+/// The lanes of the virtual channels of `instance`: channel, name and whether shown.
+fn lanes(shell: &Shell, instance: u32) -> Vec<(u8, String, bool)> {
+    shell
+        .virtual_channels(instance)
+        .into_iter()
+        .map(|c| (c.channel, c.name, c.shown))
+        .collect()
+}
+
+fn notices(shell: &Shell, key: &str) -> Vec<String> {
+    shell
+        .state()
+        .notices
+        .iter()
+        .filter_map(|n| match &n.content {
+            NoticeContent::Info { key: k, text } if *k == key => text.clone(),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Logic with `Y` and `CS_LCD`, the lane of `Y` hidden, and a Parallel reading `CS_LCD` as its CS.
+fn reader_shell(dir: &TempDir) -> (Shell, u32, u32) {
+    let mut shell = named_shell(dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E and X;\nCS_LCD <= not E;\n");
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: logic,
+            channel: 0,
+            shown: false,
+        },
+    );
+    let parallel = add(&mut shell, "parallel");
+    set_channel(&mut shell, parallel, "d0", ChannelRef::Physical(17));
+    set_channel(&mut shell, parallel, "cs", virt(logic, 1));
+    settle(&mut shell);
+    let view = shell.state().decoders.instance(parallel).unwrap();
+    assert_eq!(view.state, InstanceState::Finished, "{view:?}");
+    (shell, logic, parallel)
+}
+
+fn cs_of(shell: &Shell, parallel: u32) -> Option<ChannelRef> {
+    shell
+        .state()
+        .decoders
+        .instance(parallel)
+        .unwrap()
+        .setup
+        .channels
+        .get("cs")
+        .copied()
+}
+
+#[test]
+fn a_reader_keeps_its_output_when_outputs_are_added_or_reordered() {
+    let dir = TempDir::new("logic-remap-keep");
+    let (mut shell, logic, parallel) = reader_shell(&dir);
+    // Reordered, with a new output in front: CS_LCD moves from 1 to 2, Y from 0 to 1.
+    apply(
+        &mut shell,
+        logic,
+        "N <= X;\nY <= E and X;\ncs_lcd <= not E;\n",
+    );
+    assert!(shell.state().decoders.refusal.is_none());
+    assert_eq!(
+        cs_of(&shell, parallel),
+        Some(virt(logic, 2)),
+        "the case is ignored"
+    );
+    assert_eq!(
+        lanes(&shell, logic),
+        [
+            (0, "N".to_owned(), true),
+            (1, "Y".to_owned(), false),
+            (2, "cs_lcd".to_owned(), true),
+        ],
+        "a new output is shown, a hidden one stays hidden"
+    );
+    assert!(notices(&shell, "notice-outputs-removed").is_empty());
+    settle(&mut shell);
+    let view = shell.state().decoders.instance(parallel).unwrap();
+    assert_eq!(view.state, InstanceState::Finished, "{view:?}");
+}
+
+#[test]
+fn a_renamed_output_is_cleared_from_its_readers_with_one_notice() {
+    let dir = TempDir::new("logic-remap-gone");
+    let (mut shell, logic, parallel) = reader_shell(&dir);
+    let second = add(&mut shell, "parallel");
+    set_channel(&mut shell, second, "cs", virt(logic, 1));
+    let keeps = add(&mut shell, "parallel");
+    set_channel(&mut shell, keeps, "cs", virt(logic, 0));
+    apply(&mut shell, logic, "Y <= E and X;\nCS_KEY <= not E;\n");
+    assert_eq!(cs_of(&shell, parallel), None);
+    assert_eq!(cs_of(&shell, second), None);
+    assert_eq!(cs_of(&shell, keeps), Some(virt(logic, 0)));
+    for id in [parallel, second] {
+        assert!(
+            shell.state().decoders.instance(id).unwrap().incomplete,
+            "{id}"
+        );
+    }
+    let named = notices(&shell, "notice-outputs-removed");
+    assert_eq!(named.len(), 1, "{named:?}");
+    assert!(
+        named[0].contains("parallel_1") && named[0].contains("parallel_2"),
+        "{named:?}"
+    );
+    assert!(!named[0].contains("parallel_3"), "{named:?}");
+    // The lane of the old name is gone; the new name gets one; the hidden lane of Y stays hidden.
+    assert_eq!(
+        lanes(&shell, logic),
+        [(0, "Y".to_owned(), false), (1, "CS_KEY".to_owned(), true)]
+    );
+    assert_eq!(
+        shell
+            .state()
+            .presentation
+            .virtual_lanes
+            .iter()
+            .filter(|l| l.channel == virt(logic, 1))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn a_bus_of_outputs_keeps_its_lines_by_name() {
+    let dir = TempDir::new("logic-remap-bus");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "B0 <= E;\nB1 <= X;\nB2 <= E xor X;\n");
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(virt(logic, 0)),
+        },
+    );
+    let lines = |shell: &Shell| -> Vec<ChannelRef> {
+        shell.state().presentation.buses[0]
+            .lines
+            .iter()
+            .map(|l| l.channel)
+            .collect()
+    };
+    assert_eq!(
+        lines(&shell),
+        [virt(logic, 0), virt(logic, 1), virt(logic, 2)]
+    );
+    apply(&mut shell, logic, "B2 <= E xor X;\nB0 <= E;\nB1 <= X;\n");
+    assert_eq!(
+        lines(&shell),
+        [virt(logic, 1), virt(logic, 2), virt(logic, 0)]
+    );
+    // B1 gone: its line leaves the bus.
+    apply(&mut shell, logic, "B2 <= E xor X;\nB0 <= E;\n");
+    assert_eq!(lines(&shell), [virt(logic, 1), virt(logic, 0)]);
+}
+
+#[test]
+fn configuring_the_setup_remaps_as_applying_the_text() {
+    let dir = TempDir::new("logic-remap-configure");
+    let (mut shell, logic, parallel) = reader_shell(&dir);
+    let mut setup = shell
+        .state()
+        .decoders
+        .instance(logic)
+        .unwrap()
+        .setup
+        .clone();
+    setup.options.insert(
+        "formulas".into(),
+        Value::Text("CS_LCD <= not E;\nY <= E and X;\n".into()),
+    );
+    done(&mut shell, Command::ConfigureDecoder { id: logic, setup });
+    assert_eq!(cs_of(&shell, parallel), Some(virt(logic, 0)));
+    assert_eq!(
+        lanes(&shell, logic),
+        [(0, "CS_LCD".to_owned(), true), (1, "Y".to_owned(), false)]
+    );
+}
+
+#[test]
+fn copying_the_decoders_to_another_tab_keeps_the_reader_on_its_output() {
+    let dir = TempDir::new("logic-remap-copy");
+    let (mut shell, _, _) = reader_shell(&dir);
+    done(&mut shell, Command::KeepCapture);
+    let from = shell.state().tabs[0].id;
+    let to = shell.state().tabs[1].id;
+    done(
+        &mut shell,
+        Command::CopyToTab {
+            from,
+            to,
+            what: la_host::tabs::CopyWhat::Decoders,
+        },
+    );
+    let instances = &shell.state().decoders.instances;
+    let logic = instances
+        .iter()
+        .find(|i| i.setup.decoder == "logic")
+        .unwrap()
+        .id;
+    let parallel = instances
+        .iter()
+        .find(|i| i.setup.decoder == "parallel")
+        .unwrap()
+        .id;
+    assert_eq!(cs_of(&shell, parallel), Some(virt(logic, 1)));
+    assert_eq!(
+        lanes(&shell, logic),
+        [(0, "Y".to_owned(), false), (1, "CS_LCD".to_owned(), true)]
+    );
+}
+
+#[test]
+fn a_session_keeps_the_formulas_the_inputs_the_lanes_and_the_reader() {
+    let dir = TempDir::new("logic-session");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    // E and X are filled by names; K has no channel of its name and is chosen by hand.
+    apply(&mut shell, logic, "Y <= E and X;\nCS_LCD <= X or K;\n");
+    set_channel(&mut shell, logic, "k.0", ChannelRef::Physical(3));
+    done(
+        &mut shell,
+        Command::ShowVirtualChannel {
+            id: logic,
+            channel: 0,
+            shown: false,
+        },
+    );
+    let parallel = add(&mut shell, "parallel");
+    set_channel(&mut shell, parallel, "d0", ChannelRef::Physical(17));
+    set_option(
+        &mut shell,
+        parallel,
+        "e_level",
+        Value::Choice("high".into()),
+    );
+    set_option(
+        &mut shell,
+        parallel,
+        "cs_level",
+        Value::Choice("high".into()),
+    );
+    set_channel(&mut shell, parallel, "cs", virt(logic, 1));
+    settle(&mut shell);
+    let setup = shell
+        .state()
+        .decoders
+        .instance(logic)
+        .unwrap()
+        .setup
+        .clone();
+    assert!(setup.is_filled("e.0") && setup.is_filled("x.0"));
+    assert!(!setup.is_filled("k.0"), "chosen by hand");
+    let before_lanes = lanes(&shell, logic);
+    let before_cycles = cycles(&shell, parallel);
+    assert!(!before_cycles.is_empty());
+
+    let path = dir.path().join("logic.lasession");
+    done(&mut shell, Command::SaveSessionAs(path.clone()));
+    common::wait_operation(&mut shell);
+    drop(shell);
+
+    let mut shell = Shell::new(la_host::ShellConfig::for_tests(dir.path()));
+    done(&mut shell, Command::OpenSession(path));
+    common::wait_operation(&mut shell);
+    settle(&mut shell);
+    let instances = &shell.state().decoders.instances;
+    let logic = instances
+        .iter()
+        .find(|i| i.setup.decoder == "logic")
+        .unwrap();
+    assert_eq!(logic.setup.options, setup.options);
+    assert_eq!(logic.setup.channels, setup.channels);
+    assert_eq!(logic.setup.filled, setup.filled);
+    let (logic, parallel) = (
+        logic.id,
+        instances
+            .iter()
+            .find(|i| i.setup.decoder == "parallel")
+            .unwrap()
+            .id,
+    );
+    assert_eq!(lanes(&shell, logic), before_lanes);
+    assert_eq!(cs_of(&shell, parallel), Some(virt(logic, 1)));
+    assert_eq!(cycles(&shell, parallel), before_cycles, "the same cycles");
 }
