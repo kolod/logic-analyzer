@@ -197,7 +197,12 @@ line_level(prefix, line, position) -> Level                       // 2.0: level(
 levels() -> Levels                                                // 2.1: levels read with a cursor per role
 free_line(index) -> Option<(name, line)>                          // 2.2: the free line of an edge with an empty role
 free_lines() -> usize                                             // 2.2: the number of free lines
+not_known_in(start, end) -> Vec<Gap>                              // 2.2: the not-known ranges of virtual channels read
 ```
+
+A channel of another instance can be not known before its first state or for a while (an output that reads a gap
+or a line not known yet); a level becomes known or not known at the bounds of these ranges with no edge there, so a
+decoder that keeps the levels reads them again at each bound of `not_known_in`, as it does at the bounds of a gap.
 
 **`Levels`** (2.1) reads the same levels as `level` and `line_level` with one cursor per role: a read at a
 position at or after the last read of that role skips the transitions in between instead of searching, so a
@@ -434,7 +439,7 @@ depend on how many annotations the store holds.
 `DECODER_API_VERSION` is `2.2`. 2.2 (spec 030) adds text options (`OptionKind::Text`, `Value::Text`), the checks
 of a text (`check_text`, `TextCheck`, `TextIssue`, `decoder.text_invalid`), the channels published by the setup
 (`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `inputs_of`, `rename_input`,
-`decoder.input_in_use`, `SignalReader::free_line`) in the
+`decoder.input_in_use`, `SignalReader::free_line`, `SignalReader::not_known_in`) in the
 descriptor field `dynamic`; a decoder of 2.1 declares `dynamic: None` and behaves as before. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
 presets (`Descriptor::presets`, `Descriptor::preset_option`) and up to 24 options; a decoder of 2.0 declares empty
 lists and `None` and behaves as before. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was

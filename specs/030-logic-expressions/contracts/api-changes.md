@@ -25,6 +25,9 @@ read it.
   `max_lines` roles. A role is an identifier (lower case), so `logic` accepts names in lower case. The reader sees
   them as buses with the prefix `{name}.`; an edge of a free line has an empty `Edge::role` and the index of the line
   among the free lines as `Edge::line` (`SignalReader::free_line(index)` gives its name and line).
+- `SignalReader::not_known_in(start, end) -> Vec<Gap>`: the not-known ranges of the channels of other instances
+  the roles read; a level becomes known or not known at their bounds with no edge, so the pass of `logic` reads its
+  lines again there, as at the bounds of a gap.
 - `Dynamic::inputs_of: Option<fn(&Setup) -> Vec<NamedInput>>`: the free inputs the setup uses, in order of first
   use, `NamedInput { name, lines, indexed }` (the name as the roles write it, the lines it needs, whether it is used
   with an index or a slice). The host fills the new ones by names with it (research R8); `Descriptor::inputs_of`

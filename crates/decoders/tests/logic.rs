@@ -16,12 +16,13 @@ use std::sync::atomic::AtomicBool;
 use common::logic_reference::Reference;
 use common::{Part, capture_from_parts};
 use la_decoders::ChannelRef;
+use la_decoders::decoders::logic::compile::{Tri, compile};
 use la_decoders::decoders::logic::{DESCRIPTOR, create};
 use la_decoders::registry::Registry;
-use la_decoders::run::{ChunkLimits, Pass, Sink, run_pass};
+use la_decoders::run::{ChunkLimits, DerivedSource, Pass, Sink, run_pass};
 use la_decoders::setup::{Setup, Value};
 use la_decoders::store::{Budget, Limits};
-use la_storage::LevelState;
+use la_storage::{DerivedChannels, LevelState};
 
 const LENGTH: usize = 100_000;
 
@@ -38,6 +39,7 @@ fn widths() -> BTreeMap<String, u32> {
         ("a".to_owned(), 8),
         ("e".to_owned(), 1),
         ("w".to_owned(), 1),
+        ("v".to_owned(), 1),
     ])
 }
 
@@ -85,16 +87,22 @@ fn random_words(seed: u64, hold: u64) -> Vec<u32> {
 type Decoded = (Vec<Vec<Option<bool>>>, Vec<Vec<u64>>);
 
 fn decoded(formulas: &str, parts: &[Part]) -> Decoded {
-    let mut capture = capture_from_parts(10, 1_000_000, parts);
-    capture.close().unwrap();
     let setup = setup(formulas);
     setup.validate(&Registry::builtin(), &[], 10).unwrap();
+    decoded_with(setup, parts, Vec::new())
+}
+
+/// As [`decoded`] for `setup`, whose virtual channels come from `sources`.
+fn decoded_with(setup: Setup, parts: &[Part], sources: Vec<(u32, DerivedSource)>) -> Decoded {
+    let mut capture = capture_from_parts(10, 1_000_000, parts);
+    capture.close().unwrap();
     let mut pass = Pass::new(
         &DESCRIPTOR,
         setup.clone(),
         create(&setup).unwrap(),
         Sink::new(Limits::default(), Budget::new(1 << 30)),
-    );
+    )
+    .with_sources(sources);
     run_pass(
         &mut pass,
         &capture.reader(),
@@ -277,4 +285,167 @@ fn twelve_outputs_of_a_board_equal_the_reference_and_read_the_ones_above() {
         let known: Vec<Option<u32>> = words.iter().map(|w| Some(*w)).collect();
         compare(BOARD, &known, &[Part::Samples(words)]);
     }
+}
+
+/// Formulas where an unknown line may or may not decide the output.
+const UNKNOWN: &str = "\
+zero <= '0' and a(0);
+one <= '1' or a(0);
+x <= a(0) xor a(1);
+eq <= a(1 downto 0) = \"10\";
+ne <= a(1 downto 0) /= \"10\";
+same <= a(0) when e = '1' else a(0);
+pick <= a(0) when e = '1' else a(1);
+";
+
+#[test]
+fn three_valued_outputs_equal_the_reference_for_every_mix_of_known_and_unknown_lines() {
+    let program = compile(UNKNOWN, &|n| widths().get(n).map(|w| *w as u8)).unwrap();
+    let reference = Reference::new(UNKNOWN, &widths());
+    let all = [Some(false), Some(true), None];
+    let tri = |v: Option<bool>| v.map_or(Tri::Unknown, Tri::of);
+    let back = |t: Tri| match t {
+        Tri::One => Some(true),
+        Tri::Zero => Some(false),
+        Tri::Unknown => None,
+    };
+    let slot = |name: &str, line: u8| {
+        let input = program.inputs.iter().find(|i| i.name == name).unwrap();
+        usize::from(input.first + line)
+    };
+    let mut decided = 0;
+    for a0 in all {
+        for a1 in all {
+            for e in all {
+                let mut levels = vec![Tri::Unknown; program.slots()];
+                levels[slot("a", 0)] = tri(a0);
+                levels[slot("a", 1)] = tri(a1);
+                levels[slot("e", 0)] = tri(e);
+                let mut values = Vec::new();
+                let mut stack = Vec::new();
+                for index in 0..program.outputs.len() {
+                    values.push(program.evaluate(index, &levels, &values, &mut stack));
+                }
+                let got: Vec<Option<bool>> = values.into_iter().map(back).collect();
+                let want = reference.eval(&|name, line| match (name, line) {
+                    ("a", 0) => a0,
+                    ("a", 1) => a1,
+                    ("e", 0) => e,
+                    _ => None,
+                });
+                assert_eq!(got, want, "a(0) = {a0:?}, a(1) = {a1:?}, e = {e:?}");
+                let unknown_input = a0.is_none() || a1.is_none() || e.is_none();
+                decided += usize::from(unknown_input && got.iter().any(Option::is_some));
+            }
+        }
+    }
+    assert!(decided > 0, "a known value under an unknown line");
+    // The cases of the story, one by one.
+    let with = |a0: Option<bool>, a1: Option<bool>, e: Option<bool>| {
+        reference.eval(&|name, line| match (name, line) {
+            ("a", 0) => a0,
+            ("a", 1) => a1,
+            ("e", 0) => e,
+            _ => None,
+        })
+    };
+    let out = with(None, Some(false), None);
+    assert_eq!(out[0], Some(false), "'0' and U");
+    assert_eq!(out[1], Some(true), "'1' or U");
+    assert_eq!(out[2], None, "xor with U");
+    assert_eq!(out[3], Some(false), "a differing known bit decides =");
+    assert_eq!(out[4], Some(true), "and /=");
+    assert_eq!(out[5], None, "a(0) is not known");
+    let out = with(Some(true), Some(true), None);
+    assert_eq!(
+        out[5],
+        Some(true),
+        "equal branches under an unknown condition"
+    );
+    assert_eq!(
+        out[6],
+        Some(true),
+        "equal values chosen by an unknown condition"
+    );
+}
+
+#[test]
+fn an_input_on_a_virtual_channel_is_not_known_before_its_first_state_and_where_it_is_not_known() {
+    const FIRST: u64 = 40_000;
+    let words = random_words(31, 70);
+    let mut channels = DerivedChannels::new(1);
+    channels.set_level(0, FIRST, true).unwrap();
+    // Not known again for a while, as an output of another instance can be.
+    channels.set_unknown(0, 50_000).unwrap();
+    channels.set_level(0, 60_000, false).unwrap();
+    channels.set_level(0, 75_000, true).unwrap();
+    channels.end(true);
+    let source = DerivedSource::new();
+    source.publish(channels.publish(LENGTH as u64));
+    let v = |p: usize| {
+        let p = p as u64;
+        (p >= FIRST && !(50_000..60_000).contains(&p))
+            .then_some((FIRST..50_000).contains(&p) || p >= 75_000)
+    };
+    let formulas = "\
+a0 <= '0' and v;
+o1 <= '1' or v;
+x <= v xor e;
+y <= v and a(0);
+z <= a(1) when v = '1' else a(1);
+";
+    let mut setup = setup(formulas);
+    setup.channels.insert(
+        "v.0".to_owned(),
+        ChannelRef::Virtual {
+            instance: 9,
+            channel: 0,
+        },
+    );
+    let (got, _) = decoded_with(setup, &[Part::Samples(words.clone())], vec![(9, source)]);
+    let reference = Reference::new(formulas, &widths());
+    for (position, word) in words.iter().enumerate() {
+        let want = reference.eval(&|name, line| {
+            if name == "v" {
+                return v(position);
+            }
+            let (_, _, channel) = inputs()
+                .into_iter()
+                .find(|(n, l, _)| *n == name && u32::from(*l) == line)?;
+            Some((word >> channel) & 1 == 1)
+        });
+        for (output, want) in want.iter().enumerate() {
+            assert_eq!(
+                &got[output][position], want,
+                "output {output} at {position}"
+            );
+        }
+    }
+    // Before the first state: '0' and v, '1' or v and the equal branches are known; v xor e is not.
+    assert_eq!(got[0][100], Some(false));
+    assert_eq!(got[1][100], Some(true));
+    assert_eq!(got[2][100], None);
+    assert!(got[4][100].is_some());
+}
+
+#[test]
+fn a_capture_that_ends_one_sample_after_an_input_edge_or_in_a_gap_is_decoded_to_its_end() {
+    // Truncated input (constitution IX): the last edge one sample before the end.
+    let mut words = random_words(41, 90);
+    let last = words.len() - 1;
+    words[last] = words[last - 1] ^ 0b1;
+    let known: Vec<Option<u32>> = words.iter().map(|w| Some(*w)).collect();
+    let edges = compare(FORMULAS, &known, &[Part::Samples(words.clone())]);
+    let x = 2; // x reads a(0) through xor: it changes at the last sample.
+    assert_eq!(edges[x].last(), Some(&(last as u64)));
+
+    // The last samples in a gap.
+    let (head, _) = words.split_at(LENGTH - 1_000);
+    let mut all: Vec<Option<u32>> = head.iter().map(|w| Some(*w)).collect();
+    all.extend(std::iter::repeat_n(None, 1_000));
+    compare(
+        FORMULAS,
+        &all,
+        &[Part::Samples(head.to_vec()), Part::Gap(1_000)],
+    );
 }

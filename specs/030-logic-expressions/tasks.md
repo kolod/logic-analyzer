@@ -232,11 +232,11 @@ in the block and in the formulas at once.
 
 **Independent Test**: the acceptance scenarios of story 5 against the reference.
 
-- [ ] T036 [P] [US5] Extend `crates/decoders/tests/logic.rs`: `'0' and U`, `'1' or U`, `xor` with `U`, comparisons with
+- [X] T036 [P] [US5] Extend `crates/decoders/tests/logic.rs`: `'0' and U`, `'1' or U`, `xor` with `U`, comparisons with
   an unknown bit and a differing known bit, `when` with an unknown condition and equal branches; a gap of the capture;
   an input on a virtual channel before its first state; a capture that ends one sample after an input edge, and one
   whose last sample is in a gap (constitution IX: truncated input); all against the reference.
-- [ ] T037 [US5] Make `run.rs` handle gaps (every dependent output unknown from the gap's start, evaluated again after
+- [X] T037 [US5] Make `run.rs` handle gaps (every dependent output unknown from the gap's start, evaluated again after
   it) and not-known lines. T036 passes.
 
 **Checkpoint**: Stories 1 to 5 work.

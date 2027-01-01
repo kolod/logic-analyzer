@@ -372,3 +372,13 @@ fn levels_read_free_lines_with_cursors() {
     assert_eq!(levels.level("cs.1", 40), Level::High);
     assert!(levels.assigned("we.1"));
 }
+
+#[test]
+fn the_not_known_ranges_are_those_of_the_channels_of_other_instances() {
+    let reader = reader();
+    // Channel 0 of instance 1 is not known before 1; the gap of the capture is not one of them.
+    let ranges = reader.not_known_in(0, LENGTH);
+    assert_eq!(ranges.first().map(|g| g.start), Some(0));
+    assert!(ranges.iter().all(|g| g.start != GAP.start));
+    assert!(reader.not_known_in(10, 20).iter().all(|g| g.start < 20));
+}

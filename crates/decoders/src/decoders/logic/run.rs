@@ -145,9 +145,11 @@ impl Run for Logic {
             }
             self.evaluate(&vec![true; outputs], 0, sink)?;
         }
-        // Where every line is read again: the start and the end of each gap in the chunk.
+        // Where every line is read again: the start and the end of each gap in the chunk, and of each range
+        // where a line on the channel of another instance is not known (no edge there).
         let mut again: Vec<u64> = Vec::new();
-        for gap in &chunk.gaps {
+        let unknown = reader.not_known_in(chunk.start, chunk.end);
+        for gap in chunk.gaps.iter().chain(&unknown) {
             again.push(gap.start);
             if let Some(end) = gap.end() {
                 again.push(end);

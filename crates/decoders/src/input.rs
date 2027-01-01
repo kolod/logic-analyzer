@@ -359,6 +359,26 @@ impl SignalReader {
             .copied()
             .collect()
     }
+
+    /// The not-known ranges of the channels of other instances the roles read that intersect `[start, end)`
+    /// (decoder API 2.2), sorted by their start; they may overlap. A level becomes known or not known at their
+    /// bounds with no edge there, so a decoder that keeps the levels reads them again at each bound.
+    #[must_use]
+    pub fn not_known_in(&self, start: u64, end: u64) -> Vec<Gap> {
+        let mut ranges: Vec<Gap> = self
+            .inputs
+            .iter()
+            .filter_map(|input| match &input.source {
+                ChannelSource::Derived(derived, channel) => derived.unknown_ranges(*channel).ok(),
+                _ => None,
+            })
+            .flatten()
+            .filter(|g| g.start < end && g.end().is_none_or(|e| e > start))
+            .copied()
+            .collect();
+        ranges.sort_unstable_by_key(|g| g.start);
+        ranges
+    }
 }
 
 /// The levels of the roles of a [`SignalReader`], read with one cursor per role (decoder API 2.1): a read at a
