@@ -378,6 +378,14 @@ rate cannot show the signal (a baud rate too high for it). A generator that does
 it. `generators::uart` is the reference: its signal is a pure function of the position, the seed and the
 rate.
 
+A generator that drives only what no other takes is registered with `Registry::register_last_generator`
+(`MakeLastClaim`: `fn(&Setup, taken: u32) -> Option<Claim>`, 2.2): it runs after every other generator, for each
+setup of its decoder, and is given the channels claimed so far. `generators::logic` is the one: random walks on the
+physical lines of the free inputs that no other claim takes (a line holds for 16 to 4096 samples, then toggles), so
+a Parallel instance on the same lines keeps its own signal; a virtual input or a constant is not driven. Its
+round trip compares the outputs with an independent evaluation of the formulas on the generated levels, since a
+formula has no invalid output to plant.
+
 ## Decoders that read several decoders (1.4)
 
 A decoder with `Input::ItemRoles { kind, roles }` reads the items of kind `kind` of one instance for each of its

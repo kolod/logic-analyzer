@@ -247,10 +247,10 @@ in the block and in the formulas at once.
 
 **Independent Test**: quickstart scenario 1 on the virtual device; two captures with one seed are equal.
 
-- [ ] T038 [P] [US6] Write `crates/decoders/tests/logic_round_trip.rs`: the generator claims only physical inputs no
+- [X] T038 [P] [US6] Write `crates/decoders/tests/logic_round_trip.rs`: the generator claims only physical inputs no
   other claim takes (a Parallel on the same lines keeps its cycles); a virtual input or a constant is not driven; the
   same seed gives the same signals; the decoded outputs equal the reference on the generated inputs, for 100 seeds.
-- [ ] T039 [US6] Write `crates/decoders/src/generators/logic.rs` (the random walks of contracts/logic-decoder.md) and
+- [X] T039 [US6] Write `crates/decoders/src/generators/logic.rs` (the random walks of contracts/logic-decoder.md) and
   register it after every other generator in `crates/decoders/src/registry.rs`; the `logic` case of
   `crates/decoders/tests/version_guard.rs` then takes its signals from it instead of `sample.clocked_bits`. T038
   passes.

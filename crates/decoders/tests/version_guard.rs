@@ -39,7 +39,7 @@ const TABLE: [(&str, u16, u64); 8] = [
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
     ("parallel", 1, 0x3327_192f_8e0b_190d),
-    ("logic", 1, 0x5ae5_9211_1da7_bf61),
+    ("logic", 1, 0x51de_8c6b_213b_5fe9),
 ];
 
 /// The seeds the generators run with.
@@ -271,10 +271,7 @@ fn case(id: &str) -> Case {
             }
         }
         "logic" => {
-            // Until its own generator exists (T039), the signals of the sample decoder on 0 and 1.
-            let mut sample = Setup::new(1, "sample.clocked_bits");
-            physical(&mut sample, "clock", 0);
-            physical(&mut sample, "data", 1);
+            // The random walks of its own generator on 0 and 1.
             let mut setup = Setup::new(2, id);
             physical(&mut setup, "a.0", 0);
             physical(&mut setup, "b.0", 1);
@@ -283,7 +280,7 @@ fn case(id: &str) -> Case {
                 Value::Text("y <= a and b;\nz <= a xor b when b = '1' else not y;\n".into()),
             );
             Case {
-                setups: vec![sample, setup],
+                setups: vec![setup],
                 channels: 2,
                 rate: 1_000_000,
                 length: 100_000,
