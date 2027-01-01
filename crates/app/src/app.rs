@@ -3677,6 +3677,8 @@ impl App {
                             })
                             .into()
                     }
+                    // A text option is edited in the formula editor (`formula_editor.rs`), not here.
+                    CatalogueOptionKind::Text { .. } => continue,
                 };
                 block = block.push(labelled(option.label.clone(), field));
             }
@@ -6812,13 +6814,14 @@ mod tests {
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-registered");
-        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574 and Parallel.
-        assert_eq!(app.shell.state().decoders.catalogue.len(), 7);
+        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574, Parallel and Logic
+        // expressions.
+        assert_eq!(app.shell.state().decoders.catalogue.len(), 8);
         app.shell
             .register_decoder(&ECHO, la_decoders::decoders::clocked_bits::create)
             .unwrap();
         let catalogue = &app.shell.state().decoders.catalogue;
-        assert_eq!(catalogue.len(), 8);
+        assert_eq!(catalogue.len(), 9);
         let echo = catalogue.iter().find(|c| c.id == "test.echo").unwrap();
         // The setup form is built from the descriptor: its signals and options.
         assert_eq!(echo.signals.len(), 2);
@@ -6901,7 +6904,7 @@ mod tests {
             .iter()
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), 8);
         assert!(names.iter().any(|(id, _)| id == "spi" || id == "uart"));
         for (id, _) in &names {
             let _ = app.update(Message::MenuToggled(menu));

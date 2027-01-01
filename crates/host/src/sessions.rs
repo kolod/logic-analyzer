@@ -657,11 +657,12 @@ impl Shell {
                         else {
                             return false;
                         };
-                        state
-                            .decoders
-                            .instance(instance)
-                            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-                            .is_some_and(|d| usize::from(channel) < d.virtual_channels.len())
+                        state.decoders.instance(instance).is_some_and(|i| {
+                            self.decoders
+                                .registry
+                                .get(&i.setup.decoder)
+                                .is_some_and(|d| usize::from(channel) < d.published(&i.setup).len())
+                        })
                     })
                     .collect();
                 let dropped = total.saturating_sub(kept.len());
@@ -734,11 +735,14 @@ impl Shell {
         };
         let exists = |channel: la_decoders::ChannelRef| match channel {
             la_decoders::ChannelRef::Physical(index) => index < channel_count,
-            la_decoders::ChannelRef::Virtual { instance, channel } => state
-                .decoders
-                .instance(instance)
-                .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-                .is_some_and(|d| usize::from(channel) < d.virtual_channels.len()),
+            la_decoders::ChannelRef::Virtual { instance, channel } => {
+                state.decoders.instance(instance).is_some_and(|i| {
+                    self.decoders
+                        .registry
+                        .get(&i.setup.decoder)
+                        .is_some_and(|d| usize::from(channel) < d.published(&i.setup).len())
+                })
+            }
             la_decoders::ChannelRef::Constant(_) => false,
         };
         let mut kept = Vec::new();

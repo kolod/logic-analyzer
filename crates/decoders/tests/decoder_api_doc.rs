@@ -67,7 +67,7 @@ fn the_block_shapes_and_the_rows_of_a_lane_are_in_the_document() {
     for name in ["Part", "Whole", "lane_rows"] {
         assert!(doc.contains(name), "`{name}` is not in the document");
     }
-    assert_eq!(la_decoders::DECODER_API_VERSION, "2.1");
+    assert_eq!(la_decoders::DECODER_API_VERSION, "2.2");
     assert!(
         doc.contains("1.2 added"),
         "the versioning paragraph does not say what 1.2 added"
@@ -76,4 +76,17 @@ fn the_block_shapes_and_the_rows_of_a_lane_are_in_the_document() {
         doc.contains("2.1 (spec 029) adds the names"),
         "the versioning paragraph does not say what 2.1 added"
     );
+    assert!(
+        doc.contains("2.2 (spec 030) adds text options"),
+        "the versioning paragraph does not say what 2.2 added"
+    );
+    for name in [
+        "check_text",
+        "TextIssue",
+        "channels_of",
+        "free_inputs",
+        "decoder.text_invalid",
+    ] {
+        assert!(doc.contains(name), "`{name}` is not in the document");
+    }
 }

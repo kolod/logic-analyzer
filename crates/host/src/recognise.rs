@@ -351,7 +351,7 @@ impl Shell {
             let Some(published) = self.decoders.registry.get(&source.setup.decoder) else {
                 continue;
             };
-            for (index, declared) in published.virtual_channels.iter().enumerate() {
+            for (index, declared) in published.published(&source.setup).iter().enumerate() {
                 let Ok(channel) = u8::try_from(index) else {
                     break;
                 };
@@ -364,7 +364,7 @@ impl Shell {
                     .virtual_lane(channel)
                     .map(|l| l.name.clone())
                     .filter(|n| !n.is_empty())
-                    .unwrap_or_else(|| declared.name.to_owned());
+                    .unwrap_or_else(|| declared.clone());
                 names.channels.push(Candidate { channel, name });
             }
         }

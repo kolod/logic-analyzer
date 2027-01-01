@@ -107,6 +107,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 fn physical(names: &[&str]) -> Names {

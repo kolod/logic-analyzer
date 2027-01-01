@@ -12,6 +12,7 @@
 )]
 
 pub mod i2c;
+pub mod logic_reference;
 pub mod modbus;
 pub mod parallel;
 pub mod spi;

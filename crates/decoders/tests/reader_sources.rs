@@ -1,5 +1,6 @@
 //! `SignalReader` over recorded, derived and constant channels, and bus lines
-//! (`specs/027-virtual-channels`, contracts/decoder-api-2.0.md "Reading channels", task T016).
+//! (`specs/027-virtual-channels`, contracts/decoder-api-2.0.md "Reading channels", task T016), and free
+//! inputs (`specs/030-logic-expressions`, decoder API 2.2, task T008).
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -12,7 +13,7 @@ mod common;
 
 use common::{Part, capture_from_parts, words_from_edges};
 use la_decoders::ChannelRef;
-use la_decoders::descriptor::{BlockOutline, Bus, Descriptor, Input, Signal};
+use la_decoders::descriptor::{BlockOutline, Bus, Descriptor, Dynamic, FreeInputs, Input, Signal};
 use la_decoders::input::{Edge, Level, SignalReader};
 use la_decoders::setup::Setup;
 use la_storage::{DerivedChannels, DerivedSnapshot, Gap};
@@ -72,6 +73,7 @@ static READER: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// Channel 0: high at 10, low at 30, high at 50; channel 1: high at 30. A gap of 10 positions
@@ -269,4 +271,102 @@ fn a_role_on_the_constant_0_reads_low_everywhere_with_no_edges() {
     assert_eq!(r.level("clk", GAP.start), Level::Low);
     assert_eq!(r.level("clk", LENGTH), Level::Missing);
     assert_eq!(r.edges(0, LENGTH).count(), 0);
+}
+
+fn any_lowercase(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase())
+}
+
+static FREE_DYNAMIC: Dynamic = Dynamic {
+    check_text: None,
+    channels_of: None,
+    free_inputs: Some(FreeInputs {
+        max_lines: 96,
+        accepts: any_lowercase,
+    }),
+};
+
+static FREE: Descriptor = Descriptor {
+    id: "test.free",
+    signals: &[],
+    buses: &[],
+    dynamic: Some(&FREE_DYNAMIC),
+    ..READER
+};
+
+/// Free inputs `cs` (lines 0 to 1 on channels 0 and 1) and `we` (line 0 on the derived channel,
+/// line 1 high), with a line 3 of `we` after a gap that is not read.
+fn free_reader() -> SignalReader {
+    let derived = derived();
+    let mut s = Setup::new(2, FREE.id);
+    for (role, c) in [
+        ("cs.0", ChannelRef::Physical(0)),
+        ("cs.1", ChannelRef::Physical(1)),
+        (
+            "we.0",
+            ChannelRef::Virtual {
+                instance: 1,
+                channel: 0,
+            },
+        ),
+        ("we.1", ChannelRef::Constant(true)),
+        ("we.3", ChannelRef::Physical(1)),
+    ] {
+        s.channels.insert(role.to_owned(), c);
+    }
+    SignalReader::from_setup(snapshot(), &FREE, &s, &|id| {
+        (id == 1).then(|| derived.clone())
+    })
+}
+
+#[test]
+fn a_free_input_reads_as_a_bus_with_its_name_and_a_dot() {
+    let r = free_reader();
+    assert_eq!(r.bus_len("cs."), 2);
+    assert_eq!(r.bus_len("we."), 2, "a line after a gap is not read");
+    assert_eq!(r.bus_len("cs"), 0);
+    assert_eq!(r.free_lines(), 4);
+    for p in 0..LENGTH {
+        assert_eq!(r.line_level("cs.", 0, p), r.level("cs.0", p), "cs.0 at {p}");
+        assert_eq!(r.line_level("cs.", 1, p), r.level("cs.1", p), "cs.1 at {p}");
+        assert_eq!(r.line_level("we.", 0, p), r.level("we.0", p), "we.0 at {p}");
+    }
+    assert_eq!(r.line_level("cs.", 0, 20), Level::High);
+    assert_eq!(r.line_level("we.", 1, 20), Level::High);
+    assert_eq!(r.line_level("we.", 3, 20), Level::Missing);
+    assert!(!r.role_assigned("we.3"));
+}
+
+#[test]
+fn the_edges_of_a_free_line_carry_its_index_among_the_free_lines() {
+    let r = free_reader();
+    let names: Vec<(&str, u8)> = (0..4).map(|i| r.free_line(i).unwrap()).collect();
+    assert_eq!(names, vec![("cs", 0), ("cs", 1), ("we", 0), ("we", 1)]);
+    assert_eq!(r.free_line(4), None);
+    assert_eq!(
+        r.edges(0, LENGTH).collect::<Vec<_>>(),
+        vec![
+            edge(10, "", 0, true),
+            edge(30, "", 0, false),
+            edge(30, "", 1, true),
+            edge(30, "", 2, true),
+            edge(50, "", 0, true),
+            edge(70, "", 2, false),
+        ]
+    );
+}
+
+#[test]
+fn levels_read_free_lines_with_cursors() {
+    let r = free_reader();
+    let mut levels = r.levels();
+    for p in 0..LENGTH {
+        assert_eq!(levels.line_level("cs.", 0, p), r.level("cs.0", p), "at {p}");
+    }
+    let mut levels = r.levels();
+    assert_eq!(levels.line_around("cs.", 0, 10), (Level::Low, Level::High));
+    assert_eq!(levels.line_around("cs.", 0, 30), (Level::High, Level::Low));
+    assert_eq!(levels.line_around("cs.", 1, 30), (Level::Low, Level::High));
+    assert_eq!(levels.level("cs.1", 40), Level::High);
+    assert!(levels.assigned("we.1"));
 }

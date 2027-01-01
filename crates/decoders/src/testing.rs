@@ -65,6 +65,7 @@ const fn descriptor(id: &'static str) -> Descriptor {
         virtual_channels: &[],
         presets: &[],
         preset_option: None,
+        dynamic: None,
     }
 }
 
@@ -445,6 +446,7 @@ pub static COPY: Descriptor = Descriptor {
     virtual_channels: &COPY_CHANNELS,
     presets: &[],
     preset_option: None,
+    dynamic: None,
     ..descriptor("test.copy")
 };
 
@@ -455,6 +457,7 @@ pub static COPY_FAILS: Descriptor = Descriptor {
     virtual_channels: &COPY_CHANNELS,
     presets: &[],
     preset_option: None,
+    dynamic: None,
     ..descriptor("test.copy_fails")
 };
 

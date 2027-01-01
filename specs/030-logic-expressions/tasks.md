@@ -37,13 +37,13 @@ All paths are relative to the repository root.
 
 ## Phase 1: Setup
 
-- [ ] T001 Create the module skeletons with module doc comments only:
+- [X] T001 Create the module skeletons with module doc comments only:
   - `crates/decoders/src/decoders/logic/mod.rs`, `lexer.rs`, `parser.rs`, `compile.rs`, `run.rs` (`pub mod logic;` in
     `crates/decoders/src/decoders/mod.rs`);
   - `crates/decoders/src/generators/logic.rs` (`pub mod logic;` in `crates/decoders/src/generators/mod.rs`);
   - `crates/host/src/free_inputs.rs` (`pub mod free_inputs;` in `crates/host/src/lib.rs`);
   - `crates/app/src/formula_editor.rs` (`mod formula_editor;` in `crates/app/src/main.rs`).
-- [ ] T002 [P] Create the test files as empty modules with doc comments:
+- [X] T002 [P] Create the test files as empty modules with doc comments:
   - `crates/decoders/tests/logic_language.rs`, `logic.rs`, `logic_round_trip.rs`, `persist_v5.rs`;
   - `crates/decoders/tests/common/logic_reference.rs`: the reference interpreter of the formulas, written from
     contracts/language.md without using the decoder's parser or compiler (it is filled in T013);
@@ -56,49 +56,49 @@ with free names; the session format that saves the text; the descriptor of `logi
 
 ### Decoder API 2.2 (R2, R3, R4, R7, R11)
 
-- [ ] T003 [P] Extend `crates/decoders/tests/descriptors.rs`:
+- [X] T003 [P] Extend `crates/decoders/tests/descriptors.rs`:
   - every built-in descriptor and every fixture of `testing.rs` passes the 2.2 rules of data-model.md;
   - hand-made descriptors that break each rule are refused by `Registry::register`: `channels_of` with a non-empty
     `virtual_channels`, `free_inputs` with signals or buses, a `Text` option with `max_bytes` 0 or above 65 536.
-- [ ] T004 Add to `crates/decoders/src/descriptor.rs`: `OptionKind::Text { max_bytes, multiline }`, `TextIssue`,
+- [X] T004 Add to `crates/decoders/src/descriptor.rs`: `OptionKind::Text { max_bytes, multiline }`, `TextIssue`,
   `FreeInputs { max_lines, accepts }`, `Descriptor::check_text`, `Descriptor::channels_of`,
   `Descriptor::free_inputs`, and `Descriptor::published(&self, &Setup) -> Vec<String>` (from `channels_of`, else the
   names of `virtual_channels`), with doc comments. Give every existing descriptor `None`. Add the rules to
   `Descriptor::validate`. T003 passes.
-- [ ] T005 [P] Tests in `crates/decoders/src/setup.rs` (unit) for `Value::Text`: sanitised, refused above
+- [X] T005 [P] Tests in `crates/decoders/src/setup.rs` (unit) for `Value::Text`: sanitised, refused above
   `max_bytes`, a control character refused (LF and TAB allowed when `multiline`), `check_text` called by validation
   and a text with issues refused with `decoder.text_invalid`; free input roles: `{name}.{line}` accepted when
   `accepts(name)`, a gap in the lines of one name refused with `decoder.bus_size`, more than `max_lines` refused;
   `ChannelRef::Virtual` checked against `published` of the other instance.
-- [ ] T006 Add `Value::Text` to `crates/decoders/src/setup.rs` and its validation, free input roles in
+- [X] T006 Add `Value::Text` to `crates/decoders/src/setup.rs` and its validation, free input roles in
   `validate_channels` and `validate_buses`, and `published` for virtual channels (also in
   `crates/decoders/src/setup.rs:248` and `crates/host/src/sessions.rs`). T005 passes.
-- [ ] T007 Make the framework take the published channels from `Descriptor::published`:
+- [X] T007 Make the framework take the published channels from `Descriptor::published`:
   `Sink::set_virtual_channels` in `crates/decoders/src/run/job.rs`, the channel sources in `crates/host/src/decoders.rs`
   (`channel_output`, `virtual_channels`, `InstanceView::channels`), the picker in `crates/host/src/channels.rs`, the
   names in `crates/host/src/recognise.rs`. Existing tests stay green.
-- [ ] T008 [P] Free inputs in the reader, `crates/decoders/src/input.rs`: a free input `{name}.` is read as a bus with
+- [X] T008 [P] Free inputs in the reader, `crates/decoders/src/input.rs`: a free input `{name}.` is read as a bus with
   that prefix (`bus_len`, `line_level`, `Levels::line_around`), with unit tests.
 
 ### `DECO` 5 (R11)
 
-- [ ] T009 [P] Write `crates/decoders/tests/persist_v5.rs`:
+- [X] T009 [P] Write `crates/decoders/tests/persist_v5.rs`:
   - a setup with a text round-trips byte for byte; the writer writes 5 only when a record has a text value, else 4 or
     3 as before;
   - version 5 with no record that needs it is `Invalid`; 6 is `Rejection::Newer`;
   - hostile text values (over 16 000 bytes, invalid UTF-8, control characters, a length past the end) give `Invalid`,
     never a panic;
   - a text that `check_text` refuses keeps the record raw with `decoder.options_skipped`.
-- [ ] T010 Implement `DECO` 5 in `crates/decoders/src/persist/deco.rs`: the value tag 3, its validation, the version
+- [X] T010 Implement `DECO` 5 in `crates/decoders/src/persist/deco.rs`: the value tag 3, its validation, the version
   choice. T009 passes.
 
 ### The descriptor of `logic` (R1)
 
-- [ ] T011 Write `crates/decoders/src/decoders/logic/mod.rs`: the descriptor of contracts/logic-decoder.md (option
+- [X] T011 Write `crates/decoders/src/decoders/logic/mod.rs`: the descriptor of contracts/logic-decoder.md (option
   `formulas`, `free_inputs`, `channels_of`, `check_text` calling the parser of T016, which returns nothing until
   then), `create`; register it in `crates/decoders/src/registry.rs`; add its fingerprint to
   `crates/decoders/tests/version_guard.rs`.
-- [ ] T012 [P] Document decoder API 2.2 in `docs/decoder-api.md`: text options, `check_text` and `TextIssue`,
+- [X] T012 [P] Document decoder API 2.2 in `docs/decoder-api.md`: text options, `check_text` and `TextIssue`,
   `channels_of` and the remapping by name, free inputs; the version line.
 
 **Checkpoint**: the workspace builds and every existing test passes; `logic` is registered and does nothing yet.
@@ -131,7 +131,9 @@ sample, and Parallel with `CS_LCD` as CS makes cycles only there.
 - [ ] T017 [US1] Write `crates/decoders/src/decoders/logic/compile.rs`: the syntax tree to `Program` (data-model.md),
   the steps over `Tri`, the dependants of each input line; `channels_of` returns the output names.
 - [ ] T018 [US1] Write `crates/decoders/src/decoders/logic/run.rs`: the pass of contracts/logic-decoder.md over the
-  merged edges of the input lines with `Levels` (029), `set_level` at each change of an output. T015 passes.
+  merged edges of the input lines with `Levels` (029), `set_level` at each change of an output; give the `logic` case
+  of `crates/decoders/tests/version_guard.rs` a formula, empty its `NOT_RUN_YET` and update the fingerprint. T015
+  passes.
 - [ ] T019 [P] [US1] Write the host tests of applying in `crates/host/tests/logic.rs`: `SetDecoderOption` with a valid
   text sets it and starts a pass; the inputs it names are added and filled by names (`A` from `A0` … `A15` or a bus
   `A` of 028, `E` from `E`), marked in `filled`; the outputs are offered in the pickers of other decoders in order; a
@@ -249,7 +251,9 @@ in the block and in the formulas at once.
   other claim takes (a Parallel on the same lines keeps its cycles); a virtual input or a constant is not driven; the
   same seed gives the same signals; the decoded outputs equal the reference on the generated inputs, for 100 seeds.
 - [ ] T039 [US6] Write `crates/decoders/src/generators/logic.rs` (the random walks of contracts/logic-decoder.md) and
-  register it after every other generator in `crates/decoders/src/registry.rs`. T038 passes.
+  register it after every other generator in `crates/decoders/src/registry.rs`; the `logic` case of
+  `crates/decoders/tests/version_guard.rs` then takes its signals from it instead of `sample.clocked_bits`. T038
+  passes.
 
 **Checkpoint**: every story works.
 

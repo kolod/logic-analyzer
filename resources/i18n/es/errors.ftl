@@ -147,3 +147,4 @@ error-bus-line_moved = Una línea de un bus se mueve con su bus. Arrastre la cab
 error-bus-line_in_bus = Este canal es una línea de un bus, así que su pista sigue visible. Desagrupe primero el bus y después oculte el canal. No se ha cambiado nada.
 error-bus-pick_value_lane = Un bus mostrado como valor solo puede llenar la primera línea de un bus de un decodificador. Elija un solo canal para esta línea o muestre el bus como líneas. No se ha cambiado nada.
 error-decoder-pick_not_a_channel = Esa pista muestra los resultados de un decodificador, no un canal, así que no se asignó nada. Haga clic en la pista de un canal o pulse Escape para dejar de elegir.
+error-decoder-text_invalid = El texto tiene errores, así que no se cambió nada. Revise los lugares marcados, corríjalos y vuelva a aplicar el texto.

@@ -31,7 +31,7 @@ use la_decoders::stack::{ItemInput, ItemStream};
 use la_decoders::store::{Budget, Limits};
 
 /// `(decoder id, version, fingerprint)` of every built-in decoder.
-const TABLE: [(&str, u16, u64); 7] = [
+const TABLE: [(&str, u16, u64); 8] = [
     ("sample.clocked_bits", 1, 0x1cea_2241_868e_9302),
     ("i2c", 1, 0x85dd_7acf_ac3a_18a6),
     ("spi", 1, 0x9708_3ddf_dd40_ba26),
@@ -39,7 +39,12 @@ const TABLE: [(&str, u16, u64); 7] = [
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
     ("parallel", 1, 0x3327_192f_8e0b_190d),
+    ("logic", 1, 0xeba1_fee6_5e17_d6a1),
 ];
+
+/// The decoders whose pass does nothing yet, so their case produces nothing: `logic` until its formulas are
+/// compiled and run (030, T018, which empties this list).
+const NOT_RUN_YET: [&str; 1] = ["logic"];
 
 /// The seeds the generators run with.
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -89,6 +94,10 @@ fn interface(d: &Descriptor) -> String {
             }
             OptionKind::Integer { min, max, default } => format!("integer {min} {max} {default}"),
             OptionKind::Boolean { default } => format!("boolean {default}"),
+            OptionKind::Text {
+                max_bytes,
+                multiline,
+            } => format!("text {max_bytes} {multiline}"),
         };
         let _ = writeln!(out, "option {} {} {kind}", o.id, o.label);
     }
@@ -136,6 +145,17 @@ fn interface(d: &Descriptor) -> String {
     }
     for c in d.virtual_channels {
         let _ = writeln!(out, "virtual {}", c.name);
+    }
+    // What a decoder decides from its setup (2.2) only when it has some, so that the fingerprints of
+    // 2.1 stay.
+    if let Some(dynamic) = d.dynamic {
+        let _ = writeln!(
+            out,
+            "dynamic {} {} {:?}",
+            dynamic.check_text.is_some(),
+            dynamic.channels_of.is_some(),
+            dynamic.free_inputs.map(|f| f.max_lines)
+        );
     }
     out
 }
@@ -254,6 +274,21 @@ fn case(id: &str) -> Case {
                 length: 100_000,
             }
         }
+        "logic" => {
+            // Until its own generator exists (T039), the signals of the sample decoder on 0 and 1.
+            let mut sample = Setup::new(1, "sample.clocked_bits");
+            physical(&mut sample, "clock", 0);
+            physical(&mut sample, "data", 1);
+            let mut setup = Setup::new(2, id);
+            physical(&mut setup, "a.0", 0);
+            physical(&mut setup, "b.0", 1);
+            Case {
+                setups: vec![sample, setup],
+                channels: 2,
+                rate: 1_000_000,
+                length: 100_000,
+            }
+        }
         other => panic!("no case for the built-in decoder `{other}`: add one to version_guard.rs"),
     }
 }
@@ -363,7 +398,7 @@ fn decode(registry: &Registry, case: &Case, words: &[u32]) -> Produced {
         }
         let mut pins = Vec::new();
         if let Some(channels) = &results.channels {
-            for pin in 0..u8::try_from(descriptor.virtual_channels.len()).unwrap() {
+            for pin in 0..u8::try_from(descriptor.published(setup).len()).unwrap() {
                 pins.extend(
                     channels
                         .transitions(pin, 0, length)
@@ -392,7 +427,9 @@ fn fingerprint(registry: &Registry, descriptor: &Descriptor) -> u64 {
         let words = generate(registry, &case, seed);
         let produced = decode(registry, &case, &words);
         assert!(
-            !produced.annotations.is_empty() || !produced.pins.is_empty(),
+            !produced.annotations.is_empty()
+                || !produced.pins.is_empty()
+                || NOT_RUN_YET.contains(&descriptor.id),
             "`{}` produced nothing for seed {seed}: the case does not exercise it",
             descriptor.id
         );

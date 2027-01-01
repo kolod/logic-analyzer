@@ -86,7 +86,7 @@ impl Pass {
         mut sink: Sink,
     ) -> Self {
         sink.set_virtual_channels(
-            u8::try_from(descriptor.virtual_channels.len()).unwrap_or(u8::MAX),
+            u8::try_from(descriptor.published(&setup).len()).unwrap_or(u8::MAX),
         );
         sink.set_targets(setup.channels.values().copied());
         Self {

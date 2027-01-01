@@ -217,3 +217,4 @@ error-bus-line_moved = A line of a bus moves with its bus. Drag the header of th
 error-bus-line_in_bus = This channel is a line of a bus, so its lane stays shown. Ungroup the bus first, then hide the channel. Nothing was changed.
 error-bus-pick_value_lane = A bus shown as a value can only fill the first line of a bus of a decoder. Choose a single channel for this line, or show the bus as lines. Nothing was changed.
 error-decoder-pick_not_a_channel = That lane shows a decoder's results, not a channel, so nothing was assigned. Choose the lane of a channel instead, or press Escape to stop picking.
+error-decoder-text_invalid = The text has errors, so nothing was changed. Check the places marked in it, correct them and apply the text again.

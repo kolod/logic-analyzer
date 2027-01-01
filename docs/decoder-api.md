@@ -1,6 +1,6 @@
 # Decoder API
 
-Version: 2.1
+Version: 2.2
 
 This is the authoritative description of the contract between the decoder framework (`la-decoders`)
 and a decoder (constitution Principle IX). Its constant `la_decoders::DECODER_API_VERSION` and the
@@ -71,7 +71,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `version` | `u16`, starts at 1, raised on **any** change of the decoder's interface (signals, buses, options and their meaning, item kinds read or written, virtual channels) or of its results for the same input (2.0); the test `version_guard` fails when they change and the version does not |
 | `name`, `description` | static message keys |
 | `signals` | at most 16 `Signal { role, label, required, may_share, names }`; roles are identifiers, unique; `names` (2.1) see "Names and presets" |
-| `options` | at most 24 (16 before 2.1) `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean` |
+| `options` | at most 24 (16 before 2.1) `OptionSpec { id, label, kind }`; `Choice` (non-empty list, default one of them), `Integer` (`min`, `max`, `default` inside), `Boolean`, `Text` (2.2: `max_bytes` 1 to 65 536, `multiline`; see "Texts, channels and inputs from the setup") |
 | `input` | `Input::Signals` (reads channels), `Input::Items(kind)` (reads the output of another instance; has no signals) or `Input::ItemRoles { kind, roles }` (1.4: reads the output of up to four instances, one for each named role `InputRole { role, label }`; has no signals; see "Decoders that read several decoders") |
 | `outputs` | the item kinds it produces |
 | `generator` | whether a generator exists for it |
@@ -81,6 +81,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max, names }`; see "Buses" |
 | `virtual_channels` | the channels it publishes (2.0), at most 32 `VirtualChannel { name }`; see "Publishing virtual channels" |
 | `presets`, `preset_option` | its presets and the option that selects one (2.1); see "Names and presets" |
+| `dynamic` | `None`, or what the decoder decides from its setup (2.2): `Dynamic { check_text, channels_of, free_inputs }`; see "Texts, channels and inputs from the setup" |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
 Since 2.0 it also checks that a virtual channel name is ASCII letters and digits, starts with a letter, is at most
@@ -130,6 +131,35 @@ its options, clears the roles that a preset or a name filled, and fills the empt
 assigned stays. `presets` is empty and `preset_option` is `None` for a decoder without presets; at most 16 presets.
 `Descriptor::validate` checks all of this.
 
+### Texts, channels and inputs from the setup (2.2)
+
+A decoder whose interface depends on what the user writes (the Logic expressions decoder,
+[decoders/logic.md](decoders/logic.md)) declares `dynamic: Some(&Dynamic { check_text, channels_of, free_inputs })`;
+each part is `None` when it does not need it.
+
+- **Text options.** `OptionKind::Text { max_bytes, multiline }` holds a `Value::Text`, empty by default: at most
+  `max_bytes` bytes, and no character that the sanitising of names removes (control, bidirectional and invisible
+  characters), except line feeds and tabs when `multiline`. A text that breaks this is refused with
+  `decoder.invalid_setup`. `DECO` saves it from version 5, at most 16 000 bytes.
+- **`check_text(setup, option, text) -> Vec<TextIssue>`** finds the problems of a text: each
+  `TextIssue { line, column, length, key, args }` has its place (line and column from 1, in characters, at least
+  one character long) and a message key of the decoder with its arguments. A text with an issue is refused with
+  `decoder.text_invalid` and the setup is unchanged, so **a setup a decoder runs with never holds a text with
+  issues**. A saved text the decoder refuses is kept in the raw record and counted as a skipped option.
+- **`channels_of(setup) -> Vec<String>`** gives the channels the instance publishes, in order, in place of
+  `virtual_channels` (which is then empty): `Descriptor::published(setup)` is what the framework, the host and the
+  readers use for both kinds. A reader keeps `ChannelRef::Virtual { instance, channel }` by index; when a new text
+  changes the list, the host maps every reference, lane and bus line to the channel of the same name, and clears the
+  ones whose name is gone. The names follow the rules of `virtual_channels`.
+- **`free_inputs: Some(FreeInputs { max_lines, accepts })`** replaces signals and buses (a decoder with free
+  inputs declares neither): roles `{name}.{line}` for every `name` that `accepts(name)`, `line` 0 to 31 in decimal
+  without leading zeros. The lines of one name are assigned from 0 with no gap, and there are at most `max_lines`
+  (at most 96) in all; a gap or one line too many is refused with `decoder.bus_size`. The reader gives a free input
+  as a bus with the prefix `{name}.` (`bus_len("cs.")`, `line_level("cs.", 0, p)`, `Levels::line_around`). An
+  edge of a free line has an empty `Edge::role` and the index of the line among the free lines as `Edge::line`;
+  `SignalReader::free_line(index)` gives its name and line, `free_lines()` their number (by name, then line). A
+  role is an identifier, so a decoder that ignores the case of names accepts them in lower case.
+
 ### Chunk
 
 `Chunk { start, end, capture_length, gaps }`: the range of positions to process, the length of the
@@ -150,6 +180,8 @@ length() -> u64
 bus_len(prefix) -> u8                                             // 2.0: the lines assigned, from {prefix}0
 line_level(prefix, line, position) -> Level                       // 2.0: level("{prefix}{line}", position)
 levels() -> Levels                                                // 2.1: levels read with a cursor per role
+free_line(index) -> Option<(name, line)>                          // 2.2: the free line of an edge with an empty role
+free_lines() -> usize                                             // 2.2: the number of free lines
 ```
 
 **`Levels`** (2.1) reads the same levels as `level` and `line_level` with one cursor per role: a read at a
@@ -248,7 +280,8 @@ set_unknown(channel, position)     -> Result<(), Limit>
    chunk.
 6. Transitions are charged to the instance's memory budget and count towards the results limit like annotations;
    past the limit `Limit` is returned, as for `annotate`.
-7. `channel` is an index into `virtual_channels`; an index out of range is refused and counted.
+7. `channel` is an index into `virtual_channels` (into `channels_of(setup)` for a decoder that has it, 2.2); an
+   index out of range is refused and counted.
 
 A decoder that reads items may publish channels too (the I2C port expander does,
 [decoders/pcf8574.md](decoders/pcf8574.md)). It learns of the gaps of the capture from `ItemChunk::gaps`: the gaps
@@ -383,7 +416,10 @@ depend on how many annotations the store holds.
 
 ## Versioning
 
-`DECODER_API_VERSION` is `2.1`. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
+`DECODER_API_VERSION` is `2.2`. 2.2 (spec 030) adds text options (`OptionKind::Text`, `Value::Text`), the checks
+of a text (`check_text`, `TextIssue`, `decoder.text_invalid`), the channels published by the setup
+(`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `SignalReader::free_line`) in the
+descriptor field `dynamic`; a decoder of 2.1 declares `dynamic: None` and behaves as before. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
 presets (`Descriptor::presets`, `Descriptor::preset_option`) and up to 24 options; a decoder of 2.0 declares empty
 lists and `None` and behaves as before. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was
 updated with it: a channel assignment is a `ChannelRef` instead of a channel number, and an overlay targets a

@@ -147,3 +147,4 @@ error-bus-line_moved = Eine Leitung eines Busses wird mit ihrem Bus verschoben. 
 error-bus-line_in_bus = Dieser Kanal ist eine Leitung eines Busses, daher bleibt seine Spur sichtbar. Lösen Sie zuerst den Bus auf und blenden Sie dann den Kanal aus. Es wurde nichts geändert.
 error-bus-pick_value_lane = Ein als Wert angezeigter Bus kann nur die erste Leitung eines Busses eines Decoders füllen. Wählen Sie für diese Leitung einen einzelnen Kanal oder zeigen Sie den Bus als Leitungen an. Es wurde nichts geändert.
 error-decoder-pick_not_a_channel = Diese Spur zeigt die Ergebnisse eines Decoders, keinen Kanal, deshalb wurde nichts zugewiesen. Klicken Sie auf die Spur eines Kanals oder drücken Sie Escape, um die Auswahl zu beenden.
+error-decoder-text_invalid = Der Text enthält Fehler, deshalb wurde nichts geändert. Prüfen Sie die markierten Stellen, korrigieren Sie sie und übernehmen Sie den Text erneut.

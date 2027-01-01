@@ -130,6 +130,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// The state of one pass.

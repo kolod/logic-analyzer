@@ -10,11 +10,13 @@ The types this feature adds or changes, and their rules. The decisions behind th
 | `Value::Text` | `String` | at most `max_bytes` bytes; no control character except LF and TAB when `multiline` |
 | `TextIssue` | `line`, `column`, `length: u32`; `key: &'static str`; `args: Vec<(&'static str, String)>` | `line`, `column` and `length` at least 1; `key` a message of the decoder |
 | `FreeInputs` | `max_lines: u8`; `accepts: fn(&str) -> bool` | `max_lines` at most `MAX_CHANNELS_READ` |
-| `Descriptor::check_text` | `Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` | required when the decoder has a `Text` option whose value it must check |
-| `Descriptor::channels_of` | `Option<fn(&Setup) -> Vec<String>>` | when `Some`, `virtual_channels` is empty; each name valid, at most 32 |
-| `Descriptor::free_inputs` | `Option<FreeInputs>` | when `Some`, no `signals` and no `buses` |
+| `Descriptor::dynamic` | `Option<&'static Dynamic>` | `None` for every decoder of 2.1 |
+| `Dynamic::check_text` | `Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` | required when the decoder has a `Text` option whose value it must check |
+| `Dynamic::channels_of` | `Option<fn(&Setup) -> Vec<String>>` | when `Some`, `virtual_channels` is empty; each name valid, at most 32 |
+| `Dynamic::free_inputs` | `Option<FreeInputs>` | when `Some`, no `signals` and no `buses` |
 
 A role of a free input is `{name}.{line}`: `accepts(name)`, `line` 0 to 31, the lines of one name from 0 with no gap.
+The name is in lower case, since a role is an identifier.
 
 An *issue* (`TextIssue`) is what the spec calls an error of a formula: the type the decoder returns and the host
 shows.

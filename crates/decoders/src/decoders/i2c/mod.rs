@@ -94,6 +94,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// Finding the period: the part of the capture read so far, and the estimator.

@@ -2,21 +2,26 @@
 
 ## Decoder API 2.2 (`docs/decoder-api.md`)
 
-Additive: a decoder of 2.1 gets `None` for the new fields, and its behaviour is unchanged.
+Additive: a decoder of 2.1 gets `dynamic: None`, and its behaviour is unchanged. The three hooks below live in one
+descriptor field, `Descriptor::dynamic: Option<&'static Dynamic>`, `Dynamic { check_text, channels_of, free_inputs }`
+(each part `Option`), so that every existing descriptor gains one line; `Descriptor::check_text`, `published` and
+`free_inputs` are the methods that read it.
 
 - `OptionKind::Text { max_bytes: u32, multiline: bool }` and `Value::Text(String)`. A text value is sanitised like a
   name (no control characters except LF and TAB when `multiline`) and at most `max_bytes` bytes. The default is
   empty.
-- `Descriptor::check_text: Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` (setup, option id, text):
+- `Dynamic::check_text: Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` (setup, option id, text):
   `TextIssue { line: u32, column: u32, length: u32, key: &'static str, args: Vec<(&'static str, String)> }`. Called by
   the host and by setup validation; a setup whose text has issues is not valid.
-- `Descriptor::channels_of: Option<fn(&Setup) -> Vec<String>>`: the channels the instance publishes, in order, each
+- `Dynamic::channels_of: Option<fn(&Setup) -> Vec<String>>`: the channels the instance publishes, in order, each
   a valid virtual channel name, at most `MAX_VIRTUAL_CHANNELS`. When set, `virtual_channels` must be empty, and every
   use of the published channels (validation of `ChannelRef::Virtual`, `Sink::set_virtual_channels`, the host's
-  pickers and lanes) takes the names from it.
-- `Descriptor::free_inputs: Option<FreeInputs { max_lines: u8 }>`: roles `{name}.{line}`, where `name` is accepted by
-  the decoder (`fn(&str) -> bool` in `FreeInputs`) and `line` is 0 to 31, the lines of one name from 0 without a gap;
-  at most `max_lines` roles. The reader sees them as buses with the prefix `{name}.`.
+  pickers and lanes) takes the names from `Descriptor::published(setup)`.
+- `Dynamic::free_inputs: Option<FreeInputs { max_lines: u8, accepts: fn(&str) -> bool }>`: roles `{name}.{line}`,
+  where `name` is accepted by the decoder and `line` is 0 to 31, the lines of one name from 0 without a gap; at most
+  `max_lines` roles. A role is an identifier (lower case), so `logic` accepts names in lower case. The reader sees
+  them as buses with the prefix `{name}.`; an edge of a free line has an empty `Edge::role` and the index of the line
+  among the free lines as `Edge::line` (`SignalReader::free_line(index)` gives its name and line).
 - The registry checks: `channels_of` with an empty `virtual_channels`; `free_inputs` with no `signals` and no `buses`.
 
 ## Host API 5.3 (`docs/host-api.md`)

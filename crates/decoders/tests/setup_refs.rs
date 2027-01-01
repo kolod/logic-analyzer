@@ -42,6 +42,7 @@ const fn base(id: &'static str) -> Descriptor {
         virtual_channels: &[],
         presets: &[],
         preset_option: None,
+        dynamic: None,
     }
 }
 
@@ -55,6 +56,7 @@ static PUBLISHER: Descriptor = Descriptor {
     virtual_channels: &Q,
     presets: &[],
     preset_option: None,
+    dynamic: None,
     ..base("test.publisher")
 };
 
@@ -64,6 +66,7 @@ static ITEM_PUBLISHER: Descriptor = Descriptor {
     virtual_channels: &Q,
     presets: &[],
     preset_option: None,
+    dynamic: None,
     ..base("test.item_publisher")
 };
 

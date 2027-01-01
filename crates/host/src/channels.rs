@@ -84,7 +84,7 @@ impl Shell {
             ChannelRef::Constant(high) => if high { "1" } else { "0" }.to_owned(),
             ChannelRef::Virtual { instance, channel } => self
                 .virtual_channel(instance, channel)
-                .map_or_else(|| "?".to_owned(), |(_, name)| name.to_owned()),
+                .map_or_else(|| "?".to_owned(), |(_, name)| name),
         }
     }
 
@@ -181,7 +181,8 @@ impl Shell {
             let Some(published) = self.decoders.registry.get(&source.setup.decoder) else {
                 continue;
             };
-            if published.virtual_channels.is_empty() {
+            let count = published.published(&source.setup).len();
+            if count == 0 {
                 continue;
             }
             let mut name = self.instance_title(source);
@@ -194,7 +195,7 @@ impl Shell {
                     .text("name", &name)
                     .text("prefix", &source.identifier_prefix()),
             );
-            for index in 0..published.virtual_channels.len() {
+            for index in 0..count {
                 let Ok(channel) = u8::try_from(index) else {
                     break;
                 };
@@ -215,7 +216,7 @@ impl Shell {
     }
 
     /// The setup of `instance` and the name of its virtual channel `channel`, if both exist.
-    fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, &'static str)> {
+    fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, String)> {
         self.virtual_channel_in(self.state(), instance, channel)
     }
 
@@ -225,11 +226,14 @@ impl Shell {
         state: &'s State,
         instance: InstanceId,
         channel: u8,
-    ) -> Option<(&'s Setup, &'static str)> {
+    ) -> Option<(&'s Setup, String)> {
         let view = state.decoders.instances.iter().find(|i| i.id == instance)?;
         let descriptor = self.decoders.registry.get(&view.setup.decoder)?;
-        let declared = descriptor.virtual_channels.get(usize::from(channel))?;
-        Some((&view.setup, declared.name))
+        let name = descriptor
+            .published(&view.setup)
+            .into_iter()
+            .nth(usize::from(channel))?;
+        Some((&view.setup, name))
     }
 
     /// The name of physical channel `index`, or its default label when it has none.

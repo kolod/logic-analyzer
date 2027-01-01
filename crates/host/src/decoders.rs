@@ -79,6 +79,13 @@ pub enum CatalogueOptionKind {
         /// The default.
         default: bool,
     },
+    /// A text (decoder API 2.2), empty by default.
+    Text {
+        /// The most bytes.
+        max_bytes: u32,
+        /// Whether it holds several lines.
+        multiline: bool,
+    },
 }
 
 /// An option of a decoder, for the setup form.
@@ -453,6 +460,13 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                             CatalogueOptionKind::Integer { min, max, default }
                         }
                         OptionKind::Boolean { default } => CatalogueOptionKind::Boolean { default },
+                        OptionKind::Text {
+                            max_bytes,
+                            multiline,
+                        } => CatalogueOptionKind::Text {
+                            max_bytes,
+                            multiline,
+                        },
                     },
                 })
                 .collect(),
@@ -891,11 +905,12 @@ impl Shell {
                     self.decoders.streams.insert(id, output.clone());
                     // A decoder that publishes channels gets a new source for this pass; the
                     // instances that read them start again below and take it.
-                    let channel_output = (!descriptor.virtual_channels.is_empty()).then(|| {
-                        let derived = DerivedSource::new();
-                        self.decoders.channels.insert(id, derived.clone());
-                        derived
-                    });
+                    let channel_output =
+                        (!descriptor.published(&view.setup).is_empty()).then(|| {
+                            let derived = DerivedSource::new();
+                            self.decoders.channels.insert(id, derived.clone());
+                            derived
+                        });
                     let job = Job::spawn(JobSpec {
                         descriptor,
                         setup: view.setup.clone(),
@@ -1952,8 +1967,15 @@ impl Shell {
         let declared = state
             .decoders
             .instance(id)
-            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-            .map_or(0, |d| d.virtual_channels.len());
+            .and_then(|i| {
+                Some(
+                    self.decoders
+                        .registry
+                        .get(&i.setup.decoder)?
+                        .published(&i.setup),
+                )
+            })
+            .map_or(0, |names| names.len());
         if usize::from(channel) >= declared {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
@@ -2057,17 +2079,18 @@ impl Shell {
     /// is shown and its colour. Empty for an instance that does not exist or publishes none.
     #[must_use]
     pub fn virtual_channels(&self, instance: u32) -> Vec<VirtualChannel> {
-        let Some(descriptor) = self
-            .state
-            .decoders
-            .instance(instance)
-            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-        else {
+        let Some(names) = self.state.decoders.instance(instance).and_then(|i| {
+            Some(
+                self.decoders
+                    .registry
+                    .get(&i.setup.decoder)?
+                    .published(&i.setup),
+            )
+        }) else {
             return Vec::new();
         };
-        descriptor
-            .virtual_channels
-            .iter()
+        names
+            .into_iter()
             .enumerate()
             .filter_map(|(n, declared)| {
                 let channel = u8::try_from(n).ok()?;
@@ -2075,7 +2098,7 @@ impl Shell {
                 let lane = self.state.presentation.virtual_lane(reference);
                 Some(VirtualChannel {
                     channel,
-                    name: declared.name.to_owned(),
+                    name: declared,
                     shown: lane.is_some_and(|l| l.visible),
                     colour: crate::presentation::virtual_colour(lane, reference),
                 })

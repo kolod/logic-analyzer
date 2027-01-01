@@ -266,6 +266,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &PRESETS,
     preset_option: Some("preset"),
+    dynamic: None,
 };
 
 /// Creates a pass.

@@ -1,10 +1,12 @@
 //! The `DECO` section: the setup of the decoder instances of a capture
 //! (`contracts/deco-section.md`; version 3 in
 //! `specs/027-virtual-channels/contracts/deco-section-3.md`, version 4 in
-//! `specs/029-parallel-bus-decoder/contracts/api-changes.md`).
+//! `specs/029-parallel-bus-decoder/contracts/api-changes.md`, version 5 in
+//! `specs/030-logic-expressions/contracts/api-changes.md`).
 //!
-//! Version 4 adds the roles filled by a preset or a name, and up to 24 options. The writer writes
-//! version 3 when no record needs either, so such a file opens in a build that reads only 3.
+//! Version 4 adds the roles filled by a preset or a name, and up to 24 options; version 5 adds text
+//! values. The writer writes the lowest version the records need, so such a file opens in a build
+//! that reads only an older one.
 //!
 //! Reading validates every rule of the contract and never trusts a length before it has been
 //! checked against the bytes that remain. A record of a decoder this version does not know (or that a
@@ -21,12 +23,18 @@ use crate::registry::Registry;
 use crate::setup::{
     InstanceId, MAX_INSTANCES, MAX_NAME_CHARS, MAX_STACK_DEPTH, Setup, Source, Value,
 };
-use crate::text::sanitize;
+use crate::text::{is_clean_text, sanitize};
 
 /// The newest version of the payload this code reads and writes. Versions 1 and 2 are no longer read.
-pub const VERSION: u8 = 4;
+pub const VERSION: u8 = 5;
+/// The version written when no record needs version 5 but one needs version 4.
+pub const VERSION_4: u8 = 4;
 /// The version written when no record needs version 4.
 pub const VERSION_3: u8 = 3;
+/// The longest saved text value, in bytes (version 5).
+pub const MAX_TEXT_BYTES: u64 = 16_000;
+/// The tag of a text value (version 5).
+const TAG_TEXT: u8 = 3;
 /// The flag of a record that has an inputs block.
 const FLAG_INPUTS: u8 = 2;
 /// The flag of a record that has a filled block (version 4).
@@ -100,8 +108,8 @@ fn identifier(reader: &mut Reader<'_>) -> Result<String, Invalid> {
     Ok(text.to_owned())
 }
 
-/// One option as written: its id and its value.
-fn read_value(reader: &mut Reader<'_>) -> Result<Value, Invalid> {
+/// One option as written: its id and its value. A text is read only in `version` 5.
+fn read_value(reader: &mut Reader<'_>, version: u8) -> Result<Value, Invalid> {
     match reader.u8()? {
         0 => Ok(Value::Integer(reader.zigzag()?)),
         1 => match reader.u8()? {
@@ -110,6 +118,13 @@ fn read_value(reader: &mut Reader<'_>) -> Result<Value, Invalid> {
             _ => Err(Invalid("a boolean is neither 0 nor 1")),
         },
         2 => Ok(Value::Choice(reader.string(1, MAX_ID_BYTES)?.to_owned())),
+        TAG_TEXT if version >= VERSION => {
+            let text = reader.string(0, MAX_TEXT_BYTES)?;
+            if !is_clean_text(text, true) {
+                return Err(Invalid("a text holds a control character"));
+            }
+            Ok(Value::Text(text.to_owned()))
+        }
         _ => Err(Invalid("an option has an unknown kind")),
     }
 }
@@ -128,6 +143,10 @@ fn write_value(writer: &mut Writer, value: &Value) {
             writer.u8(2);
             writer.string(v);
         }
+        Value::Text(v) => {
+            writer.u8(TAG_TEXT);
+            writer.string(v);
+        }
     }
 }
 
@@ -140,6 +159,15 @@ fn fits(descriptor: &Descriptor, id: &str, value: &Value) -> Option<bool> {
         }
         (OptionKind::Integer { min, max, .. }, Value::Integer(v)) => (min..=max).contains(v),
         (OptionKind::Boolean { .. }, Value::Boolean(_)) => true,
+        (
+            OptionKind::Text {
+                max_bytes,
+                multiline,
+            },
+            Value::Text(v),
+        ) => {
+            u32::try_from(v.len()).is_ok_and(|len| len <= max_bytes) && is_clean_text(v, multiline)
+        }
         _ => false,
     })
 }
@@ -243,11 +271,11 @@ fn read_chref(r: &mut Reader<'_>, context: &Context<'_>) -> Result<ChannelRef, I
 #[must_use]
 pub fn assemble(next_ordinals: &BTreeMap<String, u32>, records: &[Vec<u8>]) -> Vec<u8> {
     let mut w = Writer::new();
-    let version = if records.iter().any(|r| needs_version_4(r)) {
-        VERSION
-    } else {
-        VERSION_3
-    };
+    let version = records
+        .iter()
+        .map(|r| needed_version(r))
+        .max()
+        .unwrap_or(VERSION_3);
     w.u8(version);
     w.varint(u64::try_from(next_ordinals.len()).unwrap_or(0));
     for (decoder, next) in next_ordinals {
@@ -276,14 +304,21 @@ pub fn decode(bytes: &[u8], context: &Context<'_>) -> Result<Decoded, Rejection>
     if version == 1 || version == 2 {
         return Err(Rejection::TooOld);
     }
-    if version != VERSION && version != VERSION_3 {
-        return Err(Rejection::Invalid(Invalid("the version is not 3 or 4")));
+    if version < VERSION_3 {
+        return Err(Rejection::Invalid(Invalid("the version is not 3, 4 or 5")));
     }
     let next_ordinals = read_ordinals(&mut reader).map_err(Rejection::Invalid)?;
     let mut records = read_records(&mut reader, context, version).map_err(Rejection::Invalid)?;
     // The writer picks the lowest version the records need, so the output stays canonical.
-    if version == VERSION && !records.iter().any(|r| needs_version_4(&r.raw)) {
-        return Err(Rejection::Invalid(Invalid("no record needs version 4")));
+    let needed = records
+        .iter()
+        .map(|r| needed_version(&r.raw))
+        .max()
+        .unwrap_or(VERSION_3);
+    if version > VERSION_3 && needed != version {
+        return Err(Rejection::Invalid(Invalid(
+            "no record needs the version of the section",
+        )));
     }
     check_ordinals(&records, &next_ordinals).map_err(Rejection::Invalid)?;
     let unassigned = resolve(&mut records, context).map_err(Rejection::Invalid)?;
@@ -330,11 +365,11 @@ struct Fields {
     generator: BTreeMap<String, i64>,
 }
 
-/// Whether a record's content uses what only version 4 allows: a filled block, or more options than
-/// version 3 holds. Content that does not read as a record needs nothing.
-fn needs_version_4(raw: &[u8]) -> bool {
+/// The lowest version a record's content needs: 5 for a text value, 4 for a filled block or more
+/// options than version 3 holds, else 3. Content that does not read as a record needs 3.
+fn needed_version(raw: &[u8]) -> u8 {
     let mut r = Reader::new(raw);
-    let skip = |r: &mut Reader<'_>| -> Result<bool, Invalid> {
+    let skip = |r: &mut Reader<'_>| -> Result<u8, Invalid> {
         r.varint()?;
         identifier(r)?;
         r.varint()?;
@@ -342,16 +377,19 @@ fn needs_version_4(raw: &[u8]) -> bool {
         r.string(0, MAX_NAME_BYTES)?;
         r.varint()?;
         let flags = r.u8()?;
-        if flags & FLAG_FILLED != 0 {
-            return Ok(true);
-        }
+        let mut needed = if flags & FLAG_FILLED != 0 {
+            VERSION_4
+        } else {
+            VERSION_3
+        };
         if flags & FLAG_INPUTS != 0 {
             for _ in 0..r.bounded(MAX_INPUTS)? {
                 identifier(r)?;
                 r.varint()?;
             }
         }
-        for _ in 0..r.bounded(MAX_ROLES)? {
+        let roles = r.bounded(MAX_ROLES)?;
+        for _ in 0..roles {
             identifier(r)?;
             match r.u8()? {
                 0 => {
@@ -366,9 +404,24 @@ fn needs_version_4(raw: &[u8]) -> bool {
                 }
             }
         }
-        Ok(r.varint()? > MAX_ENTRIES_V3)
+        if flags & FLAG_FILLED != 0 {
+            for _ in 0..r.bounded(roles)? {
+                identifier(r)?;
+            }
+        }
+        let options = r.bounded(MAX_ENTRIES)?;
+        if options > MAX_ENTRIES_V3 {
+            needed = needed.max(VERSION_4);
+        }
+        for _ in 0..options {
+            identifier(r)?;
+            if matches!(read_value(r, VERSION)?, Value::Text(_)) {
+                needed = VERSION;
+            }
+        }
+        Ok(needed)
     };
-    skip(&mut r).unwrap_or(false)
+    skip(&mut r).unwrap_or(VERSION_3)
 }
 
 fn read_records(
@@ -417,7 +470,7 @@ fn read_fields(
     sources: &BTreeMap<u32, Vec<u32>>,
     version: u8,
 ) -> Result<Fields, Invalid> {
-    let (allowed_flags, max_options) = if version == VERSION_3 {
+    let (allowed_flags, max_options) = if version <= VERSION_3 {
         (1 | FLAG_INPUTS, MAX_ENTRIES_V3)
     } else {
         (1 | FLAG_INPUTS | FLAG_FILLED, MAX_ENTRIES)
@@ -511,7 +564,7 @@ fn read_fields(
         if previous.as_ref().is_some_and(|p| *p >= option) {
             return Err(Invalid("options are not in ascending order"));
         }
-        let value = read_value(r)?;
+        let value = read_value(r, version)?;
         previous = Some(option.clone());
         options.push((option, value));
     }
@@ -524,7 +577,7 @@ fn read_fields(
         if previous.as_ref().is_some_and(|p| *p >= option) {
             return Err(Invalid("generator options are not in ascending order"));
         }
-        match read_value(&mut generator_reader)? {
+        match read_value(&mut generator_reader, VERSION_3)? {
             Value::Integer(v) => {
                 generator.insert(option.clone(), v);
             }
@@ -587,12 +640,39 @@ fn parse(id: u32, fields: Fields, context: &Context<'_>) -> Result<Option<Parsed
             return Err(Invalid("the lines of a bus have a gap"));
         }
     }
+    if let Some(free) = descriptor.free_inputs() {
+        let mut lines: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        for role in fields.channels.keys() {
+            if let Some((name, line)) = descriptor.free_line(role) {
+                lines.entry(name).or_default().push(line);
+            }
+        }
+        let mut total: usize = 0;
+        for assigned in lines.values() {
+            // The roles are in ascending text order, so `a.10` comes before `a.2`: compare as a set.
+            let count = assigned.len();
+            if (0..count).any(|line| u8::try_from(line).map_or(true, |l| !assigned.contains(&l))) {
+                return Err(Invalid("the lines of a free input have a gap"));
+            }
+            total = total.saturating_add(count);
+        }
+        if total > usize::from(free.max_lines) {
+            return Err(Invalid("too many free input lines"));
+        }
+    }
     setup.channels = fields.channels;
     setup.filled = fields.filled;
     let mut skipped = 0;
     for (option, value) in fields.options {
         match fits(descriptor, &option, &value) {
             None => skipped = usize::saturating_add(skipped, 1),
+            // A text the decoder refuses stays in the raw record, as an option it does not know.
+            Some(true)
+                if matches!(&value, Value::Text(text)
+                    if !descriptor.check_text(&setup, &option, text).is_empty()) =>
+            {
+                skipped = usize::saturating_add(skipped, 1);
+            }
             Some(true) => {
                 setup.options.insert(option, value);
             }
@@ -715,10 +795,18 @@ fn resolve(
         let Some(id) = records.get(index).map(|r| r.id) else {
             continue;
         };
+        let raw = records_raw(records, instance)?;
         let declared = context
             .registry
-            .get(&decoder_and_ordinal(&records_raw(records, instance)?)?.0)
-            .map(|d| usize::from(channel) < d.virtual_channels.len());
+            .get(&decoder_and_ordinal(&raw)?.0)
+            .map(|d| {
+                let published = records
+                    .iter()
+                    .find(|r| r.id == instance)
+                    .and_then(|r| r.parsed.as_ref())
+                    .map_or(d.virtual_channels.len(), |p| d.published(&p.setup).len());
+                usize::from(channel) < published
+            });
         let reason = if declared == Some(false) {
             Some(error::VIRTUAL_CHANNEL_UNKNOWN)
         } else {

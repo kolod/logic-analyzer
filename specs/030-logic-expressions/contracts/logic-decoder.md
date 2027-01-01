@@ -9,7 +9,7 @@
 | `name` / `description` | `decoder-logic-name` ("Logic expressions") / `decoder-logic-description` |
 | `input` | `Input::Signals` |
 | `signals`, `buses` | none |
-| `free_inputs` | `Some(FreeInputs { max_lines: 96 })`: roles `{name}.{line}`, `line` 0 to 31 |
+| `free_inputs` | `Some(FreeInputs { max_lines: 96, accepts })`: roles `{name}.{line}`, the name in lower case, `line` 0 to 31 |
 | `options` | `formulas`: `Text { max_bytes: 16_000, multiline: true }`, default empty |
 | `channels_of` | the output names of the formulas, in order |
 | `check_text` | the issues of [language.md](language.md), for the option `formulas` |
@@ -37,7 +37,7 @@
 | `SetDecoderOption { option: "formulas", value: Text }` | `check_text`; issues → refused with `decoder.text_invalid` and the issues in `decoders.refusal.issues`; else applied: new inputs added and filled by names (029 R4) and marked in `filled`, channels remapped by name in every reader, lane and bus, removed outputs cleared from readers with `notice-outputs-removed`, new outputs shown as lanes unless hidden before |
 | `RenameDecoderInput { id, from, to }` | renames the roles `{from}.{n}` to `{to}.{n}` and the names in the formulas (by their places), as one change; refused like a text with issues |
 | `RemoveDecoderInput { id, name }` | clears the roles of the input; refused with `decoder.input_in_use` while a formula names it |
-| `SetDecoderChannel { role: "A.3" … }`, `FillBus { prefix: "A" … }`, `AssignBus` | as for any bus role: `{name}.` is the prefix |
+| `SetDecoderChannel { role: "a.3" … }`, `FillBus { prefix: "a." … }`, `AssignBus` | as for any bus role: `{name}.` is the prefix, the name in lower case |
 
 ## Generator
 
