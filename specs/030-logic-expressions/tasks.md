@@ -259,15 +259,15 @@ in the block and in the formulas at once.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T040 [P] Write `crates/decoders/benches/decode_logic.rs` (16 formulas over 16 input lines against the I2C
+- [X] T040 [P] Write `crates/decoders/benches/decode_logic.rs` (16 formulas over 16 input lines against the I2C
   decoder at the same edge count) and its `[[bench]]` entry; record the result in research.md R6 and the baseline.
-- [ ] T041 [P] Write `docs/decoders/logic.md`: the language, the inputs and their names, the outputs, the issues, the
+- [X] T041 [P] Write `docs/decoders/logic.md`: the language, the inputs and their names, the outputs, the issues, the
   generator, the limits.
-- [ ] T042 [P] Update `docs/host-api.md` to 5.3 (the commands, the refusal with issues, the remapping, `DECO` 5) and
+- [X] T042 [P] Update `docs/host-api.md` to 5.3 (the commands, the refusal with issues, the remapping, `DECO` 5) and
   set `HOST_API_VERSION` to `"5.3"` in `crates/host/src/lib.rs`.
-- [ ] T043 [P] Add a Logic expressions section to `docs/user-guide.md`: writing formulas, Apply, the issues, the
+- [X] T043 [P] Add a Logic expressions section to `docs/user-guide.md`: writing formulas, Apply, the issues, the
   inputs, the outputs as lanes and in pickers, the generator.
-- [ ] T044 Check every new key in the six languages with the localization tests of `crates/i18n`, and that every key
+- [X] T044 Check every new key in the six languages with the localization tests of `crates/i18n`, and that every key
   written as a plain string in the decoder exists.
 - [ ] T045 Run the whole check:
   - `cargo fmt --all --check`;

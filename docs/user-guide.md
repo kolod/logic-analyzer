@@ -562,7 +562,50 @@ direction (read or write), its address and its data.
   I2C traffic to the expander carries the display's cycles. Tick **Plant deliberate errors in the simulated
   signals** to get unstable lines and overlapping strobes.
 
+
 Other decoders can read the cycles of a Parallel decoder, as Modbus RTU reads UART.
+
+### Computing signals with Logic expressions
+
+The **Logic expressions** decoder computes channels from channels: the glue logic of a board, such as an address
+decoder, written as formulas in a small part of VHDL (see [decoders/logic.md](decoders/logic.md)). Each formula is an
+**output**, a channel other decoders can read. A Parallel decoder can then take a chip select that exists on the
+board only as a formula of the address lines.
+
+- **Writing the formulas.** Add **Logic expressions** and type in its editor, one formula a line:
+
+  ```vhdl
+  -- the select of the display
+  CS_LCD <= '1' when A(15 downto 12) = x"8" and E = '1' else '0';
+  RD     <= E and not RW;
+  ```
+
+  The name before `<=` is the output. You can use `not`, `and`, `or`, `nand`, `nor`, `xor`, `xnor`, `=`, `/=`,
+  `when … else`, parentheses, the bits `'0'` and `'1'`, constants such as `"1000"` or `x"8"`, and the lines of an
+  input, one (`A(3)`) or a slice (`A(15 downto 12)`). Case does not matter, and `--` starts a comment. Use
+  parentheses between different operators: `(A and B) or C`.
+- **Apply.** Press **Apply**, or Ctrl+Enter (Cmd+Enter on macOS), or click anywhere outside the editor. *Changes
+  not applied* shows while what you typed differs from what the decoder uses.
+- **The issues.** A text with mistakes is not applied, and the decoder keeps computing the formulas it had. Under the
+  editor each issue is listed as `line:column` and what is wrong, such as a missing `;` or comparing 4 bits with 3:
+  correct them and apply again.
+- **The inputs.** Every other name in the formulas is an input. Applying fills each new one from the channels of its
+  name: `E` takes the channel named `E`, and `A(15 downto 12)` takes `A0` to `A15` or a bus named `A`. An input with
+  no channel of its name says *To be chosen*, and nothing is computed until every line has a channel. Each input has a
+  picker per line, **Fill with the following channels** and **Fill by names** once its first line is chosen, and a
+  bus in the picker of its first line. A channel you choose yourself stays when you apply the formulas again.
+  **Rename to…** renames the input in its lines and in the formulas at once; the bin removes an input that no
+  formula uses any more. **Add input** adds one by name before you write it in a formula.
+- **The outputs** show as lanes under the decoder, marked `virt`, drawn dimmed as a gap where an output is not
+  known: in lost samples, or while an input that is the channel of another decoder has no value yet. A known input
+  can still decide it: `'0' and X` is 0 whatever `X` is. In the pickers of the other
+  decoders they are listed under the instance, as the pins of a port expander are. A decoder that reads an output
+  keeps it when you reorder the formulas or rename another output; if you delete the formula it reads, a message
+  names what lost its signal.
+- **Without hardware.** With the simulated device, the lines of the inputs carry random levels that change every 16
+  to 4096 samples, the same for the same seed. A line another decoder's generator drives, such as a data line of a
+  Parallel decoder, keeps that decoder's signal.
+
 
 **Saving.** The decoders you set up are saved with the session and decode again when it is opened. The
 setting **Save decoded results with the session** also saves what they found, so that it shows at once

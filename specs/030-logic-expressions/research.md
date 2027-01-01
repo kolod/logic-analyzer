@@ -106,6 +106,11 @@ every output that reads a line in the gap unknown from its start, and evaluates 
 **Cost**: per position, the steps of the formulas that depend on what changed; 16 formulas of ten steps over 16 lines
 are a few hundred steps per edge at worst. SC-004 is measured by a bench `decode_logic`.
 
+**Measured** (`cargo bench -p la-decoders --bench decode_logic`, Windows, 2027-01-01): 16 formulas over 16 lines
+that hold 2 to 40 samples, 6.1 M edges, against I2C on a capture of as many edges. Two runs gave 162 and 157 ms per
+million edges for `logic` and 223 and 192 ms for I2C: a ratio of 0.73 and 0.82, within the 2 of SC-004. The
+baseline holds 156 924 µs per million edges.
+
 **Why**: walking the edges keeps the output edges on the input edges (FR-014) and the cost bounded by edges, not
 samples.
 

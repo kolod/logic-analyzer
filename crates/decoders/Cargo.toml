@@ -51,5 +51,9 @@ harness = false
 name = "decode_parallel"
 harness = false
 
+[[bench]]
+name = "decode_logic"
+harness = false
+
 [lints]
 workspace = true
