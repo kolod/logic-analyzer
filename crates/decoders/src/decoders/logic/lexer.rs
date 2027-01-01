@@ -211,7 +211,7 @@ pub enum Token {
 }
 
 impl Token {
-    /// The token as the text of a message.
+    /// The token as the argument `found` of a message, as written; empty for the end of the text.
     #[must_use]
     pub fn text(&self) -> String {
         match self {
@@ -232,7 +232,7 @@ impl Token {
             Self::Equal => "=".to_owned(),
             Self::NotEqual => "/=".to_owned(),
             Self::Bad => "?".to_owned(),
-            Self::End => "end of text".to_owned(),
+            Self::End => String::new(),
         }
     }
 }
@@ -391,7 +391,7 @@ pub fn lex(text: &str) -> (Vec<Spanned>, Vec<TextIssue>) {
             };
             match bits_base {
                 Some(base) if cursor.peek() == Some('"') => {
-                    bit_string(&mut cursor, start, base, &mut issues)
+                    bit_string(&mut cursor, start, (&word, base), &mut issues)
                 }
                 _ => name_or_word(word, cursor.since(start), &mut issues),
             }
@@ -400,7 +400,7 @@ pub fn lex(text: &str) -> (Vec<Spanned>, Vec<TextIssue>) {
             // Past 31 the parser reports the index; a number too long for 32 bits is as large.
             Token::Number(digits.parse().unwrap_or(u32::MAX))
         } else if c == '"' {
-            bit_string(&mut cursor, start, 1, &mut issues)
+            bit_string(&mut cursor, start, ("", 1), &mut issues)
         } else if c == '\'' {
             cursor.bump();
             let bit = cursor.bump();
@@ -415,7 +415,11 @@ pub fn lex(text: &str) -> (Vec<Spanned>, Vec<TextIssue>) {
                     issues.push(cursor.since(start).issue(
                         "logic-error-syntax",
                         vec![
-                            ("expected", "'0' or '1'".to_owned()),
+                            ("expected", "bit".to_owned()),
+                            (
+                                "at",
+                                if bit.is_some() { "token" } else { "line-end" }.to_owned(),
+                            ),
                             ("found", bit.map_or_else(String::new, String::from)),
                         ],
                     ));
@@ -441,7 +445,8 @@ pub fn lex(text: &str) -> (Vec<Spanned>, Vec<TextIssue>) {
                     issues.push(start.issue(
                         "logic-error-syntax",
                         vec![
-                            ("expected", "a formula".to_owned()),
+                            ("expected", "formula".to_owned()),
+                            ("at", "token".to_owned()),
                             ("found", c.to_string()),
                         ],
                     ));
@@ -481,11 +486,12 @@ fn name_or_word(word: String, place: Place, issues: &mut Vec<TextIssue>) -> Toke
     Token::Name(word)
 }
 
-/// A bit string from its opening quote: binary digits when `base` is 1, hexadecimal when 4.
+/// A bit string from its opening quote, after its prefix as written (`b`, `X` or none): binary digits when
+/// `base` is 1, hexadecimal when 4.
 fn bit_string(
     cursor: &mut Cursor<'_>,
     start: Place,
-    base: u8,
+    (prefix, base): (&str, u8),
     issues: &mut Vec<TextIssue>,
 ) -> Token {
     cursor.bump();
@@ -495,17 +501,14 @@ fn bit_string(
         cursor.bump();
     }
     let place = cursor.since(start);
-    let raw: String = format!(
-        "{}\"{body}{}",
-        if base == 4 { "x" } else { "" },
-        if closed { "\"" } else { "" }
-    );
+    let raw: String = format!("{prefix}\"{body}{}", if closed { "\"" } else { "" });
     if !closed {
         issues.push(place.issue(
             "logic-error-syntax",
             vec![
-                ("expected", "\"".to_owned()),
-                ("found", "end of line".to_owned()),
+                ("expected", "quote".to_owned()),
+                ("at", "line-end".to_owned()),
+                ("found", String::new()),
             ],
         ));
         return Token::Bad;

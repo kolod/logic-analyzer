@@ -334,3 +334,84 @@ fn a_chain_through_logic_counts_four_levels() {
         error::STACK_TOO_DEEP
     );
 }
+
+#[test]
+fn a_text_with_issues_is_refused_with_them_and_changes_nothing() {
+    let dir = TempDir::new("logic-refuse");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E and X;\nCS_LCD <= not E;\n");
+    let parallel = add(&mut shell, "parallel");
+    let cs = ChannelRef::Virtual {
+        instance: logic,
+        channel: 1,
+    };
+    set_channel(&mut shell, parallel, "cs", cs);
+    settle(&mut shell);
+    let setup = shell
+        .state()
+        .decoders
+        .instance(logic)
+        .unwrap()
+        .setup
+        .clone();
+    let channels = shell.virtual_channels(logic);
+
+    apply(
+        &mut shell,
+        logic,
+        "Y <= E and;\nCS_LCD <= not E;\nsignal <= X;\n",
+    );
+    let refusal = shell.state().decoders.refusal.clone().unwrap();
+    assert_eq!(refusal.code, error::TEXT_INVALID);
+    let places: Vec<(u32, u32, u32)> = refusal
+        .issues
+        .iter()
+        .map(|i| (i.line, i.column, i.length))
+        .collect();
+    assert_eq!(places, [(1, 11, 1), (3, 1, 6)]);
+    for issue in &refusal.issues {
+        assert!(!issue.text.is_empty(), "{issue:?}");
+        assert!(!issue.text.contains("logic-error"), "localised: {issue:?}");
+    }
+    assert!(
+        refusal.issues[1].text.contains("signal"),
+        "{:?}",
+        refusal.issues[1]
+    );
+    assert!(
+        refusal.issues[0]
+            .text
+            .starts_with("Expected a value, found"),
+        "the code of the argument selects the words: {:?}",
+        refusal.issues[0]
+    );
+    assert_eq!(shell.state().decoders.instance(logic).unwrap().setup, setup);
+    assert_eq!(shell.virtual_channels(logic), channels);
+    assert_eq!(
+        shell
+            .state()
+            .decoders
+            .instance(parallel)
+            .unwrap()
+            .setup
+            .channels
+            .get("cs"),
+        Some(&cs)
+    );
+
+    // A valid text after it clears the refusal.
+    apply(&mut shell, logic, "Y <= E or X;\nCS_LCD <= not E;\n");
+    assert!(shell.state().decoders.refusal.is_none());
+}
+
+#[test]
+fn another_refusal_has_no_issues() {
+    let dir = TempDir::new("logic-refuse-other");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    set_option(&mut shell, logic, "formulas", Value::Boolean(true));
+    let refusal = shell.state().decoders.refusal.clone().unwrap();
+    assert_ne!(refusal.code, error::TEXT_INVALID);
+    assert!(refusal.issues.is_empty());
+}

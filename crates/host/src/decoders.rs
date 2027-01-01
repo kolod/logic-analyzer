@@ -210,6 +210,21 @@ pub struct Refusal {
     pub code: &'static str,
     /// The setting that was refused (`name`, `source`, `channels.<role>`, `options.<id>`), or empty.
     pub setting: String,
+    /// The issues of a refused text (`decoder.text_invalid`), in the order of the text; empty otherwise.
+    pub issues: Vec<TextIssueView>,
+}
+
+/// One issue of a refused text, as the user reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextIssueView {
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1, in characters.
+    pub column: u32,
+    /// The characters it covers, at least 1.
+    pub length: u32,
+    /// The message, in the current language.
+    pub text: String,
 }
 
 /// Which annotation: the store it lives in and how to find it again.
@@ -577,6 +592,20 @@ fn message_args(args: &[String]) -> Args {
     formatted
 }
 
+/// One argument of an issue of a text: a plain ASCII word (a code such as `value`, a number, a name) as it is, so
+/// that the messages can select on it; any other text isolated, as the user wrote it.
+fn issue_arg(args: Args, name: &str, value: &str) -> Args {
+    let word = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if word {
+        args.trusted(name, value)
+    } else {
+        args.text(name, value)
+    }
+}
+
 fn refusal_of(error: &la_core::Error) -> Refusal {
     // The detail of a setup error starts with the setting it is about: `channels.clock: ...`.
     let setting = error
@@ -589,6 +618,7 @@ fn refusal_of(error: &la_core::Error) -> Refusal {
     Refusal {
         code: error.code(),
         setting,
+        issues: Vec::new(),
     }
 }
 
@@ -2302,11 +2332,34 @@ impl Shell {
         };
         let before = descriptor.published(&setup);
         let names = self.names_in(state, id);
-        let executed = self.edit_decoder(state, id, |setup| {
-            setup.options.insert(option, value);
-            crate::free_inputs::fill(setup, descriptor, &names).apply_to(setup);
-        })?;
-        if state.decoders.refusal.is_some() {
+        let mut candidate = setup;
+        candidate.options.insert(option.clone(), value);
+        crate::free_inputs::fill(&candidate, descriptor, &names).apply_to(&mut candidate);
+        let executed = self.configure_decoder(state, id, candidate.clone())?;
+        if let Some(refusal) = state.decoders.refusal.as_mut() {
+            if refusal.code == la_decoders::error::TEXT_INVALID {
+                if let Some(la_decoders::setup::Value::Text(text)) = candidate.options.get(&option)
+                {
+                    let issues = descriptor.check_text(&candidate, &option, text);
+                    // The count only: the text is the user's and stays out of the log.
+                    tracing::info!(target: "la_host", issues = issues.len(), "a text has issues");
+                    refusal.issues = issues
+                        .into_iter()
+                        .map(|issue| {
+                            let args =
+                                issue.args.iter().fold(Args::new(), |args, (name, value)| {
+                                    issue_arg(args, name, value)
+                                });
+                            TextIssueView {
+                                line: issue.line,
+                                column: issue.column,
+                                length: issue.length,
+                                text: self.localizer.message(&Key::from_static(issue.key), &args),
+                            }
+                        })
+                        .collect();
+                }
+            }
             return Ok(executed);
         }
         let after = state

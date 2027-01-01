@@ -8,8 +8,9 @@
     clippy::panic
 )]
 
-use la_decoders::decoders::logic::compile::{Program, Tri, compile};
+use la_decoders::decoders::logic::compile::{Program, Tri, check, compile};
 use la_decoders::decoders::logic::parser::outputs;
+use la_decoders::descriptor::TextIssue;
 
 use Tri::{One, Unknown, Zero};
 
@@ -238,4 +239,391 @@ fn the_inputs_have_the_widths_the_formulas_use_or_their_channels() {
     // An input with channels has their width; a bare name of a wider input is a vector.
     let with = compile("y <= a = x\"F\";", &|n| (n == "a").then_some(4)).unwrap();
     assert_eq!(with.inputs[0].width, 4);
+}
+
+/// `a` has 4 lines (it has channels); every other name takes its width from the formulas.
+fn issues(text: &str) -> Vec<TextIssue> {
+    check(text, &|name| (name == "a").then_some(4))
+}
+
+/// The arguments of an issue.
+type Arguments = Vec<(&'static str, String)>;
+
+/// An issue as the tests write it: key, line, column, length and arguments.
+type Expected = (&'static str, u32, u32, u32, Arguments);
+
+/// A text and its only issue.
+type Case = (String, &'static str, u32, u32, u32, Arguments);
+
+/// The only issue of `text`: its key, line, column and length, and its arguments.
+fn only(text: &str) -> Expected {
+    let found = issues(text);
+    assert_eq!(found.len(), 1, "{text}: {found:?}");
+    let issue = found.into_iter().next().unwrap();
+    (
+        issue.key,
+        issue.line,
+        issue.column,
+        issue.length,
+        issue.args,
+    )
+}
+
+fn args(pairs: &[(&'static str, &str)]) -> Vec<(&'static str, String)> {
+    pairs.iter().map(|(k, v)| (*k, (*v).to_owned())).collect()
+}
+
+#[test]
+fn every_issue_has_its_key_and_its_place() {
+    let cases: Vec<Case> = vec![
+        (
+            "y <= a(0) and;".into(),
+            "logic-error-syntax",
+            1,
+            14,
+            1,
+            args(&[("expected", "value"), ("at", "token"), ("found", ";")]),
+        ),
+        (
+            "y <= a(0) and b or c;".into(),
+            "logic-error-mixed",
+            1,
+            17,
+            2,
+            args(&[("first", "and"), ("second", "or")]),
+        ),
+        (
+            "y <= b nand c nand d;".into(),
+            "logic-error-chain",
+            1,
+            15,
+            4,
+            args(&[("operator", "nand")]),
+        ),
+        (
+            "signal <= b;".into(),
+            "logic-error-reserved",
+            1,
+            1,
+            6,
+            args(&[("name", "signal")]),
+        ),
+        (
+            "y_ <= b;".into(),
+            "logic-error-name",
+            1,
+            1,
+            2,
+            args(&[("name", "y_")]),
+        ),
+        (
+            "y <= b = \"012\";".into(),
+            "logic-error-bits",
+            1,
+            10,
+            5,
+            args(&[("text", "\"012\"")]),
+        ),
+        (
+            "y <= a(0 to 3) = \"0000\";".into(),
+            "logic-error-downto",
+            1,
+            10,
+            2,
+            vec![],
+        ),
+        (
+            "y <= a(0 downto 3) = \"0000\";".into(),
+            "logic-error-downto",
+            1,
+            6,
+            13,
+            vec![],
+        ),
+        (
+            "y <= a(4);".into(),
+            "logic-error-index",
+            1,
+            6,
+            4,
+            args(&[("name", "a"), ("index", "4"), ("width", "4")]),
+        ),
+        (
+            "y <= a(3 downto 0) = \"000\";".into(),
+            "logic-error-width",
+            1,
+            20,
+            1,
+            args(&[("left", "4"), ("right", "3")]),
+        ),
+        (
+            "y <= a;".into(),
+            "logic-error-not-bit",
+            1,
+            6,
+            1,
+            args(&[("name", "a")]),
+        ),
+        (
+            "y <= b;\ny <= c;".into(),
+            "logic-error-twice",
+            2,
+            1,
+            1,
+            args(&[("name", "y")]),
+        ),
+        (
+            "y <= z;\nz <= b;".into(),
+            "logic-error-order",
+            1,
+            6,
+            1,
+            args(&[("name", "z")]),
+        ),
+        (
+            "y <= y;".into(),
+            "logic-error-order",
+            1,
+            6,
+            1,
+            args(&[("name", "y")]),
+        ),
+        (
+            "a <= b;".into(),
+            "logic-error-input-output",
+            1,
+            1,
+            1,
+            args(&[("name", "a")]),
+        ),
+        (
+            "y <= b(32);".into(),
+            "logic-error-too-many",
+            1,
+            6,
+            5,
+            args(&[("limit", "32")]),
+        ),
+        (
+            "y <= b(31) and c(31) and d(31) and e(0);".into(),
+            "logic-error-too-many",
+            1,
+            36,
+            4,
+            args(&[("limit", "96")]),
+        ),
+        (
+            (0..33).map(|i| format!("o{i} <= b;\n")).collect(),
+            "logic-error-too-many",
+            33,
+            1,
+            3,
+            args(&[("limit", "32")]),
+        ),
+        (
+            format!("y <= {}b{};", "(".repeat(65), ")".repeat(65)),
+            "logic-error-too-deep",
+            1,
+            70,
+            1,
+            args(&[("limit", "64")]),
+        ),
+        (
+            format!("y <= {}b;", "b when c else ".repeat(65)),
+            "logic-error-too-deep",
+            1,
+            6 + 64 * 14 + 2,
+            4,
+            args(&[("limit", "64")]),
+        ),
+        (
+            format!("y <= b;\n--{}", "x".repeat(16_000)),
+            "logic-error-too-long",
+            1,
+            1,
+            1,
+            args(&[("limit", "16000")]),
+        ),
+    ];
+    for (text, key, line, column, length, arguments) in cases {
+        let short: String = text.chars().take(40).collect();
+        assert_eq!(
+            only(&text),
+            (key, line, column, length, arguments),
+            "{short}"
+        );
+    }
+}
+
+#[test]
+fn every_form_of_a_wrong_bit_string_is_an_issue() {
+    for text in [
+        "\"\"",
+        "x\"G\"",
+        "x\"\"",
+        "b\"2\"",
+        "\"1_\"",
+        "x\"1FFFFFFFF\"",
+    ] {
+        let formula = format!("y <= b = {text};");
+        let (key, line, column, _, found) = only(&formula);
+        assert_eq!(
+            (key, line, column),
+            ("logic-error-bits", 1, 10),
+            "{formula}"
+        );
+        assert_eq!(found, args(&[("text", text)]), "the text as written");
+    }
+    let (.., found) = only("y <= b = B\"102\";");
+    assert_eq!(found, args(&[("text", "B\"102\"")]), "the text as written");
+    let full = format!("y <= b(31 downto 0) = \"{}\";", "1".repeat(32));
+    assert!(issues(&full).is_empty(), "32 bits are allowed");
+    let over = format!("y <= b(32 downto 0) = \"{}\";", "1".repeat(33));
+    assert!(issues(&over).iter().any(|i| i.key == "logic-error-bits"));
+}
+
+#[test]
+fn several_issues_are_found_in_one_pass_after_each_semicolon() {
+    let text = "y <= a(0) and;\nz <= b nand c nand d;\nsignal <= e;\nw <= f;\nv <= a(9);\n";
+    let found: Vec<(&str, u32)> = issues(text).iter().map(|i| (i.key, i.line)).collect();
+    assert_eq!(
+        found,
+        [
+            ("logic-error-syntax", 1),
+            ("logic-error-chain", 2),
+            ("logic-error-reserved", 3),
+            ("logic-error-index", 5),
+        ]
+    );
+}
+
+#[test]
+fn the_issues_of_names_and_types_come_together() {
+    let text = "y <= b;\ny <= c;\nz <= a(3 downto 0) = \"000\";\nw <= a;\nv <= a(7);\n";
+    let found: Vec<(&str, u32)> = issues(text).iter().map(|i| (i.key, i.line)).collect();
+    assert_eq!(
+        found,
+        [
+            ("logic-error-twice", 2),
+            ("logic-error-width", 3),
+            ("logic-error-not-bit", 4),
+            ("logic-error-index", 5),
+        ]
+    );
+}
+
+#[test]
+fn past_200_issues_the_rest_are_counted_in_one() {
+    let text: String = (0..205).map(|_| "y <= ;\n").collect();
+    let found = issues(&text);
+    assert_eq!(found.len(), 201);
+    assert!(found[..200].iter().all(|i| i.key == "logic-error-syntax"));
+    assert_eq!(found[200].key, "logic-error-more");
+    assert_eq!(found[200].args, args(&[("count", "5")]));
+    let exactly: String = (0..200).map(|_| "y <= ;\n").collect();
+    assert!(issues(&exactly).iter().all(|i| i.key != "logic-error-more"));
+}
+
+#[test]
+fn an_empty_text_or_one_of_comments_is_valid() {
+    for text in ["", "\n\n", "-- nothing yet\n", "   \t\n"] {
+        assert!(issues(text).is_empty(), "{text:?}");
+        assert!(outputs(text).is_empty());
+    }
+}
+
+/// A small generator of pseudo-random numbers (xorshift), so that the test needs no crate and repeats.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn below(&mut self, n: usize) -> usize {
+        (self.next() % n as u64) as usize
+    }
+}
+
+fn well_placed(text: &str, found: &[TextIssue]) {
+    assert!(found.len() <= 201, "{text:?}");
+    let lines = u32::try_from(text.split('\n').count()).unwrap();
+    for issue in found {
+        assert!(
+            issue.line >= 1 && issue.line <= lines.max(1),
+            "{text:?}: {issue:?}"
+        );
+        assert!(
+            issue.column >= 1 && issue.length >= 1,
+            "{text:?}: {issue:?}"
+        );
+    }
+}
+
+#[test]
+fn random_texts_and_random_bytes_never_panic() {
+    const WORDS: [&str; 40] = [
+        "y",
+        "z",
+        "a",
+        "b",
+        "cs",
+        "a(0)",
+        "a(3 downto 0)",
+        "b(31)",
+        "<=",
+        "=",
+        "/=",
+        "(",
+        ")",
+        ";",
+        ";",
+        "\n",
+        "and",
+        "or",
+        "xor",
+        "xnor",
+        "nand",
+        "nor",
+        "not",
+        "when",
+        "else",
+        "'0'",
+        "'1'",
+        "\"0101\"",
+        "x\"F\"",
+        "o\"7\"",
+        "b\"1\"",
+        "--",
+        "downto",
+        "to",
+        "signal",
+        "_",
+        "@",
+        "\"",
+        "9",
+        "\u{416}",
+    ];
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    for round in 0..10_000 {
+        let text = if round % 2 == 0 {
+            let count = random.below(60);
+            (0..count)
+                .map(|_| WORDS[random.below(WORDS.len())])
+                .collect::<Vec<_>>()
+                .join(if random.below(2) == 0 { " " } else { "" })
+        } else {
+            let bytes: Vec<u8> = (0..random.below(200))
+                .map(|_| random.next() as u8)
+                .collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let found = issues(&text);
+        well_placed(&text, &found);
+        let _ = outputs(&text);
+        let _ = compile(&text, &|_| None);
+    }
 }

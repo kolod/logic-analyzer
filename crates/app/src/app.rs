@@ -237,6 +237,8 @@ pub enum Message {
     FormulaEdited(u32, String, iced::widget::text_editor::Action),
     /// The draft of a text option is applied: Apply, or Ctrl+Enter in the editor.
     FormulaApplied(u32, String),
+    /// The user left the editor of a text option (a mouse press outside it, or Escape): a changed draft is applied.
+    FormulaLeft(u32, String),
     /// A generator option of a decoder instance changed (`errors` or `error_rate`).
     DecoderGenerator(u32, &'static str, i64),
     /// The text of the generator's error rate changed.
@@ -611,6 +613,8 @@ pub struct App {
     option_texts: std::collections::BTreeMap<(u32, String), String>,
     /// The drafts of the text options of the instances (the formulas of Logic expressions).
     formula_drafts: crate::formula_editor::Drafts,
+    /// The text option whose draft was applied last, for the issues of a refusal.
+    formula_applied: Option<(u32, String)>,
     /// The numbers typed into number options and not yet applied (applied when the field loses the focus or
     /// on Enter), by instance and option.
     number_drafts: std::collections::BTreeMap<(u32, String), i64>,
@@ -871,6 +875,7 @@ impl App {
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
             formula_drafts: crate::formula_editor::Drafts::default(),
+            formula_applied: None,
             number_drafts: std::collections::BTreeMap::new(),
             instance: None,
             pending_pan: None,
@@ -2209,14 +2214,21 @@ impl App {
                 self.formula_drafts.perform(id, &option, action);
                 Task::none()
             }
+            // A draft the setup holds already is not sent again (Apply pressed right after leaving the field).
             Message::FormulaApplied(id, option) => match self.formula_drafts.text(id, &option) {
-                Some(draft) => self.run(Command::SetDecoderOption {
-                    id,
-                    option,
-                    value: Value::Text(draft),
-                }),
-                None => Task::none(),
+                Some(draft) if self.formula_drafts.is_changed(id, &option) => {
+                    self.formula_applied = Some((id, option.clone()));
+                    self.run(Command::SetDecoderOption {
+                        id,
+                        option,
+                        value: Value::Text(draft),
+                    })
+                }
+                _ => Task::none(),
             },
+            Message::FormulaLeft(id, option) => {
+                self.update_message(Message::FormulaApplied(id, option))
+            }
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
                 self.tab_menu = None;
@@ -3818,6 +3830,20 @@ impl App {
                     .join(", "),
             })
             .collect();
+        // The issues of the last text refused, when it was this one.
+        let state = self.shell.state();
+        let issues = match (&state.decoders.refusal, &self.formula_applied) {
+            (Some(refusal), Some((i, o)))
+                if refusal.code == la_decoders::error::TEXT_INVALID && *i == id && o == option =>
+            {
+                refusal
+                    .issues
+                    .iter()
+                    .map(|issue| format!("{}:{}  {}", issue.line, issue.column, issue.text))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
         crate::formula_editor::view(
             &self.formula_drafts,
             id,
@@ -3825,8 +3851,10 @@ impl App {
             crate::formula_editor::Labels {
                 option: label,
                 apply: self.t("logic-apply"),
+                not_applied: self.t("logic-not-applied"),
                 inputs: self.t("logic-inputs"),
             },
+            issues,
             inputs,
         )
     }
@@ -4960,6 +4988,197 @@ mod tests {
             .map(|c| c.name)
             .collect();
         assert_eq!(names, ["Y", "Z"]);
+    }
+
+    /// A capture with a Logic expressions instance in the decoders panel: (app, its id).
+    fn app_with_logic(name: &str) -> (App, u32) {
+        let mut app = app_with_capture(name);
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: la_decoders::decoders::logic::ID.to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        (app, id)
+    }
+
+    /// Replaces the draft of the formulas of `id` with `text`, as a paste would.
+    fn draft(app: &mut App, id: u32, text: &str) {
+        use iced::widget::text_editor::{Action, Edit};
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS.to_owned();
+        let _ = app.update(Message::FormulaEdited(
+            id,
+            option.clone(),
+            Action::SelectAll,
+        ));
+        let _ = app.update(Message::FormulaEdited(
+            id,
+            option,
+            Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned()))),
+        ));
+    }
+
+    fn formulas(app: &App, id: u32) -> Option<Value> {
+        app.shell
+            .state()
+            .decoders
+            .instance(id)
+            .unwrap()
+            .setup
+            .options
+            .get(la_decoders::decoders::logic::OPTION_FORMULAS)
+            .cloned()
+    }
+
+    /// A refused text shows its issues under the field, `line:column  message`, and the draft is marked as not
+    /// applied; a valid text clears both (`specs/030-logic-expressions`, T027).
+    #[test]
+    fn a_refused_text_shows_its_issues_and_the_draft_is_marked() {
+        let _turn = render_turn();
+        let (mut app, id) = app_with_logic("logic-issues");
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let size = iced::Size::new(1180.0, 900.0);
+        let not_applied = app.t("logic-not-applied");
+        draft(&mut app, id, "Y <= D0 and;\nsignal <= D1;\n");
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(
+                ui.find(not_applied.as_str()).is_ok(),
+                "an edited draft is marked"
+            );
+        }
+        let _ = app.update(Message::FormulaApplied(id, option.to_owned()));
+        assert_eq!(formulas(&app, id), None, "the text is refused");
+        let issues: Vec<String> = app
+            .shell
+            .state()
+            .decoders
+            .refusal
+            .clone()
+            .unwrap()
+            .issues
+            .iter()
+            .map(|i| format!("{}:{}  {}", i.line, i.column, i.text))
+            .collect();
+        assert_eq!(issues.len(), 2);
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            for issue in &issues {
+                assert!(ui.find(issue.as_str()).is_ok(), "{issue}");
+            }
+            assert!(ui.find(not_applied.as_str()).is_ok());
+        }
+        draft(&mut app, id, "Y <= D0 and D1;\n");
+        let _ = app.update(Message::FormulaApplied(id, option.to_owned()));
+        assert_eq!(
+            formulas(&app, id),
+            Some(Value::Text("Y <= D0 and D1;\n".into()))
+        );
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(
+            ui.find(not_applied.as_str()).is_err(),
+            "an applied draft is not marked"
+        );
+        assert!(ui.find(issues[0].as_str()).is_err(), "the issues are gone");
+    }
+
+    /// Leaving the field with the mouse or with Escape applies a changed draft; leaving it unchanged does
+    /// nothing (`specs/030-logic-expressions`, T027).
+    #[test]
+    fn leaving_the_editor_applies_a_changed_draft() {
+        let _turn = render_turn();
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let size = iced::Size::new(1180.0, 900.0);
+        for (name, by_escape) in [("logic-leave-mouse", false), ("logic-leave-escape", true)] {
+            let (mut app, id) = app_with_logic(name);
+            let label = app.t("decoder-logic-option-formulas");
+            let messages: Vec<Message> = {
+                let mut ui =
+                    iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+                ui.click(crate::formula_editor::editor_id(id, option))
+                    .unwrap();
+                let _ = ui.typewrite("Y <= not D0;");
+                if by_escape {
+                    let _ = ui.tap_key(keyboard::Key::Named(keyboard::key::Named::Escape));
+                } else {
+                    ui.click(label.as_str()).unwrap();
+                }
+                ui.into_messages().collect()
+            };
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::FormulaLeft(i, o) if *i == id && o == option)),
+                "{name}"
+            );
+            assert!(
+                !messages
+                    .iter()
+                    .any(|m| matches!(m, Message::FormulaApplied(..))),
+                "{name}"
+            );
+            for message in messages {
+                let _ = app.update(message);
+            }
+            assert_eq!(
+                formulas(&app, id),
+                Some(Value::Text("Y <= not D0;".into())),
+                "{name}"
+            );
+        }
+
+        // Apply pressed with a changed draft: the press leaves the field and applies it, the button then has
+        // nothing left to send.
+        let (mut app, id) = app_with_logic("logic-leave-apply");
+        let apply = app.t("logic-apply");
+        let messages: Vec<Message> = {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            let _ = ui.typewrite("Y <= D0;");
+            ui.click(apply.as_str()).unwrap();
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaLeft(..)))
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaApplied(..)))
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(formulas(&app, id), Some(Value::Text("Y <= D0;".into())));
+        assert!(!app.formula_drafts.is_changed(id, option));
+
+        // Unchanged: nothing is applied.
+        let (mut app, id) = app_with_logic("logic-leave-unchanged");
+        let label = app.t("decoder-logic-option-formulas");
+        let messages: Vec<Message> = {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            ui.click(label.as_str()).unwrap();
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaLeft(..)))
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(formulas(&app, id), None);
+        assert!(app.shell.state().decoders.refusal.is_none());
     }
 
     /// I2C on channels 0 and 1, the expander on it, and SPI with nothing assigned, all in the

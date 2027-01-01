@@ -107,6 +107,14 @@ pub struct Assignment {
 /// The assignments of `text` and the issues of its syntax, at most [`MAX_ISSUES`] and a count of the rest.
 #[must_use]
 pub fn parse(text: &str) -> (Vec<Assignment>, Vec<TextIssue>) {
+    let (assignments, issues) = parse_all(text);
+    (assignments, limited(issues))
+}
+
+/// The assignments of `text` that have no issue of syntax, and all the issues of its syntax in the order of the
+/// text: after an issue the parser goes on past the next `;`.
+#[must_use]
+pub fn parse_all(text: &str) -> (Vec<Assignment>, Vec<TextIssue>) {
     if text.len() > MAX_TEXT_BYTES {
         let place = Place {
             line: 1,
@@ -137,7 +145,7 @@ pub fn parse(text: &str) -> (Vec<Assignment>, Vec<TextIssue>) {
     }
     issues.extend(parser.issues);
     issues.sort_by_key(|i| (i.line, i.column));
-    (assignments, limited(issues))
+    (assignments, issues)
 }
 
 /// At most [`MAX_ISSUES`] issues, and one `logic-error-more` with the count of the others at the first of them.
@@ -200,7 +208,8 @@ impl Parser<'_> {
         token
     }
 
-    /// Reports that `expected` was wanted where the next token is; a bad token has its issue already.
+    /// Reports that `expected` (a code of the message: `value`, `name`, `semicolon`, …) was wanted where the next
+    /// token is; a bad token has its issue already.
     fn expected<T>(&mut self, expected: &str) -> Parsed<T> {
         let found = self.peek().clone();
         if found.token != Token::Bad {
@@ -208,6 +217,10 @@ impl Parser<'_> {
                 "logic-error-syntax",
                 vec![
                     ("expected", expected.to_owned()),
+                    (
+                        "at",
+                        if found.token == Token::End { "end" } else { "token" }.to_owned(),
+                    ),
                     ("found", found.token.text()),
                 ],
             ));
@@ -235,20 +248,20 @@ impl Parser<'_> {
     fn assignment(&mut self) -> Parsed<Assignment> {
         let Spanned { token, place } = self.peek().clone();
         let Token::Name(name) = token else {
-            return self.expected("a name");
+            return self.expected("name");
         };
         self.next();
-        self.expect(&Token::Assign, "<=")?;
+        self.expect(&Token::Assign, "assign")?;
         self.depth = 0;
         let value = self.conditional()?;
-        self.expect(&Token::Semicolon, ";")?;
+        self.expect(&Token::Semicolon, "semicolon")?;
         Ok(Assignment { name, place, value })
     }
 
-    fn deeper(&mut self) -> Parsed<()> {
+    /// One level deeper, at `place` (the parenthesis, `when` or `not` that opens it).
+    fn deeper(&mut self, place: Place) -> Parsed<()> {
         self.depth = self.depth.saturating_add(1);
         if self.depth > MAX_DEPTH {
-            let place = self.peek().place;
             self.issues.push(place.issue(
                 "logic-error-too-deep",
                 vec![("limit", MAX_DEPTH.to_string())],
@@ -263,8 +276,8 @@ impl Parser<'_> {
         if self.peek().token != Token::Word(Word::When) {
             return Ok(value);
         }
-        self.next();
-        self.deeper()?;
+        let place = self.next().place;
+        self.deeper(place)?;
         let condition = self.logical()?;
         self.expect(&Token::Word(Word::Else), "else")?;
         let otherwise = self.conditional()?;
@@ -335,7 +348,7 @@ impl Parser<'_> {
     fn unary(&mut self) -> Parsed<Expr> {
         if self.peek().token == Token::Word(Word::Not) {
             let place = self.next().place;
-            self.deeper()?;
+            self.deeper(place)?;
             let value = self.unary()?;
             self.depth = self.depth.saturating_sub(1);
             return Ok(Expr::Not(Box::new(value), place));
@@ -356,9 +369,9 @@ impl Parser<'_> {
             }
             Token::Open => {
                 self.next();
-                self.deeper()?;
+                self.deeper(place)?;
                 let inner = self.conditional()?;
-                self.expect(&Token::Close, ")")?;
+                self.expect(&Token::Close, "close")?;
                 self.depth = self.depth.saturating_sub(1);
                 Ok(inner)
             }
@@ -379,7 +392,7 @@ impl Parser<'_> {
                 }
                 self.expect(&Token::Word(Word::Downto), "downto")?;
                 let low = self.number()?;
-                let close = self.expect(&Token::Close, ")")?.place;
+                let close = self.expect(&Token::Close, "close")?.place;
                 let whole = place.to(close);
                 if high < low {
                     self.issues
@@ -393,7 +406,7 @@ impl Parser<'_> {
                     place: whole,
                 })
             }
-            _ => self.expected("a value"),
+            _ => self.expected("value"),
         }
     }
 
@@ -403,7 +416,7 @@ impl Parser<'_> {
                 self.next();
                 Ok(n)
             }
-            _ => self.expected("a number"),
+            _ => self.expected("number"),
         }
     }
 }

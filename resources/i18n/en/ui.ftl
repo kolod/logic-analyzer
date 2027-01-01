@@ -792,6 +792,40 @@ decoder-logic-description = Computes channels from channels with formulas in a s
 decoder-logic-option-formulas = Formulas
 logic-apply = Apply
 logic-inputs = Inputs
+logic-not-applied = Changes not applied
+logic-error-syntax = Expected { $expected ->
+    [value] a value
+    [name] a name
+    [number] a number
+    [bit] '0' or '1'
+    [assign] “<=”
+    [semicolon] “;”
+    [close] “)”
+    [else] “else”
+    [downto] “downto”
+    [quote] “"”
+   *[formula] a formula
+}, found { $at ->
+    [end] the end of the text
+    [line-end] the end of the line
+   *[token] “{ $found }”
+}.
+logic-error-mixed = “{ $first }” and “{ $second }” need parentheses to show which comes first.
+logic-error-chain = “{ $operator }” cannot be chained: add parentheses.
+logic-error-reserved = “{ $name }” is a reserved word and cannot be a name.
+logic-error-name = “{ $name }” is not a valid name: a Latin letter, then letters, digits and single underscores, at most 16 characters.
+logic-error-bits = { $text } is not a valid bit string: 1 to 32 bits of 0 and 1, or hexadecimal digits after x.
+logic-error-downto = Write the indices from high to low with “downto”.
+logic-error-index = { $name }({ $index }) is beyond the input, which has { $width } lines.
+logic-error-width = The sides have { $left } and { $right } bits: compare values of the same width.
+logic-error-not-bit = “{ $name }” has several lines: take one with an index or compare it with a bit string.
+logic-error-twice = “{ $name }” is assigned twice.
+logic-error-order = “{ $name }” is used before its formula: move that formula above.
+logic-error-input-output = “{ $name }” is the name of an input and cannot be an output.
+logic-error-too-many = Over the limit of { $limit }: at most 32 outputs, 32 lines in one input and 96 input lines in all.
+logic-error-too-deep = Nested more than { $limit } deep: split the formula.
+logic-error-too-long = The text is longer than { $limit } bytes.
+logic-error-more = { $count } more issues are not shown.
 decoder-parallel-bus-d = Data (D)
 decoder-parallel-bus-a = Address (A, optional)
 decoder-parallel-signal-rd = Read strobe (RD, optional)

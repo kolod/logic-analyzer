@@ -580,6 +580,40 @@ decoder-logic-description = Обчислює канали з каналів за
 decoder-logic-option-formulas = Формули
 logic-apply = Застосувати
 logic-inputs = Входи
+logic-not-applied = Зміни не застосовано
+logic-error-syntax = Очікувалося { $expected ->
+    [value] значення
+    [name] ім'я
+    [number] число
+    [bit] '0' або '1'
+    [assign] «<=»
+    [semicolon] «;»
+    [close] «)»
+    [else] «else»
+    [downto] «downto»
+    [quote] «"»
+   *[formula] формулу
+}, а знайдено { $at ->
+    [end] кінець тексту
+    [line-end] кінець рядка
+   *[token] «{ $found }»
+}.
+logic-error-mixed = Для «{ $first }» і «{ $second }» потрібні дужки, які покажуть, що виконується першим.
+logic-error-chain = «{ $operator }» не можна писати ланцюжком: додайте дужки.
+logic-error-reserved = «{ $name }» — зарезервоване слово, воно не може бути ім'ям.
+logic-error-name = «{ $name }» — неправильне ім'я: латинська літера, далі літери, цифри й поодинокі підкреслення, щонайбільше 16 символів.
+logic-error-bits = { $text } — неправильний бітовий рядок: від 1 до 32 бітів з 0 і 1 або шістнадцяткові цифри після x.
+logic-error-downto = Пишіть індекси від старшого до молодшого через «downto».
+logic-error-index = { $name }({ $index }) виходить за межі входу, у якого { $width } ліній.
+logic-error-width = Сторони мають { $left } і { $right } бітів: порівнюйте значення однакової ширини.
+logic-error-not-bit = «{ $name }» має кілька ліній: візьміть одну за індексом або порівняйте з бітовим рядком.
+logic-error-twice = «{ $name }» присвоєно двічі.
+logic-error-order = «{ $name }» використано раніше за його формулу: перенесіть ту формулу вище.
+logic-error-input-output = «{ $name }» — ім'я входу, воно не може бути виходом.
+logic-error-too-many = Перевищено межу { $limit }: щонайбільше 32 виходи, 32 лінії в одному вході й 96 ліній входів загалом.
+logic-error-too-deep = Вкладеність глибша за { $limit }: розділіть формулу.
+logic-error-too-long = Текст довший за { $limit } байтів.
+logic-error-more = Ще проблем не показано: { $count }.
 decoder-parallel-bus-d = Дані (D)
 decoder-parallel-bus-a = Адреса (A, необов’язково)
 decoder-parallel-signal-rd = Строб читання (RD, необов’язково)

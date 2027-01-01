@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::ops::Not;
 
 use super::lexer::{Place, Word};
-use super::parser::{Assignment, Expr, limited, parse};
+use super::parser::{Assignment, Expr, limited, parse_all};
 use crate::descriptor::{MAX_BUS_LINES, MAX_CHANNELS_READ, MAX_VIRTUAL_CHANNELS, TextIssue};
 
 /// A three-valued bit.
@@ -257,51 +257,47 @@ pub fn check(text: &str, width_of: &dyn Fn(&str) -> Option<u8>) -> Vec<TextIssue
 ///
 /// # Errors
 ///
-/// The issues of the syntax, or else of the names and types.
+/// The issues of the syntax, and those of the names and types of the assignments that have none, in the order
+/// of the text.
 pub fn compile(
     text: &str,
     width_of: &dyn Fn(&str) -> Option<u8>,
 ) -> Result<Program, Vec<TextIssue>> {
-    let (assignments, issues) = parse(text);
-    if !issues.is_empty() {
-        return Err(issues);
-    }
+    let (assignments, issues) = parse_all(text);
     let mut compiler = Compiler {
         outputs: BTreeMap::new(),
         inputs: Vec::new(),
-        issues: Vec::new(),
+        issues,
     };
     compiler.declare(&assignments, width_of);
     compiler.inputs(&assignments, width_of);
     let mut outputs: Vec<Output> = Vec::new();
-    if compiler.issues.is_empty() {
-        for (index, assignment) in assignments.iter().enumerate() {
-            let mut steps = Vec::new();
-            let mut direct = Vec::new();
-            let mut above = Vec::new();
-            let mut emit = Emit {
-                steps: &mut steps,
-                lines: &mut direct,
-                outputs: &mut above,
-            };
-            if compiler.bit(&assignment.value, index, &mut emit).is_err() {
-                continue;
-            }
-            let mut depends = direct;
-            for o in above {
-                if let Some(output) = outputs.get(usize::from(o)) {
-                    depends.extend(output.depends.iter().copied());
-                }
-            }
-            depends.sort_unstable();
-            depends.dedup();
-            outputs.push(Output {
-                name: assignment.name.clone(),
-                steps,
-                depends,
-                place: assignment.place,
-            });
+    for (index, assignment) in assignments.iter().enumerate() {
+        let mut steps = Vec::new();
+        let mut direct = Vec::new();
+        let mut above = Vec::new();
+        let mut emit = Emit {
+            steps: &mut steps,
+            lines: &mut direct,
+            outputs: &mut above,
+        };
+        if compiler.bit(&assignment.value, index, &mut emit).is_err() {
+            continue;
         }
+        let mut depends = direct;
+        for o in above {
+            if let Some(output) = outputs.get(usize::from(o)) {
+                depends.extend(output.depends.iter().copied());
+            }
+        }
+        depends.sort_unstable();
+        depends.dedup();
+        outputs.push(Output {
+            name: assignment.name.clone(),
+            steps,
+            depends,
+            place: assignment.place,
+        });
     }
     if compiler.issues.is_empty() {
         Ok(Program {

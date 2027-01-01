@@ -163,6 +163,12 @@ Leaving the field: iced 0.14 has no blur event for the editor, so the shell appl
 mouse press lands outside it or another widget takes the focus (a check in `update`, `T-check` in tasks). The block
 says "changes not applied" while the draft differs from the setup.
 
+*As built (T027)*: a thin widget around the editor sees each mouse press before the editor does; when the press is
+outside the editor and an operation finds the editor focused, it sends "left the field". Escape in the editor drops
+the focus and sends it too. A changed draft is then applied, an unchanged one is not sent again. Another widget can
+take the focus only by a mouse press (Tab does nothing in the editor, and the shell moves the focus by program only
+to fields it opens itself), so these two cases cover leaving the field.
+
 New outputs are shown as lanes when the host accepts the formulas (FR-017a): the host adds a lane for each name
 that the instance did not publish before. The lanes of the other outputs are left as they are, so one the user hid
 stays hidden (its `VLAN` entry keeps it, remapped by R3); no new state is needed.

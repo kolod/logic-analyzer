@@ -576,6 +576,40 @@ decoder-logic-description = VHDL のサブセットの式（and、or、xor、not
 decoder-logic-option-formulas = 式
 logic-apply = 適用
 logic-inputs = 入力
+logic-not-applied = 変更は適用されていません
+logic-error-syntax = { $expected ->
+    [value] 値
+    [name] 名前
+    [number] 数
+    [bit] '0' か '1'
+    [assign] 「<=」
+    [semicolon] 「;」
+    [close] 「)」
+    [else] 「else」
+    [downto] 「downto」
+    [quote] 「"」
+   *[formula] 式
+} が必要ですが、{ $at ->
+    [end] テキストの終わり
+    [line-end] 行の終わり
+   *[token] 「{ $found }」
+} があります。
+logic-error-mixed = 「{ $first }」と「{ $second }」には、どちらが先かを示す括弧が必要です。
+logic-error-chain = 「{ $operator }」は連ねて書けません。括弧を付けてください。
+logic-error-reserved = 「{ $name }」は予約語なので名前にできません。
+logic-error-name = 「{ $name }」は正しい名前ではありません。ラテン文字で始め、文字・数字・単独の下線で 16 文字までにしてください。
+logic-error-bits = { $text } は正しいビット列ではありません。0 と 1 で 1～32 ビット、または x の後に 16 進数字です。
+logic-error-downto = 添字は「downto」で大きい方から小さい方へ書いてください。
+logic-error-index = { $name }({ $index }) は入力の範囲外です。この入力の線は { $width } 本です。
+logic-error-width = 両辺のビット数が { $left } と { $right } です。同じ幅の値を比べてください。
+logic-error-not-bit = 「{ $name }」には複数の線があります。添字で 1 本を選ぶか、ビット列と比べてください。
+logic-error-twice = 「{ $name }」が 2 回代入されています。
+logic-error-order = 「{ $name }」がその式より前で使われています。その式を上へ移してください。
+logic-error-input-output = 「{ $name }」は入力の名前なので出力にできません。
+logic-error-too-many = 上限 { $limit } を超えています。出力は 32 個、1 つの入力の線は 32 本、入力の線は合計 96 本までです。
+logic-error-too-deep = 入れ子が { $limit } 段を超えています。式を分けてください。
+logic-error-too-long = テキストが { $limit } バイトを超えています。
+logic-error-more = 表示されていない問題: { $count }。
 decoder-parallel-bus-d = データ(D)
 decoder-parallel-bus-a = アドレス(A、省略可)
 decoder-parallel-signal-rd = リードストローブ(RD、省略可)

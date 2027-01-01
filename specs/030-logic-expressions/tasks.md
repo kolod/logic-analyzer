@@ -157,23 +157,23 @@ changes nothing; the draft mark; leaving the field applies.
 
 **Independent Test**: quickstart scenario 2.
 
-- [ ] T023 [P] [US2] Write the issue tests of `crates/decoders/tests/logic_language.rs`: one text per issue key of
+- [X] T023 [P] [US2] Write the issue tests of `crates/decoders/tests/logic_language.rs`: one text per issue key of
   contracts/language.md with its line, column and length; several issues in one text, found in one pass after
   resynchronising at `;`; the 200 limit and `logic-error-more`; nesting over 64; 16 000 bytes; random texts and
   random bytes never panic (a property test over 10 000 inputs).
-- [ ] T024 [US2] Give the lexer and the parser every issue and the resynchronisation; check the types (widths, bits,
+- [X] T024 [US2] Give the lexer and the parser every issue and the resynchronisation; check the types (widths, bits,
   slices) in `compile.rs`; `check_text` returns them all. T023 passes.
-- [ ] T025 [P] [US2] Write the refusal tests of `crates/host/tests/logic.rs`: a text with issues is refused with
+- [X] T025 [P] [US2] Write the refusal tests of `crates/host/tests/logic.rs`: a text with issues is refused with
   `decoder.text_invalid`, `DecoderRefusal::issues` holds them localised with their places, the setup, the outputs and
   the readers do not change; a valid text after it clears the refusal.
-- [ ] T026 [US2] Implement the refusal in `crates/host/src/decoders.rs`: `DecoderRefusal::issues`, `TextIssueView`,
+- [X] T026 [US2] Implement the refusal in `crates/host/src/decoders.rs`: `DecoderRefusal::issues`, `TextIssueView`,
   the localisation of the keys; log the count of issues, never the text. T025 passes.
-- [ ] T027 [US2] In `crates/app/src/formula_editor.rs`: the issues under the field (`line:column  message`), the mark
+- [X] T027 [US2] In `crates/app/src/formula_editor.rs`: the issues under the field (`line:column  message`), the mark
   "changes not applied" while the draft differs from the setup, and applying when the editor loses the focus (a mouse
   press outside it or another widget focused, R10); `iced_test` for each. If the loss of focus cannot be caught
   reliably in iced 0.14, keep Apply and Ctrl+Enter only, record the deviation in research.md R10 and in spec.md
   FR-002, and tell the owner.
-- [ ] T028 [US2] Add the 17 issue keys, `logic-not-applied` and `error-decoder-text-invalid` in the six languages.
+- [X] T028 [US2] Add the 17 issue keys, `logic-not-applied` and `error-decoder-text-invalid` in the six languages.
 
 **Checkpoint**: Stories 1 and 2 work.
 

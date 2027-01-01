@@ -14,7 +14,7 @@ name = "logic-analyzer"
 path = "src/main.rs"
 
 [dependencies]
-iced = { version = "0.14.0", features = ["canvas", "tokio"] }
+iced = { version = "0.14.0", features = ["advanced", "canvas", "tokio"] }
 la-devices = { path = "../devices" }
 la-driver-weact = { path = "../driver-weact" }
 la-driver-rp2350b = { path = "../driver-rp2350b" }

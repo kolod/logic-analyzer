@@ -76,7 +76,7 @@ and a message key with arguments. Keys:
 
 | Key | Arguments | When |
 |---|---|---|
-| `logic-error-syntax` | `expected`, `found` | a token not allowed there |
+| `logic-error-syntax` | `expected`, `at`, `found` | a token not allowed there; `expected` is a code: `value`, `name`, `number`, `formula`, `bit`, `assign` (`<=`), `semicolon`, `close` (`)`), `else`, `downto` or `quote` (`"`); `at` is `token`, `end` (of the text) or `line-end`; `found` is the token as written (empty at an end) |
 | `logic-error-mixed` | `first`, `second` | two binary operators in one sequence without parentheses |
 | `logic-error-chain` | `operator` | `nand` or `nor` chained |
 | `logic-error-reserved` | `name` | a reserved word used as a name |

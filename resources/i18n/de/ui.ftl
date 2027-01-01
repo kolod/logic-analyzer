@@ -579,6 +579,40 @@ decoder-logic-description = Berechnet Kanäle aus Kanälen mit Formeln in einer 
 decoder-logic-option-formulas = Formeln
 logic-apply = Anwenden
 logic-inputs = Eingänge
+logic-not-applied = Änderungen nicht übernommen
+logic-error-syntax = Erwartet { $expected ->
+    [value] ein Wert
+    [name] ein Name
+    [number] eine Zahl
+    [bit] '0' oder '1'
+    [assign] „<=“
+    [semicolon] „;“
+    [close] „)“
+    [else] „else“
+    [downto] „downto“
+    [quote] „"“
+   *[formula] eine Formel
+}, gefunden { $at ->
+    [end] das Ende des Textes
+    [line-end] das Ende der Zeile
+   *[token] „{ $found }“
+}.
+logic-error-mixed = „{ $first }“ und „{ $second }“ brauchen Klammern, die zeigen, was zuerst gilt.
+logic-error-chain = „{ $operator }“ kann nicht verkettet werden: Klammern setzen.
+logic-error-reserved = „{ $name }“ ist ein reserviertes Wort und kann kein Name sein.
+logic-error-name = „{ $name }“ ist kein gültiger Name: ein lateinischer Buchstabe, dann Buchstaben, Ziffern und einzelne Unterstriche, höchstens 16 Zeichen.
+logic-error-bits = { $text } ist keine gültige Bitfolge: 1 bis 32 Bits aus 0 und 1 oder Hexadezimalziffern nach x.
+logic-error-downto = Die Indizes von hoch nach niedrig mit „downto“ schreiben.
+logic-error-index = { $name }({ $index }) liegt außerhalb des Eingangs, der { $width } Leitungen hat.
+logic-error-width = Die Seiten haben { $left } und { $right } Bits: Werte gleicher Breite vergleichen.
+logic-error-not-bit = „{ $name }“ hat mehrere Leitungen: eine mit einem Index wählen oder mit einer Bitfolge vergleichen.
+logic-error-twice = „{ $name }“ wird zweimal zugewiesen.
+logic-error-order = „{ $name }“ wird vor seiner Formel verwendet: diese Formel nach oben verschieben.
+logic-error-input-output = „{ $name }“ ist der Name eines Eingangs und kann kein Ausgang sein.
+logic-error-too-many = Grenze von { $limit } überschritten: höchstens 32 Ausgänge, 32 Leitungen in einem Eingang und 96 Eingangsleitungen insgesamt.
+logic-error-too-deep = Tiefer als { $limit } verschachtelt: die Formel aufteilen.
+logic-error-too-long = Der Text ist länger als { $limit } Bytes.
+logic-error-more = Weitere nicht angezeigte Probleme: { $count }.
 decoder-parallel-bus-d = Daten (D)
 decoder-parallel-bus-a = Adresse (A, optional)
 decoder-parallel-signal-rd = Lesestrobe (RD, optional)
