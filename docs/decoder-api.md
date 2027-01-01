@@ -81,7 +81,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max, names }`; see "Buses" |
 | `virtual_channels` | the channels it publishes (2.0), at most 32 `VirtualChannel { name }`; see "Publishing virtual channels" |
 | `presets`, `preset_option` | its presets and the option that selects one (2.1); see "Names and presets" |
-| `dynamic` | `None`, or what the decoder decides from its setup (2.2): `Dynamic { check_text, channels_of, free_inputs }`; see "Texts, channels and inputs from the setup" |
+| `dynamic` | `None`, or what the decoder decides from its setup (2.2): `Dynamic { check_text, channels_of, free_inputs, inputs_of }`; see "Texts, channels and inputs from the setup" |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
 Since 2.0 it also checks that a virtual channel name is ASCII letters and digits, starts with a letter, is at most
@@ -134,7 +134,7 @@ assigned stays. `presets` is empty and `preset_option` is `None` for a decoder w
 ### Texts, channels and inputs from the setup (2.2)
 
 A decoder whose interface depends on what the user writes (the Logic expressions decoder,
-[decoders/logic.md](decoders/logic.md)) declares `dynamic: Some(&Dynamic { check_text, channels_of, free_inputs })`;
+[decoders/logic.md](decoders/logic.md)) declares `dynamic: Some(&Dynamic { check_text, channels_of, free_inputs, inputs_of })`;
 each part is `None` when it does not need it.
 
 - **Text options.** `OptionKind::Text { max_bytes, multiline }` holds a `Value::Text`, empty by default: at most
@@ -159,6 +159,12 @@ each part is `None` when it does not need it.
   edge of a free line has an empty `Edge::role` and the index of the line among the free lines as `Edge::line`;
   `SignalReader::free_line(index)` gives its name and line, `free_lines()` their number (by name, then line). A
   role is an identifier, so a decoder that ignores the case of names accepts them in lower case.
+- **`inputs_of(setup) -> Vec<NamedInput>`** lists the free inputs the setup uses, in order of first use:
+  `NamedInput { name, lines, indexed }`, the name as the roles write it, the lines it needs (at least 1) and whether
+  it is used with an index or a slice. The host fills the new ones by the names of the channels with the rules of
+  presets and names: one used as one bit takes the one channel of its name (`E`), one that is `indexed` takes the one
+  run `{name}0`, `{name}1`, … or the one bus of that name with at least `lines` lines (`A0` to `A15`, or a bus `A`).
+  `Descriptor::inputs_of(setup)` is empty for a decoder without it.
 
 ### Chunk
 
@@ -418,7 +424,7 @@ depend on how many annotations the store holds.
 
 `DECODER_API_VERSION` is `2.2`. 2.2 (spec 030) adds text options (`OptionKind::Text`, `Value::Text`), the checks
 of a text (`check_text`, `TextIssue`, `decoder.text_invalid`), the channels published by the setup
-(`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `SignalReader::free_line`) in the
+(`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `inputs_of`, `SignalReader::free_line`) in the
 descriptor field `dynamic`; a decoder of 2.1 declares `dynamic: None` and behaves as before. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
 presets (`Descriptor::presets`, `Descriptor::preset_option`) and up to 24 options; a decoder of 2.0 declares empty
 lists and `None` and behaves as before. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was

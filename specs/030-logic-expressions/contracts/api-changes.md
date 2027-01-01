@@ -2,10 +2,11 @@
 
 ## Decoder API 2.2 (`docs/decoder-api.md`)
 
-Additive: a decoder of 2.1 gets `dynamic: None`, and its behaviour is unchanged. The three hooks below live in one
-descriptor field, `Descriptor::dynamic: Option<&'static Dynamic>`, `Dynamic { check_text, channels_of, free_inputs }`
-(each part `Option`), so that every existing descriptor gains one line; `Descriptor::check_text`, `published` and
-`free_inputs` are the methods that read it.
+Additive: a decoder of 2.1 gets `dynamic: None`, and its behaviour is unchanged. The four hooks below live in one
+descriptor field, `Descriptor::dynamic: Option<&'static Dynamic>`,
+`Dynamic { check_text, channels_of, free_inputs, inputs_of }` (each part `Option`), so that every existing
+descriptor gains one line; `Descriptor::check_text`, `published`, `free_inputs` and `inputs_of` are the methods that
+read it.
 
 - `OptionKind::Text { max_bytes: u32, multiline: bool }` and `Value::Text(String)`. A text value is sanitised like a
   name (no control characters except LF and TAB when `multiline`) and at most `max_bytes` bytes. The default is
@@ -22,6 +23,10 @@ descriptor field, `Descriptor::dynamic: Option<&'static Dynamic>`, `Dynamic { ch
   `max_lines` roles. A role is an identifier (lower case), so `logic` accepts names in lower case. The reader sees
   them as buses with the prefix `{name}.`; an edge of a free line has an empty `Edge::role` and the index of the line
   among the free lines as `Edge::line` (`SignalReader::free_line(index)` gives its name and line).
+- `Dynamic::inputs_of: Option<fn(&Setup) -> Vec<NamedInput>>`: the free inputs the setup uses, in order of first
+  use, `NamedInput { name, lines, indexed }` (the name as the roles write it, the lines it needs, whether it is used
+  with an index or a slice). The host fills the new ones by names with it (research R8); `Descriptor::inputs_of`
+  reads it.
 - The registry checks: `channels_of` with an empty `virtual_channels`; `free_inputs` with no `signals` and no `buses`.
 
 ## Host API 5.3 (`docs/host-api.md`)
@@ -32,6 +37,7 @@ Additive:
 |---|---|
 | `SetDecoderOption` with `Value::Text` | checked by `check_text`; refused with `decoder.text_invalid`, the issues in `DecoderRefusal::issues` |
 | `DecoderRefusal::issues` | new: `Vec<TextIssueView { line, column, length, text }>`, the message localised |
+| `Shell::free_inputs(id)` | new: `Vec<FreeInputView { name, lines }>`, the free inputs the texts name and the channel of each line, for the block of the instance |
 | `RenameDecoderInput { id, from, to }` | new, for a decoder with free inputs |
 | `RemoveDecoderInput { id, name }` | new; refused with `decoder.input_in_use` while the text names it |
 | channels by name | after a change of `channels_of`: readers, `VLAN` lanes and bus lines remapped by name; the removed ones cleared, one notice `notice-outputs-removed` |

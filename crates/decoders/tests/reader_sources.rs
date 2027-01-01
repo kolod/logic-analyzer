@@ -284,6 +284,7 @@ static FREE_DYNAMIC: Dynamic = Dynamic {
         max_lines: 96,
         accepts: any_lowercase,
     }),
+    inputs_of: None,
 };
 
 static FREE: Descriptor = Descriptor {

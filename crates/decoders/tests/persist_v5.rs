@@ -55,6 +55,7 @@ static DYNAMIC: Dynamic = Dynamic {
     check_text: Some(check),
     channels_of: None,
     free_inputs: None,
+    inputs_of: None,
 };
 
 static TEXT: Descriptor = Descriptor {

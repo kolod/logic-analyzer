@@ -233,6 +233,10 @@ pub enum Message {
     DecoderOptionCommit(u32, String),
     /// A switch option of a decoder instance was changed.
     DecoderOptionFlag(u32, String, bool),
+    /// The draft of a text option of a decoder instance was edited (`formula_editor.rs`).
+    FormulaEdited(u32, String, iced::widget::text_editor::Action),
+    /// The draft of a text option is applied: Apply, or Ctrl+Enter in the editor.
+    FormulaApplied(u32, String),
     /// A generator option of a decoder instance changed (`errors` or `error_rate`).
     DecoderGenerator(u32, &'static str, i64),
     /// The text of the generator's error rate changed.
@@ -605,6 +609,8 @@ pub struct App {
     /// The decoders whose properties are folded away.
     folded_decoders: std::collections::BTreeSet<u32>,
     option_texts: std::collections::BTreeMap<(u32, String), String>,
+    /// The drafts of the text options of the instances (the formulas of Logic expressions).
+    formula_drafts: crate::formula_editor::Drafts,
     /// The numbers typed into number options and not yet applied (applied when the field loses the focus or
     /// on Enter), by instance and option.
     number_drafts: std::collections::BTreeMap<(u32, String), i64>,
@@ -864,6 +870,7 @@ impl App {
             zoom_animation: None,
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
+            formula_drafts: crate::formula_editor::Drafts::default(),
             number_drafts: std::collections::BTreeMap::new(),
             instance: None,
             pending_pan: None,
@@ -879,6 +886,7 @@ impl App {
             editing: None,
         };
         app.sync_texts();
+        app.sync_drafts();
         app.refresh();
         app
     }
@@ -888,6 +896,36 @@ impl App {
     }
 
     /// Copies the numbers of the configuration into the text fields.
+    /// Brings the drafts of the text options up to date with the setups, and drops those of removed instances.
+    fn sync_drafts(&mut self) {
+        let state = self.shell.state();
+        let mut options: Vec<(u32, String, String)> = Vec::new();
+        for instance in &state.decoders.instances {
+            let Some(entry) = state
+                .decoders
+                .catalogue
+                .iter()
+                .find(|c| c.id == instance.setup.decoder)
+            else {
+                continue;
+            };
+            for option in &entry.options {
+                if let CatalogueOptionKind::Text { .. } = option.kind {
+                    let current = match instance.setup.options.get(&option.id) {
+                        Some(Value::Text(text)) => text.clone(),
+                        _ => String::new(),
+                    };
+                    options.push((instance.id, option.id.clone(), current));
+                }
+            }
+        }
+        self.formula_drafts
+            .retain(|id, option| options.iter().any(|(i, o, _)| *i == id && o == option));
+        for (id, option, current) in &options {
+            self.formula_drafts.sync(*id, option, current);
+        }
+    }
+
     fn sync_texts(&mut self) {
         let config = &self.shell.state().config;
         self.rate_text = config.sample_rate_hz.to_string();
@@ -1517,6 +1555,7 @@ impl App {
         };
         let started = Instant::now();
         let task = self.update_message(message);
+        self.sync_drafts();
         crate::frame_log::record(stage, started.elapsed());
         task
     }
@@ -2166,6 +2205,18 @@ impl App {
                 option,
                 value: Value::Boolean(on),
             }),
+            Message::FormulaEdited(id, option, action) => {
+                self.formula_drafts.perform(id, &option, action);
+                Task::none()
+            }
+            Message::FormulaApplied(id, option) => match self.formula_drafts.text(id, &option) {
+                Some(draft) => self.run(Command::SetDecoderOption {
+                    id,
+                    option,
+                    value: Value::Text(draft),
+                }),
+                None => Task::none(),
+            },
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
                 self.tab_menu = None;
@@ -3677,8 +3728,16 @@ impl App {
                             })
                             .into()
                     }
-                    // A text option is edited in the formula editor (`formula_editor.rs`), not here.
-                    CatalogueOptionKind::Text { .. } => continue,
+                    // A text option is edited in the formula editor (`formula_editor.rs`), with the
+                    // inputs it names under it.
+                    CatalogueOptionKind::Text { .. } => {
+                        if let Some(editor) =
+                            self.formula_editor(id, &option_id, option.label.clone())
+                        {
+                            block = block.push(editor);
+                        }
+                        continue;
+                    }
                 };
                 block = block.push(labelled(option.label.clone(), field));
             }
@@ -3737,6 +3796,39 @@ impl App {
             .width(Fill)
             .style(container::bordered_box)
             .into()
+    }
+
+    /// The editor of the text option `option` of instance `id`, with the free inputs the texts name and their
+    /// channels (read only: the pickers of the inputs come with user story 3).
+    fn formula_editor(&self, id: u32, option: &str, label: String) -> Option<Element<'_, Message>> {
+        let none = "\u{2014}";
+        let inputs = self
+            .shell
+            .free_inputs(id)
+            .into_iter()
+            .map(|input| crate::formula_editor::InputRow {
+                name: input.name.to_ascii_uppercase(),
+                channels: input
+                    .lines
+                    .iter()
+                    .map(|line| {
+                        line.map_or_else(|| none.to_owned(), |c| self.shell.channel_name(c))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            })
+            .collect();
+        crate::formula_editor::view(
+            &self.formula_drafts,
+            id,
+            option,
+            crate::formula_editor::Labels {
+                option: label,
+                apply: self.t("logic-apply"),
+                inputs: self.t("logic-inputs"),
+            },
+            inputs,
+        )
     }
 
     /// The rows of the channel picker of the role `role` of instance `id`, as the host lists them
@@ -4803,6 +4895,71 @@ mod tests {
                 la_host::plan::LaneSlot::Bus(n) => format!("B{}", plan.buses[*n].id),
             })
             .collect()
+    }
+
+    /// The formulas of a Logic expressions instance are typed in its editor and applied with Ctrl+Enter;
+    /// Enter alone breaks the line (`specs/030-logic-expressions`, T021).
+    #[test]
+    fn typing_formulas_and_ctrl_enter_applies_them() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("logic-editor");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: la_decoders::decoders::logic::ID.to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let ctrl_enter = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+            repeat: false,
+            text: None,
+        });
+        let messages: Vec<Message> = {
+            let mut ui = iced_test::Simulator::with_size(
+                crate::fonts::settings(),
+                iced::Size::new(1180.0, 900.0),
+                app.view(),
+            );
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            let _ = ui.typewrite("Y <= D0;");
+            let _ = ui.tap_key(keyboard::Key::Named(keyboard::key::Named::Enter));
+            let _ = ui.typewrite("Z <= not Y;");
+            let _ = ui.simulate([ctrl_enter]);
+            ui.into_messages().collect()
+        };
+        assert!(
+            matches!(messages.last(), Some(Message::FormulaApplied(i, o)) if *i == id && o == option),
+            "{:?}",
+            messages.last()
+        );
+        let applied = messages
+            .iter()
+            .filter(|m| matches!(m, Message::FormulaApplied(..)))
+            .count();
+        assert_eq!(applied, 1, "Enter alone does not apply");
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+        assert_eq!(
+            setup.options.get(option),
+            Some(&Value::Text("Y <= D0;\nZ <= not Y;".to_owned()))
+        );
+        let names: Vec<String> = app
+            .shell
+            .virtual_channels(id)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["Y", "Z"]);
     }
 
     /// I2C on channels 0 and 1, the expander on it, and SPI with nothing assigned, all in the

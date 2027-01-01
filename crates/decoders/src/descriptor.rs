@@ -210,6 +210,20 @@ pub struct Dynamic {
     pub channels_of: Option<fn(&crate::setup::Setup) -> Vec<String>>,
     /// The free inputs, in place of signals and buses.
     pub free_inputs: Option<FreeInputs>,
+    /// The free inputs the texts of the setup name, with the lines they need, for the host to fill by names.
+    pub inputs_of: Option<fn(&crate::setup::Setup) -> Vec<NamedInput>>,
+}
+
+/// A free input a text names (decoder API 2.2), as [`Dynamic::inputs_of`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedInput {
+    /// The name, as the roles write it.
+    pub name: String,
+    /// The lines it needs, at least 1.
+    pub lines: u8,
+    /// Whether it is used with an index or a slice (filled as a bus), rather than as one bit (filled by its
+    /// name alone).
+    pub indexed: bool,
 }
 
 impl PartialEq for FreeInputs {
@@ -498,6 +512,14 @@ impl Descriptor {
                 .map(|c| c.name.to_owned())
                 .collect(),
         }
+    }
+
+    /// The free inputs the texts of `setup` name (decoder API 2.2); none when the decoder does not say.
+    #[must_use]
+    pub fn inputs_of(&self, setup: &crate::setup::Setup) -> Vec<NamedInput> {
+        self.dynamic
+            .and_then(|d| d.inputs_of)
+            .map_or_else(Vec::new, |inputs_of| inputs_of(setup))
     }
 
     /// The free inputs of the decoder (decoder API 2.2), if it has them.

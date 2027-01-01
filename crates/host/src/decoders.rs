@@ -2283,6 +2283,47 @@ impl Shell {
     }
 
     /// Changes one instance's setup with `edit` and applies it like `ConfigureDecoder`.
+    /// `SetDecoderOption` with a text (decoder API 2.2, research R4, R8, R10): the text is checked by the
+    /// decoder and refused with its issues; else it is set, the inputs it names that have no channel are filled
+    /// by names (marked filled), and a lane is shown for each channel the instance publishes now and did not
+    /// before.
+    pub(crate) fn apply_text(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        option: String,
+        value: la_decoders::setup::Value,
+    ) -> Result<Executed, Reject> {
+        let Some(setup) = state.decoders.instance(id).map(|i| i.setup.clone()) else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let Some(descriptor) = self.decoders.registry.get(&setup.decoder) else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let before = descriptor.published(&setup);
+        let names = self.names_in(state, id);
+        let executed = self.edit_decoder(state, id, |setup| {
+            setup.options.insert(option, value);
+            crate::free_inputs::fill(setup, descriptor, &names).apply_to(setup);
+        })?;
+        if state.decoders.refusal.is_some() {
+            return Ok(executed);
+        }
+        let after = state
+            .decoders
+            .instance(id)
+            .map(|i| descriptor.published(&i.setup))
+            .unwrap_or_default();
+        for (index, name) in after.iter().enumerate() {
+            let new = !before.iter().any(|b| b.eq_ignore_ascii_case(name));
+            if let (true, Ok(channel)) = (new, u8::try_from(index)) {
+                // A lane that exists is kept as it is.
+                let _ = self.show_virtual_channel(state, id, channel, true);
+            }
+        }
+        Ok(executed)
+    }
+
     pub(crate) fn edit_decoder(
         &mut self,
         state: &mut State,

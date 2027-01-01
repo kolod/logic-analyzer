@@ -605,6 +605,7 @@ mod tests {
             max_lines: 4,
             accepts: lowercase,
         }),
+        inputs_of: None,
     };
 
     static FREE: Descriptor = Descriptor {

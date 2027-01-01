@@ -39,12 +39,8 @@ const TABLE: [(&str, u16, u64); 8] = [
     ("modbus", 1, 0xfc93_728c_879b_ec71),
     ("pcf8574", 1, 0x249b_2977_cbc3_7e5e),
     ("parallel", 1, 0x3327_192f_8e0b_190d),
-    ("logic", 1, 0xeba1_fee6_5e17_d6a1),
+    ("logic", 1, 0x5ae5_9211_1da7_bf61),
 ];
-
-/// The decoders whose pass does nothing yet, so their case produces nothing: `logic` until its formulas are
-/// compiled and run (030, T018, which empties this list).
-const NOT_RUN_YET: [&str; 1] = ["logic"];
 
 /// The seeds the generators run with.
 const SEEDS: [u64; 3] = [1, 2, 3];
@@ -282,6 +278,10 @@ fn case(id: &str) -> Case {
             let mut setup = Setup::new(2, id);
             physical(&mut setup, "a.0", 0);
             physical(&mut setup, "b.0", 1);
+            setup.options.insert(
+                "formulas".into(),
+                Value::Text("y <= a and b;\nz <= a xor b when b = '1' else not y;\n".into()),
+            );
             Case {
                 setups: vec![sample, setup],
                 channels: 2,
@@ -427,9 +427,7 @@ fn fingerprint(registry: &Registry, descriptor: &Descriptor) -> u64 {
         let words = generate(registry, &case, seed);
         let produced = decode(registry, &case, &words);
         assert!(
-            !produced.annotations.is_empty()
-                || !produced.pins.is_empty()
-                || NOT_RUN_YET.contains(&descriptor.id),
+            !produced.annotations.is_empty() || !produced.pins.is_empty(),
             "`{}` produced nothing for seed {seed}: the case does not exercise it",
             descriptor.id
         );

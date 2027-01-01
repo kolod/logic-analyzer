@@ -113,39 +113,39 @@ sample, and Parallel with `CS_LCD` as CS makes cycles only there.
 
 ### Tests for User Story 1
 
-- [ ] T013 [P] [US1] Fill `crates/decoders/tests/common/logic_reference.rs`: a direct interpreter of the language over
+- [X] T013 [P] [US1] Fill `crates/decoders/tests/common/logic_reference.rs`: a direct interpreter of the language over
   levels given per sample (`fn eval(text, levels_at) -> Vec<Option<bool>>`), written from contracts/language.md.
-- [ ] T014 [P] [US1] Write the valid-text tests of `crates/decoders/tests/logic_language.rs`: every operator, the
+- [X] T014 [P] [US1] Write the valid-text tests of `crates/decoders/tests/logic_language.rs`: every operator, the
   precedence of `not`, comparisons `=` and `/=` of slices with `"…"`, `b"…"` and `x"…"` (underscores included),
   of bits with `'0'` and `'1'`, `when … else` chained, comments, case ignored, the outputs in order of the text, the
   inputs with their widths.
-- [ ] T015 [P] [US1] Write the evaluation tests of `crates/decoders/tests/logic.rs`: on synthetic captures of
+- [X] T015 [P] [US1] Write the evaluation tests of `crates/decoders/tests/logic.rs`: on synthetic captures of
   100 000 samples with random inputs, every output equals the reference at every sample; each output edge lies on an
   input edge; inputs changing in one sample give no glitch; a formula with no input is a constant with no edge.
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] Write `crates/decoders/src/decoders/logic/lexer.rs` (tokens of contracts/language.md, with line and
+- [X] T016 [US1] Write `crates/decoders/src/decoders/logic/lexer.rs` (tokens of contracts/language.md, with line and
   column) and `parser.rs` (the grammar to a syntax tree with places; issues come in US2, a first error ends the parse
   for now). T014 passes for the parse.
-- [ ] T017 [US1] Write `crates/decoders/src/decoders/logic/compile.rs`: the syntax tree to `Program` (data-model.md),
+- [X] T017 [US1] Write `crates/decoders/src/decoders/logic/compile.rs`: the syntax tree to `Program` (data-model.md),
   the steps over `Tri`, the dependants of each input line; `channels_of` returns the output names.
-- [ ] T018 [US1] Write `crates/decoders/src/decoders/logic/run.rs`: the pass of contracts/logic-decoder.md over the
+- [X] T018 [US1] Write `crates/decoders/src/decoders/logic/run.rs`: the pass of contracts/logic-decoder.md over the
   merged edges of the input lines with `Levels` (029), `set_level` at each change of an output; give the `logic` case
   of `crates/decoders/tests/version_guard.rs` a formula, empty its `NOT_RUN_YET` and update the fingerprint. T015
   passes.
-- [ ] T019 [P] [US1] Write the host tests of applying in `crates/host/tests/logic.rs`: `SetDecoderOption` with a valid
+- [X] T019 [P] [US1] Write the host tests of applying in `crates/host/tests/logic.rs`: `SetDecoderOption` with a valid
   text sets it and starts a pass; the inputs it names are added and filled by names (`A` from `A0` … `A15` or a bus
   `A` of 028, `E` from `E`), marked in `filled`; the outputs are offered in the pickers of other decoders in order; a
   lane is shown for each new output; Parallel with `logic_1.CS_LCD` as CS makes cycles only where it is high; a
   chain I2C → expander → `logic` → Parallel counts four levels, and a fifth instance on top is refused with
   `decoder.stack_too_deep` (FR-020).
-- [ ] T020 [US1] Implement in `crates/host/src/decoders.rs` and `crates/host/src/free_inputs.rs`: applying a text
+- [X] T020 [US1] Implement in `crates/host/src/decoders.rs` and `crates/host/src/free_inputs.rs`: applying a text
   option, filling the new inputs by names with `recognise` (R8), the lanes of new outputs (R10). T019 passes.
-- [ ] T021 [US1] Write `crates/app/src/formula_editor.rs` and its use in the block of a `logic` instance in
+- [X] T021 [US1] Write `crates/app/src/formula_editor.rs` and its use in the block of a `logic` instance in
   `crates/app/src/app.rs`: a `text_editor` of the draft, **Apply**, Ctrl+Enter through `key_binding`, the inputs with
   their pickers (read only for now), and an `iced_test` that typing and Ctrl+Enter applies the text.
-- [ ] T022 [US1] Add the message keys of the decoder and the editor (`decoder-logic-name`, `decoder-logic-description`,
+- [X] T022 [US1] Add the message keys of the decoder and the editor (`decoder-logic-name`, `decoder-logic-description`,
   `decoder-logic-option-formulas`, `logic-apply`, `logic-inputs`) in the six languages under `resources/i18n/`.
 
 **Checkpoint**: User Story 1 works on its own.

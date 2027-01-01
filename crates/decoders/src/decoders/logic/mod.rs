@@ -10,11 +10,13 @@ pub mod lexer;
 pub mod parser;
 mod run;
 
+use std::collections::BTreeMap;
+
 use la_core::Error;
 
 use crate::descriptor::{
     BlockOutline, Descriptor, Dynamic, FreeInputs, Input, MAX_CHANNELS_READ, MAX_VIRTUAL_NAME_LEN,
-    OptionKind, OptionSpec, TextIssue,
+    NamedInput, OptionKind, OptionSpec, TextIssue,
 };
 use crate::run::Run;
 use crate::setup::{Setup, Value};
@@ -44,6 +46,7 @@ static DYNAMIC: Dynamic = Dynamic {
         max_lines: MAX_INPUT_LINES,
         accepts: is_input_name,
     }),
+    inputs_of: Some(inputs_of),
 };
 
 /// The descriptor of the decoder.
@@ -91,13 +94,61 @@ fn formulas(setup: &Setup) -> String {
     }
 }
 
-/// The issues of the formulas `text` (`contracts/language.md`); none for another option.
-fn check_text(_setup: &Setup, option: &str, text: &str) -> Vec<TextIssue> {
-    if option == OPTION_FORMULAS {
-        parser::issues(text)
-    } else {
-        Vec::new()
+/// The inputs of `setup` that have channels, by name, with their lines: from line 0 up to the first line
+/// without a channel.
+#[must_use]
+pub fn input_widths(setup: &Setup) -> BTreeMap<String, u8> {
+    let mut lines: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    for role in setup.channels.keys() {
+        if let Some((name, line)) = DESCRIPTOR.free_line(role) {
+            lines.entry(name.to_owned()).or_default().push(line);
+        }
     }
+    lines
+        .into_iter()
+        .map(|(name, assigned)| {
+            let width = (0u8..).take_while(|line| assigned.contains(line)).count();
+            (name, u8::try_from(width).unwrap_or(u8::MAX))
+        })
+        .collect()
+}
+
+/// The program of the formulas of `setup`, with the widths of its inputs.
+///
+/// # Errors
+///
+/// The issues of the formulas.
+pub fn program(setup: &Setup) -> Result<compile::Program, Vec<TextIssue>> {
+    let widths = input_widths(setup);
+    compile::compile(&formulas(setup), &|name| widths.get(name).copied())
+}
+
+/// The issues of the formulas `text` (`contracts/language.md`) with the inputs of `setup`; none for another
+/// option.
+fn check_text(setup: &Setup, option: &str, text: &str) -> Vec<TextIssue> {
+    if option != OPTION_FORMULAS {
+        return Vec::new();
+    }
+    let widths = input_widths(setup);
+    compile::check(text, &|name| widths.get(name).copied())
+}
+
+/// The inputs the formulas of `setup` name, with the lines they need; none when the formulas have issues.
+fn inputs_of(setup: &Setup) -> Vec<NamedInput> {
+    program(setup).map_or_else(
+        |_| Vec::new(),
+        |program| {
+            program
+                .inputs
+                .into_iter()
+                .map(|input| NamedInput {
+                    name: input.name,
+                    lines: input.width,
+                    indexed: input.indexed,
+                })
+                .collect()
+        },
+    )
 }
 
 /// The channels an instance publishes: the outputs of its formulas, in order.
@@ -109,7 +160,13 @@ fn channels_of(setup: &Setup) -> Vec<String> {
 ///
 /// # Errors
 ///
-/// None yet: the pass does nothing until the formulas are compiled and run (T017, T018).
+/// `decoder.invalid_setup` when the formulas have issues (a validated setup has none).
 pub fn create(setup: &Setup) -> Result<Box<dyn Run>, Error> {
-    Ok(Box::new(run::Logic::new(setup)))
+    let program = program(setup).map_err(|issues| {
+        crate::error::invalid_setup(format!(
+            "options.{OPTION_FORMULAS}: {} issues",
+            issues.len()
+        ))
+    })?;
+    Ok(Box::new(run::Logic::new(program)))
 }

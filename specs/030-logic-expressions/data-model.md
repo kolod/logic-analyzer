@@ -14,6 +14,7 @@ The types this feature adds or changes, and their rules. The decisions behind th
 | `Dynamic::check_text` | `Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` | required when the decoder has a `Text` option whose value it must check |
 | `Dynamic::channels_of` | `Option<fn(&Setup) -> Vec<String>>` | when `Some`, `virtual_channels` is empty; each name valid, at most 32 |
 | `Dynamic::free_inputs` | `Option<FreeInputs>` | when `Some`, no `signals` and no `buses` |
+| `Dynamic::inputs_of` | `Option<fn(&Setup) -> Vec<NamedInput>>` | the free inputs the setup uses, in order of first use; `NamedInput { name, lines, indexed }` |
 
 A role of a free input is `{name}.{line}`: `accepts(name)`, `line` 0 to 31, the lines of one name from 0 with no gap.
 The name is in lower case, since a role is an identifier.

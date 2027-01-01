@@ -1064,6 +1064,7 @@ fn dynamic(
         check_text,
         channels_of,
         free_inputs,
+        inputs_of: None,
     })))
 }
 
