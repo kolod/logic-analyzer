@@ -81,7 +81,7 @@ finish(&mut self, end: End, reader: &SignalReader, sink: &mut Sink) -> Result<()
 | `buses` | the buses it reads (2.0), `Bus { prefix, label, min, max, names }`; see "Buses" |
 | `virtual_channels` | the channels it publishes (2.0), at most 32 `VirtualChannel { name }`; see "Publishing virtual channels" |
 | `presets`, `preset_option` | its presets and the option that selects one (2.1); see "Names and presets" |
-| `dynamic` | `None`, or what the decoder decides from its setup (2.2): `Dynamic { check_text, channels_of, free_inputs, inputs_of }`; see "Texts, channels and inputs from the setup" |
+| `dynamic` | `None`, or what the decoder decides from its setup (2.2): `Dynamic { check_text, channels_of, free_inputs, inputs_of, rename_input }`; see "Texts, channels and inputs from the setup" |
 
 `Descriptor::validate` checks all of this; registering an invalid descriptor is refused and logged.
 Since 2.0 it also checks that a virtual channel name is ASCII letters and digits, starts with a letter, is at most
@@ -141,11 +141,15 @@ each part is `None` when it does not need it.
   `max_bytes` bytes, and no character that the sanitising of names removes (control, bidirectional and invisible
   characters), except line feeds and tabs when `multiline`. A text that breaks this is refused with
   `decoder.invalid_setup`. `DECO` saves it from version 5, at most 16 000 bytes.
-- **`check_text(setup, option, text) -> Vec<TextIssue>`** finds the problems of a text: each
+- **`check_text(setup, option, text, when) -> Vec<TextIssue>`** finds the problems of a text: each
   `TextIssue { line, column, length, key, args }` has its place (line and column from 1, in characters, at least
   one character long) and a message key of the decoder with its arguments. A text with an issue is refused with
   `decoder.text_invalid` and the setup is unchanged, so **a setup a decoder runs with never holds a text with
-  issues**. A saved text the decoder refuses is kept in the raw record and counted as a skipped option.
+  issues**. A saved text the decoder refuses is kept in the raw record and counted as a skipped option. `when` is
+  `TextCheck::Applied` when the host applies the text (or rewrites it, renaming an input): every issue, those of the
+  channels included (an index beyond the lines an input has). It is `TextCheck::Kept` when the setup changes
+  otherwise (a channel, a session read back, setup validation): a text applied before stays, and what the channels
+  do not give yet is to be chosen, so the lines of one channel at a time can be picked.
 - **`channels_of(setup) -> Vec<String>`** gives the channels the instance publishes, in order, in place of
   `virtual_channels` (which is then empty): `Descriptor::published(setup)` is what the framework, the host and the
   readers use for both kinds. A reader keeps `ChannelRef::Virtual { instance, channel }` by index; when a new text
@@ -164,7 +168,12 @@ each part is `None` when it does not need it.
   it is used with an index or a slice. The host fills the new ones by the names of the channels with the rules of
   presets and names: one used as one bit takes the one channel of its name (`E`), one that is `indexed` takes the one
   run `{name}0`, `{name}1`, … or the one bus of that name with at least `lines` lines (`A0` to `A15`, or a bus `A`).
-  `Descriptor::inputs_of(setup)` is empty for a decoder without it.
+  `Descriptor::inputs_of(setup)` is empty for a decoder without it. A complete setup has a channel on every line
+  the inputs need.
+- **`rename_input(text, from, to) -> String`** gives the text with every use of the free input `from` written
+  `to` (names as the user writes them, case ignored; comments and constants untouched). The host renames the roles
+  of the input and rewrites each text with it in one command; the new name is refused with `decoder.input_in_use`
+  when another input or an output has it.
 
 ### Chunk
 
@@ -423,8 +432,9 @@ depend on how many annotations the store holds.
 ## Versioning
 
 `DECODER_API_VERSION` is `2.2`. 2.2 (spec 030) adds text options (`OptionKind::Text`, `Value::Text`), the checks
-of a text (`check_text`, `TextIssue`, `decoder.text_invalid`), the channels published by the setup
-(`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `inputs_of`, `SignalReader::free_line`) in the
+of a text (`check_text`, `TextCheck`, `TextIssue`, `decoder.text_invalid`), the channels published by the setup
+(`channels_of`, `Descriptor::published`) and free inputs (`free_inputs`, `inputs_of`, `rename_input`,
+`decoder.input_in_use`, `SignalReader::free_line`) in the
 descriptor field `dynamic`; a decoder of 2.1 declares `dynamic: None` and behaves as before. 2.1 (spec 029) adds the names a role recognises (`Signal::names`, `Bus::names`),
 presets (`Descriptor::presets`, `Descriptor::preset_option`) and up to 24 options; a decoder of 2.0 declares empty
 lists and `None` and behaves as before. 2.0 (spec 027) changes the meaning of two parts, so every built-in decoder was

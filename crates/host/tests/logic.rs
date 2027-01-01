@@ -170,10 +170,13 @@ fn the_named_inputs_are_filled_by_names() {
         .collect();
     assert_eq!(inputs, [("e".to_owned(), 1), ("a".to_owned(), 16)]);
 
-    // An input no channel is named for is listed with its lines empty.
+    // An input no channel is named for is listed with its lines empty; `A`, no longer named, after it.
     apply(&mut shell, logic, "Y <= E and B(2);\n");
-    let b = shell.free_inputs(logic).pop().unwrap();
-    assert_eq!((b.name.as_str(), b.lines), ("b", vec![None; 3]));
+    let inputs = shell.free_inputs(logic);
+    let names: Vec<&str> = inputs.iter().map(|i| i.name.as_str()).collect();
+    assert_eq!(names, ["e", "b", "a"]);
+    assert_eq!(inputs[1].lines, vec![None; 3]);
+    assert_eq!(inputs[2].lines.len(), 16);
 }
 
 #[test]
@@ -646,6 +649,8 @@ fn a_session_keeps_the_formulas_the_inputs_the_lanes_and_the_reader() {
     // E and X are filled by names; K has no channel of its name and is chosen by hand.
     apply(&mut shell, logic, "Y <= E and X;\nCS_LCD <= X or K;\n");
     set_channel(&mut shell, logic, "k.0", ChannelRef::Physical(3));
+    // W is added in the block and no formula names it: kept and saved once it has a channel.
+    set_channel(&mut shell, logic, "w.0", ChannelRef::Physical(2));
     done(
         &mut shell,
         Command::ShowVirtualChannel {
@@ -679,6 +684,7 @@ fn a_session_keeps_the_formulas_the_inputs_the_lanes_and_the_reader() {
         .clone();
     assert!(setup.is_filled("e.0") && setup.is_filled("x.0"));
     assert!(!setup.is_filled("k.0"), "chosen by hand");
+    assert_eq!(setup.channels.get("w.0"), Some(&ChannelRef::Physical(2)));
     let before_lanes = lanes(&shell, logic);
     let before_cycles = cycles(&shell, parallel);
     assert!(!before_cycles.is_empty());
@@ -711,4 +717,255 @@ fn a_session_keeps_the_formulas_the_inputs_the_lanes_and_the_reader() {
     assert_eq!(lanes(&shell, logic), before_lanes);
     assert_eq!(cs_of(&shell, parallel), Some(virt(logic, 1)));
     assert_eq!(cycles(&shell, parallel), before_cycles, "the same cycles");
+}
+
+fn setup_of(shell: &Shell, id: u32) -> la_decoders::setup::Setup {
+    shell.state().decoders.instance(id).unwrap().setup.clone()
+}
+
+fn refusal_code(shell: &Shell) -> Option<&'static str> {
+    shell.state().decoders.refusal.as_ref().map(|r| r.code)
+}
+
+#[test]
+fn a_channel_chosen_by_hand_stays_when_the_formulas_are_applied_again() {
+    let dir = TempDir::new("logic-inputs-hand");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E;\n");
+    assert!(setup_of(&shell, logic).is_filled("e.0"));
+    set_channel(&mut shell, logic, "e.0", ChannelRef::Physical(5));
+    apply(&mut shell, logic, "Y <= E and X;\n");
+    let setup = setup_of(&shell, logic);
+    assert_eq!(setup.channels.get("e.0"), Some(&ChannelRef::Physical(5)));
+    assert!(!setup.is_filled("e.0"), "chosen by hand");
+    assert!(setup.is_filled("x.0"));
+}
+
+#[test]
+fn an_input_with_no_channel_of_its_name_makes_the_instance_incomplete() {
+    let dir = TempDir::new("logic-inputs-none");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E and Q;\n");
+    assert!(shell.state().decoders.refusal.is_none());
+    let view = shell.state().decoders.instance(logic).unwrap();
+    assert!(!view.setup.channels.contains_key("q.0"));
+    assert!(!view.ready, "Q is to be chosen");
+    set_channel(&mut shell, logic, "q.0", ChannelRef::Physical(4));
+    assert!(shell.state().decoders.instance(logic).unwrap().ready);
+}
+
+#[test]
+fn an_input_no_formula_names_keeps_its_channels() {
+    let dir = TempDir::new("logic-inputs-kept");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E and X;\n");
+    apply(&mut shell, logic, "Y <= E;\n");
+    assert_eq!(
+        setup_of(&shell, logic).channels.get("x.0"),
+        Some(&ChannelRef::Physical(17))
+    );
+    // One added in the block and given a channel, with no formula naming it, is kept too.
+    set_channel(&mut shell, logic, "k.0", ChannelRef::Physical(3));
+    apply(&mut shell, logic, "Y <= not E;\n");
+    assert_eq!(
+        setup_of(&shell, logic).channels.get("k.0"),
+        Some(&ChannelRef::Physical(3))
+    );
+    assert!(shell.state().decoders.instance(logic).unwrap().ready);
+}
+
+#[test]
+fn renaming_an_input_renames_its_roles_and_the_formulas_in_one_change() {
+    let dir = TempDir::new("logic-inputs-rename");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(
+        &mut shell,
+        logic,
+        "Y <= E and X; -- E is the strobe\nZ <= not e;\n",
+    );
+    done(
+        &mut shell,
+        Command::RenameDecoderInput {
+            id: logic,
+            from: "E".into(),
+            to: "EN".into(),
+        },
+    );
+    assert!(shell.state().decoders.refusal.is_none());
+    let setup = setup_of(&shell, logic);
+    assert_eq!(setup.channels.get("en.0"), Some(&ChannelRef::Physical(16)));
+    assert!(!setup.channels.contains_key("e.0"));
+    assert!(setup.is_filled("en.0"), "the mark moves with the role");
+    assert_eq!(
+        setup.options.get("formulas"),
+        Some(&Value::Text(
+            "Y <= EN and X; -- E is the strobe\nZ <= not EN;\n".into()
+        ))
+    );
+
+    // Refused for a name another input or an output has, and for a name the language refuses.
+    for (to, code) in [
+        ("x", error::INPUT_IN_USE),
+        ("Z", error::INPUT_IN_USE),
+        ("signal", error::TEXT_INVALID),
+    ] {
+        done(
+            &mut shell,
+            Command::RenameDecoderInput {
+                id: logic,
+                from: "en".into(),
+                to: to.into(),
+            },
+        );
+        assert_eq!(refusal_code(&shell), Some(code), "{to}");
+        assert_eq!(setup_of(&shell, logic), setup, "{to}: nothing changes");
+    }
+    let issues = &shell.state().decoders.refusal.as_ref().unwrap().issues;
+    assert!(!issues.is_empty(), "the issues of the renamed text");
+}
+
+#[test]
+fn an_input_a_formula_names_cannot_be_removed() {
+    let dir = TempDir::new("logic-inputs-remove");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E and X;\n");
+    done(
+        &mut shell,
+        Command::RemoveDecoderInput {
+            id: logic,
+            name: "X".into(),
+        },
+    );
+    assert_eq!(refusal_code(&shell), Some(error::INPUT_IN_USE));
+    assert!(setup_of(&shell, logic).channels.contains_key("x.0"));
+    apply(&mut shell, logic, "Y <= E;\n");
+    done(
+        &mut shell,
+        Command::RemoveDecoderInput {
+            id: logic,
+            name: "X".into(),
+        },
+    );
+    assert!(shell.state().decoders.refusal.is_none());
+    let setup = setup_of(&shell, logic);
+    assert!(!setup.channels.contains_key("x.0"));
+    assert!(!setup.filled.contains("x.0"));
+}
+
+#[test]
+fn an_index_beyond_the_channels_of_an_input_is_an_issue() {
+    let dir = TempDir::new("logic-inputs-index");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= X;\n");
+    apply(&mut shell, logic, "Y <= X(1);\n");
+    let refusal = shell.state().decoders.refusal.clone().unwrap();
+    assert_eq!(refusal.code, error::TEXT_INVALID);
+    assert_eq!(
+        refusal
+            .issues
+            .iter()
+            .map(|i| (i.line, i.column))
+            .collect::<Vec<_>>(),
+        [(1, 6)]
+    );
+}
+
+#[test]
+fn the_fill_buttons_and_a_bus_fill_a_free_input() {
+    let dir = TempDir::new("logic-inputs-bus");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= B(3);\n");
+    assert!(!setup_of(&shell, logic).channels.contains_key("b.0"));
+    set_channel(&mut shell, logic, "b.0", ChannelRef::Physical(4));
+    assert!(
+        shell.state().decoders.refusal.is_none(),
+        "{:?}",
+        shell.state().decoders.refusal
+    );
+    done(
+        &mut shell,
+        Command::FillBus {
+            id: logic,
+            prefix: "b.".into(),
+            by: la_host::FillBy::Names,
+        },
+    );
+    assert!(
+        shell.state().decoders.refusal.is_none(),
+        "{:?}",
+        shell.state().decoders.refusal
+    );
+    let setup = setup_of(&shell, logic);
+    for line in 0..4_u8 {
+        assert_eq!(
+            setup.channels.get(&format!("b.{line}")),
+            Some(&ChannelRef::Physical(4 + line)),
+            "A4, A5, … follow A4 by name"
+        );
+    }
+    done(
+        &mut shell,
+        Command::MakeBus {
+            from: BusFrom::Run(ChannelRef::Physical(0)),
+        },
+    );
+    let bus = shell.state().presentation.buses[0].id;
+    // The picker of the first line offers the bus, and a line of a free input has its choices.
+    assert_eq!(
+        shell
+            .bus_choices(logic, "b.0")
+            .iter()
+            .map(|c| c.bus)
+            .collect::<Vec<_>>(),
+        [bus]
+    );
+    assert!(shell.bus_choices(logic, "b.1").is_empty());
+    assert!(!shell.channel_choices(logic, "b.5").is_empty());
+    done(
+        &mut shell,
+        Command::AssignBus {
+            id: logic,
+            prefix: "b.".into(),
+            bus,
+        },
+    );
+    assert!(shell.state().decoders.refusal.is_none());
+    let setup = setup_of(&shell, logic);
+    for line in 0..16_u8 {
+        assert_eq!(
+            setup.channels.get(&format!("b.{line}")),
+            Some(&ChannelRef::Physical(line))
+        );
+    }
+}
+
+#[test]
+fn a_new_input_needs_a_free_name_the_formulas_can_use() {
+    use la_host::free_inputs::InputNameRefused::{Invalid, Taken};
+    let dir = TempDir::new("logic-inputs-new");
+    let mut shell = named_shell(&dir);
+    let logic = add(&mut shell, "logic");
+    apply(&mut shell, logic, "Y <= E;\n");
+    assert_eq!(
+        shell.new_input_name(logic, " Strobe_2 "),
+        Ok("strobe_2".into())
+    );
+    for (name, refused) in [
+        ("e", Taken),
+        ("Y", Taken),
+        ("and", Invalid),
+        ("signal", Invalid),
+        ("2a", Invalid),
+        ("a__b", Invalid),
+        ("", Invalid),
+    ] {
+        assert_eq!(shell.new_input_name(logic, name), Err(refused), "{name}");
+    }
 }

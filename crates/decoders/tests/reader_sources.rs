@@ -285,6 +285,7 @@ static FREE_DYNAMIC: Dynamic = Dynamic {
         accepts: any_lowercase,
     }),
     inputs_of: None,
+    rename_input: None,
 };
 
 static FREE: Descriptor = Descriptor {

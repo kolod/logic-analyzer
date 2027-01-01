@@ -669,7 +669,7 @@ fn parse(id: u32, fields: Fields, context: &Context<'_>) -> Result<Option<Parsed
             // A text the decoder refuses stays in the raw record, as an option it does not know.
             Some(true)
                 if matches!(&value, Value::Text(text)
-                    if !descriptor.check_text(&setup, &option, text).is_empty()) =>
+                    if !descriptor.check_text(&setup, &option, text, crate::descriptor::TextCheck::Kept).is_empty()) =>
             {
                 skipped = usize::saturating_add(skipped, 1);
             }

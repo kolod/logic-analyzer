@@ -8,7 +8,7 @@
     clippy::panic
 )]
 
-use la_decoders::decoders::logic::compile::{Program, Tri, check, compile};
+use la_decoders::decoders::logic::compile::{Program, Tri, check, compile, compile_kept};
 use la_decoders::decoders::logic::parser::outputs;
 use la_decoders::descriptor::TextIssue;
 
@@ -239,6 +239,29 @@ fn the_inputs_have_the_widths_the_formulas_use_or_their_channels() {
     // An input with channels has their width; a bare name of a wider input is a vector.
     let with = compile("y <= a = x\"F\";", &|n| (n == "a").then_some(4)).unwrap();
     assert_eq!(with.inputs[0].width, 4);
+}
+
+#[test]
+fn an_input_with_fewer_lines_than_used_is_an_issue_applied_and_grows_kept() {
+    let one = |n: &str| (n == "b").then_some(1);
+    let refused = compile("y <= b(3) and b;", &one).unwrap_err();
+    assert_eq!(
+        refused.iter().map(|i| i.key).collect::<Vec<_>>(),
+        ["logic-error-index"]
+    );
+    // Kept: the lines without a channel are to be chosen.
+    let kept = compile_kept("y <= b(3);", &one).unwrap();
+    assert_eq!(kept.inputs[0].width, 4);
+    // More lines than used stay as the channels give them; a type issue stays one.
+    let four = |n: &str| (n == "b").then_some(4);
+    assert_eq!(
+        compile_kept("y <= b(1);", &four).unwrap().inputs[0].width,
+        4
+    );
+    assert!(
+        compile_kept("y <= b;", &four).is_err(),
+        "a vector is not a bit"
+    );
 }
 
 /// `a` has 4 lines (it has channels); every other name takes its width from the formulas.

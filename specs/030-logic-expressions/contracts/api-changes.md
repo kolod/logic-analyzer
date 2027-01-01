@@ -4,16 +4,18 @@
 
 Additive: a decoder of 2.1 gets `dynamic: None`, and its behaviour is unchanged. The four hooks below live in one
 descriptor field, `Descriptor::dynamic: Option<&'static Dynamic>`,
-`Dynamic { check_text, channels_of, free_inputs, inputs_of }` (each part `Option`), so that every existing
+`Dynamic { check_text, channels_of, free_inputs, inputs_of, rename_input }` (each part `Option`), so that every existing
 descriptor gains one line; `Descriptor::check_text`, `published`, `free_inputs` and `inputs_of` are the methods that
 read it.
 
 - `OptionKind::Text { max_bytes: u32, multiline: bool }` and `Value::Text(String)`. A text value is sanitised like a
   name (no control characters except LF and TAB when `multiline`) and at most `max_bytes` bytes. The default is
   empty.
-- `Dynamic::check_text: Option<fn(&Setup, &str, &str) -> Vec<TextIssue>>` (setup, option id, text):
-  `TextIssue { line: u32, column: u32, length: u32, key: &'static str, args: Vec<(&'static str, String)> }`. Called by
-  the host and by setup validation; a setup whose text has issues is not valid.
+- `Dynamic::check_text: Option<fn(&Setup, &str, &str, TextCheck) -> Vec<TextIssue>>` (setup, option id, text,
+  when): `TextIssue { line: u32, column: u32, length: u32, key: &'static str, args: Vec<(&'static str, String)> }`.
+  Called by the host with `TextCheck::Applied` when a text is applied or rewritten (every issue, an index beyond the
+  channels of an input included), and by setup validation with `TextCheck::Kept` (the lines the channels do not give
+  yet are to be chosen); a setup whose text has issues is not valid.
 - `Dynamic::channels_of: Option<fn(&Setup) -> Vec<String>>`: the channels the instance publishes, in order, each
   a valid virtual channel name, at most `MAX_VIRTUAL_CHANNELS`. When set, `virtual_channels` must be empty, and every
   use of the published channels (validation of `ChannelRef::Virtual`, `Sink::set_virtual_channels`, the host's
@@ -27,6 +29,9 @@ read it.
   use, `NamedInput { name, lines, indexed }` (the name as the roles write it, the lines it needs, whether it is used
   with an index or a slice). The host fills the new ones by names with it (research R8); `Descriptor::inputs_of`
   reads it.
+- `Dynamic::rename_input: Option<fn(&str, &str, &str) -> String>` (text, from, to): the text with every use of the
+  input `from` written `to`, by the token places of the lexer; `Descriptor::rename_input` reads it, `None` for a
+  decoder without it.
 - The registry checks: `channels_of` with an empty `virtual_channels`; `free_inputs` with no `signals` and no `buses`.
 
 ## Host API 5.3 (`docs/host-api.md`)

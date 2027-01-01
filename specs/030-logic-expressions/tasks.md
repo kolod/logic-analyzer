@@ -211,16 +211,16 @@ it with one notice; the hidden lane of another stays hidden.
 **Independent Test**: quickstart scenario 1 with `E` chosen by hand and kept after applying again; an input renamed
 in the block and in the formulas at once.
 
-- [ ] T033 [P] [US4] Write the input tests of `crates/host/tests/logic.rs`: a channel chosen by hand keeps its choice
+- [X] T033 [P] [US4] Write the input tests of `crates/host/tests/logic.rs`: a channel chosen by hand keeps its choice
   when the formulas are applied again; an input with no matching channel is added with none and the instance is
   incomplete; an input no formula names keeps its channels; `RenameDecoderInput` renames the roles and the names in
   the formulas in one change, and is refused for a name in use; `RemoveDecoderInput` is refused with
   `decoder.input_in_use` while a formula names the input; `logic-error-index` for an index beyond an input that has
   channels; `FillBus` and `AssignBus` on a free input; an input added in the block with no channel and named by no
   formula is not kept in the setup (it has no role), and once a channel is chosen for it, it is kept and saved.
-- [ ] T034 [US4] Implement `RenameDecoderInput` and `RemoveDecoderInput` in `crates/host/src/free_inputs.rs` (the
+- [X] T034 [US4] Implement `RenameDecoderInput` and `RemoveDecoderInput` in `crates/host/src/free_inputs.rs` (the
   renaming by the token places of the parser), the width of an input from its channels in `check_text`. T033 passes.
-- [ ] T035 [US4] In `crates/app/src/formula_editor.rs`: an **Add input** field (a name, checked as a VHDL name),
+- [X] T035 [US4] In `crates/app/src/formula_editor.rs`: an **Add input** field (a name, checked as a VHDL name),
   each input with its pickers (one per line, the fill buttons
   of 027, a bus of 028), a rename field and a bin; the "to be chosen" note; `iced_test`; the keys in six languages.
 

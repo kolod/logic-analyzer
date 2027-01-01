@@ -16,7 +16,7 @@ use la_core::Error;
 
 use crate::descriptor::{
     BlockOutline, Descriptor, Dynamic, FreeInputs, Input, MAX_CHANNELS_READ, MAX_VIRTUAL_NAME_LEN,
-    NamedInput, OptionKind, OptionSpec, TextIssue,
+    NamedInput, OptionKind, OptionSpec, TextCheck, TextIssue,
 };
 use crate::run::Run;
 use crate::setup::{Setup, Value};
@@ -47,6 +47,7 @@ static DYNAMIC: Dynamic = Dynamic {
         accepts: is_input_name,
     }),
     inputs_of: Some(inputs_of),
+    rename_input: Some(lexer::rename),
 };
 
 /// The descriptor of the decoder.
@@ -74,7 +75,8 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
 const _: () = assert!(MAX_INPUT_LINES as usize <= MAX_CHANNELS_READ);
 
 /// Whether `name` is the name of an input as its roles write it: a name of `contracts/language.md` in lower
-/// case (a letter, then letters, digits and `_`, no `__`, no `_` at the end, at most 16 bytes).
+/// case (a letter, then letters, digits and `_`, no `__`, no `_` at the end, at most 16 bytes), and not a reserved
+/// word.
 #[must_use]
 pub fn is_input_name(name: &str) -> bool {
     name.len() <= MAX_VIRTUAL_NAME_LEN
@@ -84,6 +86,7 @@ pub fn is_input_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
         && !name.contains("__")
         && !name.ends_with('_')
+        && !lexer::is_reserved(name)
 }
 
 /// The text of the formulas of `setup`; empty when the option is not set.
@@ -120,17 +123,23 @@ pub fn input_widths(setup: &Setup) -> BTreeMap<String, u8> {
 /// The issues of the formulas.
 pub fn program(setup: &Setup) -> Result<compile::Program, Vec<TextIssue>> {
     let widths = input_widths(setup);
-    compile::compile(&formulas(setup), &|name| widths.get(name).copied())
+    compile::compile_kept(&formulas(setup), &|name| widths.get(name).copied())
 }
 
 /// The issues of the formulas `text` (`contracts/language.md`) with the inputs of `setup`; none for another
 /// option.
-fn check_text(setup: &Setup, option: &str, text: &str) -> Vec<TextIssue> {
+fn check_text(setup: &Setup, option: &str, text: &str, when: TextCheck) -> Vec<TextIssue> {
     if option != OPTION_FORMULAS {
         return Vec::new();
     }
     let widths = input_widths(setup);
-    compile::check(text, &|name| widths.get(name).copied())
+    let width_of = |name: &str| widths.get(name).copied();
+    match when {
+        TextCheck::Applied => compile::check(text, &width_of),
+        TextCheck::Kept => compile::compile_kept(text, &width_of)
+            .err()
+            .unwrap_or_default(),
+    }
 }
 
 /// The inputs the formulas of `setup` name, with the lines they need; none when the formulas have issues.

@@ -197,8 +197,19 @@ pub struct FreeInputs {
     pub accepts: fn(&str) -> bool,
 }
 
-/// Checks the text of an option (setup, option id, text) and gives its issues (decoder API 2.2).
-pub type CheckText = fn(&crate::setup::Setup, &str, &str) -> Vec<TextIssue>;
+/// Checks the text of an option (setup, option id, text, when) and gives its issues (decoder API 2.2).
+pub type CheckText = fn(&crate::setup::Setup, &str, &str, TextCheck) -> Vec<TextIssue>;
+
+/// When a text is checked (decoder API 2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCheck {
+    /// The text is applied, or rewritten by renaming an input: every issue, those of the channels included
+    /// (an index beyond the lines an input has).
+    Applied,
+    /// The setup changes otherwise (a channel, a session read back): a text applied before stays, and what the
+    /// channels do not give yet is to be chosen, so only the issues of the text itself.
+    Kept,
+}
 
 /// What a decoder decides from its setup (decoder API 2.2): the checks of its texts, the channels it
 /// publishes, its free inputs. Each is `None` for a decoder that does not need it.
@@ -212,7 +223,12 @@ pub struct Dynamic {
     pub free_inputs: Option<FreeInputs>,
     /// The free inputs the texts of the setup name, with the lines they need, for the host to fill by names.
     pub inputs_of: Option<fn(&crate::setup::Setup) -> Vec<NamedInput>>,
+    /// A text with every use of the free input `from` written `to` (text, from, to), for renaming an input.
+    pub rename_input: Option<RenameInput>,
 }
+
+/// The type of [`Dynamic::rename_input`]: the text, the old name and the new one, to the new text.
+pub type RenameInput = fn(&str, &str, &str) -> String;
 
 /// A free input a text names (decoder API 2.2), as [`Dynamic::inputs_of`] gives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -522,23 +538,33 @@ impl Descriptor {
             .map_or_else(Vec::new, |inputs_of| inputs_of(setup))
     }
 
+    /// `text` with the free input `from` renamed `to` (decoder API 2.2), or `None` for a decoder that cannot.
+    #[must_use]
+    pub fn rename_input(&self, text: &str, from: &str, to: &str) -> Option<String> {
+        self.dynamic
+            .and_then(|d| d.rename_input)
+            .map(|rename| rename(text, from, to))
+    }
+
     /// The free inputs of the decoder (decoder API 2.2), if it has them.
     #[must_use]
     pub fn free_inputs(&self) -> Option<FreeInputs> {
         self.dynamic.and_then(|d| d.free_inputs)
     }
 
-    /// The issues of the text `text` of option `option` for `setup`; none when the decoder does not check it.
+    /// The issues of the text `text` of option `option` for `setup`, checked `when`; none when the decoder
+    /// does not check it.
     #[must_use]
     pub fn check_text(
         &self,
         setup: &crate::setup::Setup,
         option: &str,
         text: &str,
+        when: TextCheck,
     ) -> Vec<TextIssue> {
         self.dynamic
             .and_then(|d| d.check_text)
-            .map_or_else(Vec::new, |check| check(setup, option, text))
+            .map_or_else(Vec::new, |check| check(setup, option, text, when))
     }
 
     fn validate_names(&self) -> Result<(), String> {

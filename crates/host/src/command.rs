@@ -538,6 +538,25 @@ pub enum Command {
         /// The value.
         value: Value,
     },
+    /// Renames a free input of an instance (decoder API 2.2, `specs/030-logic-expressions`): its roles
+    /// `{from}.{n}` become `{to}.{n}` and its texts name it `to`, in one change. Refused like a text with issues,
+    /// or with `decoder.input_in_use` for a name another input or an output has.
+    RenameDecoderInput {
+        /// The instance.
+        id: u32,
+        /// The name of the input.
+        from: String,
+        /// Its new name.
+        to: String,
+    },
+    /// Removes a free input of an instance: its roles are cleared. Refused with `decoder.input_in_use` while a
+    /// text names it.
+    RemoveDecoderInput {
+        /// The instance.
+        id: u32,
+        /// The name of the input.
+        name: String,
+    },
     /// Renames an instance (sanitized, at most 64 characters).
     RenameDecoder {
         /// The instance.
@@ -770,6 +789,8 @@ impl Command {
                 | Command::SetDecoderChannel { .. }
                 | Command::FillBus { .. }
                 | Command::SetDecoderOption { .. }
+                | Command::RenameDecoderInput { .. }
+                | Command::RemoveDecoderInput { .. }
                 | Command::RenameDecoder { .. }
                 | Command::ShowDecoderLane { .. }
                 | Command::ShowVirtualChannel { .. }
@@ -864,6 +885,8 @@ impl Command {
             Command::SetDecoderChannel { .. } => "set_decoder_channel",
             Command::FillBus { .. } => "fill_bus",
             Command::SetDecoderOption { .. } => "set_decoder_option",
+            Command::RenameDecoderInput { .. } => "rename_decoder_input",
+            Command::RemoveDecoderInput { .. } => "remove_decoder_input",
             Command::RenameDecoder { .. } => "rename_decoder",
             Command::ShowDecoderLane { .. } => "show_decoder_lane",
             Command::ShowVirtualChannel { .. } => "show_virtual_channel",

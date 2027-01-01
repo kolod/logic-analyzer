@@ -276,6 +276,10 @@ impl Shell {
                 return format!("{} {line}", text(bus.label));
             }
         }
+        // A line of a free input as a formula reads it: `a(3)`.
+        if let Some((name, line)) = descriptor.free_line(role) {
+            return format!("{name}({line})");
+        }
         role.to_owned()
     }
 }
@@ -297,7 +301,7 @@ impl Shell {
             .decoders
             .registry
             .get(&view.setup.decoder)
-            .and_then(|d| d.bus(prefix))
+            .and_then(|d| crate::free_inputs::LineBus::of(d, prefix))
             .ok_or_else(ignored)?;
         let first_role = bus.line_role(0);
         let Some(first) = view.setup.channels.get(&first_role).copied() else {
@@ -364,7 +368,7 @@ fn next_name(name: &str) -> Option<String> {
 }
 
 /// Whether `role` of `descriptor` must be assigned; `None` when the decoder has no such role. A bus
-/// line may be left unassigned (the host keeps a bus without gaps).
+/// line, or a line of a free input, may be left unassigned (the host keeps a bus without gaps).
 pub(crate) fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool> {
     if let Some(signal) = descriptor.signals.iter().find(|s| s.role == role) {
         return Some(signal.required);
@@ -374,6 +378,8 @@ pub(crate) fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool>
         .iter()
         .find(|bus| bus_line(bus.prefix, role).is_some_and(|line| line < bus.max))
         .map(|_| false)
+        // A line of a free input may be cleared too; one the texts need is to be chosen (decoder API 2.2).
+        .or_else(|| descriptor.free_line(role).map(|_| false))
 }
 
 /// The line number of `role` in the bus `prefix` (`d3` → 3).

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use la_decoders::descriptor::{Descriptor, Dynamic, OptionKind, OptionSpec, TextIssue};
+use la_decoders::descriptor::{Descriptor, Dynamic, OptionKind, OptionSpec, TextCheck, TextIssue};
 use la_decoders::persist::Rejection;
 use la_decoders::persist::deco::{Context, Decoded, assemble, decode, encode_instance};
 use la_decoders::registry::Registry;
@@ -37,7 +37,7 @@ static OPTIONS: [OptionSpec; 2] = [
 ];
 
 /// Refuses every text that holds `bad`.
-fn check(_: &Setup, _: &str, text: &str) -> Vec<TextIssue> {
+fn check(_: &Setup, _: &str, text: &str, _: TextCheck) -> Vec<TextIssue> {
     if text.contains("bad") {
         vec![TextIssue {
             line: 1,
@@ -56,6 +56,7 @@ static DYNAMIC: Dynamic = Dynamic {
     channels_of: None,
     free_inputs: None,
     inputs_of: None,
+    rename_input: None,
 };
 
 static TEXT: Descriptor = Descriptor {

@@ -544,3 +544,37 @@ fn bits_of(body: &str, base: u8) -> Option<Vec<bool>> {
     }
     (!bits.is_empty() && bits.len() <= MAX_BITS).then_some(bits)
 }
+
+/// `text` with every name `from` (the case ignored) written `to`, at the places the lexer finds them: the names in
+/// comments and in bit strings stay as they are.
+#[must_use]
+pub fn rename(text: &str, from: &str, to: &str) -> String {
+    let (tokens, _) = lex(text);
+    let mut places = tokens
+        .iter()
+        .filter(|t| matches!(&t.token, Token::Name(name) if name.eq_ignore_ascii_case(from)))
+        .map(|t| t.place)
+        .peekable();
+    let mut renamed = String::with_capacity(text.len());
+    let (mut line, mut column) = (1_u32, 1_u32);
+    let mut chars = text.chars();
+    while let Some(c) = chars.next() {
+        if let Some(place) = places.next_if(|p| p.line == line && p.column == column) {
+            // A name is on one line: its other characters are skipped.
+            renamed.push_str(to);
+            for _ in 1..place.length {
+                let _ = chars.next();
+            }
+            column = column.saturating_add(place.length);
+            continue;
+        }
+        renamed.push(c);
+        if c == '\n' {
+            line = line.saturating_add(1);
+            column = 1;
+        } else {
+            column = column.saturating_add(1);
+        }
+    }
+    renamed
+}

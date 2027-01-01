@@ -582,6 +582,13 @@ decoder-logic-option-formulas = Формули
 logic-apply = Застосувати
 logic-inputs = Входи
 logic-not-applied = Зміни не застосовано
+logic-input-name = Ім'я нового входу
+logic-input-add = Додати вхід
+logic-input-name-invalid = Формули не можуть використати це ім'я: латинська літера, далі літери, цифри й одинарні підкреслення, щонайбільше 16 символів, і не зарезервоване слово.
+logic-input-name-taken = Це ім'я вже має інший вхід або вихід.
+logic-input-rename = Перейменувати на…
+logic-input-remove = Видалити вхід
+logic-input-to-choose = Треба вибрати: нічого не обчислюється, доки кожна лінія не має каналу.
 logic-error-syntax = Очікувалося { $expected ->
     [value] значення
     [name] ім'я

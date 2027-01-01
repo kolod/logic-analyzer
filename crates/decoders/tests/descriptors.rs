@@ -1032,7 +1032,7 @@ fn every_built_in_decoder_and_fixture_follows_the_rules_of_2_2() {
 // Decoder API 2.2 (`specs/030-logic-expressions/data-model.md`): text options, channels decided by the
 // setup, text checks and free inputs.
 
-fn no_issues(_: &Setup, _: &str, _: &str) -> Vec<TextIssue> {
+fn no_issues(_: &Setup, _: &str, _: &str, _: la_decoders::descriptor::TextCheck) -> Vec<TextIssue> {
     Vec::new()
 }
 
@@ -1065,6 +1065,7 @@ fn dynamic(
         channels_of,
         free_inputs,
         inputs_of: None,
+        rename_input: None,
     })))
 }
 

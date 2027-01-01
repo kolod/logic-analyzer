@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use la_core::Error;
 
 use crate::ChannelRef;
-use crate::descriptor::{Descriptor, Input, OptionKind, split_free_line, split_line};
+use crate::descriptor::{Descriptor, Input, OptionKind, TextCheck, split_free_line, split_line};
 use crate::error;
 use crate::registry::Registry;
 use crate::text::{is_clean_text, sanitize};
@@ -288,6 +288,19 @@ impl Setup {
                 ));
             }
         }
+        // Every free input the texts name has a channel on each line they need (decoder API 2.2).
+        if complete {
+            for input in descriptor.inputs_of(self) {
+                if let Some(line) = (0..input.lines)
+                    .find(|l| !self.channels.contains_key(&format!("{}.{l}", input.name)))
+                {
+                    return Err(refused(
+                        &format!("channels.{}.{line}", input.name),
+                        "a channel is required",
+                    ));
+                }
+            }
+        }
         if complete
             && !descriptor.needs_one_of.is_empty()
             && !descriptor
@@ -394,7 +407,7 @@ impl Setup {
                 if !is_clean_text(text, multiline) {
                     return Err(refused(&setting, "the text holds a control character"));
                 }
-                let issues = descriptor.check_text(self, id, text);
+                let issues = descriptor.check_text(self, id, text, TextCheck::Kept);
                 if !issues.is_empty() {
                     return Err(error::text_invalid(format!(
                         "{setting}: {} issues",
@@ -572,7 +585,7 @@ mod tests {
     ];
 
     /// Refuses every text that holds `bad`.
-    fn check(_: &Setup, _: &str, text: &str) -> Vec<TextIssue> {
+    fn check(_: &Setup, _: &str, text: &str, _: TextCheck) -> Vec<TextIssue> {
         if text.contains("bad") {
             vec![TextIssue {
                 line: 1,
@@ -606,6 +619,7 @@ mod tests {
             accepts: lowercase,
         }),
         inputs_of: None,
+        rename_input: None,
     };
 
     static FREE: Descriptor = Descriptor {

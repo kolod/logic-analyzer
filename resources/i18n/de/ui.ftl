@@ -581,6 +581,13 @@ decoder-logic-option-formulas = Formeln
 logic-apply = Anwenden
 logic-inputs = Eingänge
 logic-not-applied = Änderungen nicht übernommen
+logic-input-name = Name des neuen Eingangs
+logic-input-add = Eingang hinzufügen
+logic-input-name-invalid = Kein Name, den die Formeln verwenden können: ein lateinischer Buchstabe, dann Buchstaben, Ziffern und einzelne Unterstriche, höchstens 16 Zeichen, und kein reserviertes Wort.
+logic-input-name-taken = Ein anderer Eingang oder ein Ausgang hat diesen Namen.
+logic-input-rename = Umbenennen in…
+logic-input-remove = Eingang entfernen
+logic-input-to-choose = Noch zu wählen: Nichts wird berechnet, bis jede Leitung einen Kanal hat.
 logic-error-syntax = Erwartet { $expected ->
     [value] ein Wert
     [name] ein Name

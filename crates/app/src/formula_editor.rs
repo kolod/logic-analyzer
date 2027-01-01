@@ -13,7 +13,7 @@ use iced::keyboard;
 use iced::touch;
 use iced::widget::text_editor::{self, Binding, Content, KeyPress};
 use iced::widget::{button, column, row, text};
-use iced::{Element, Event, Fill, Font, Length, Rectangle, Renderer, Size, Theme};
+use iced::{Element, Event, Font, Length, Rectangle, Renderer, Size, Theme};
 
 use crate::app::Message;
 
@@ -97,14 +97,6 @@ impl Drafts {
     }
 }
 
-/// One free input as the block lists it: its name and the channels of its lines.
-pub struct InputRow {
-    /// The name, as the text writes it in upper case (`A`).
-    pub name: String,
-    /// The names of the channels of its lines, `—` for a line without one.
-    pub channels: String,
-}
-
 /// The texts of the editor, in the current language.
 pub struct Labels {
     /// The label of the option.
@@ -113,12 +105,10 @@ pub struct Labels {
     pub apply: String,
     /// The mark of a draft that differs from the setup.
     pub not_applied: String,
-    /// The title of the list of inputs.
-    pub inputs: String,
 }
 
 /// The editor of option `option` of instance `id`, with Apply, the mark of changes not applied, the issues of the
-/// last refused text (`line:column  message`) and the inputs, or `None` when it has no draft yet. Leaving the
+/// last refused text (`line:column  message`) and the block of the inputs, or `None` when it has no draft yet. Leaving the
 /// field (a mouse press outside it, or Escape) applies the draft.
 #[must_use]
 pub fn view<'a>(
@@ -127,7 +117,7 @@ pub fn view<'a>(
     option: &str,
     labels: Labels,
     issues: Vec<String>,
-    inputs: Vec<InputRow>,
+    inputs: Element<'a, Message>,
 ) -> Option<Element<'a, Message>> {
     let content = drafts.content(id, option)?;
     let edited = option.to_owned();
@@ -175,19 +165,7 @@ pub fn view<'a>(
         }
         block = block.push(list);
     }
-    if !inputs.is_empty() {
-        let mut list = column![text(labels.inputs).size(12)].spacing(2);
-        for input in inputs {
-            list = list.push(
-                row![
-                    text(input.name).size(12).font(Font::MONOSPACE).width(60),
-                    text(input.channels).size(12).width(Fill),
-                ]
-                .spacing(4),
-            );
-        }
-        block = block.push(list);
-    }
+    block = block.push(inputs);
     Some(block.into())
 }
 

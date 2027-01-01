@@ -148,3 +148,4 @@ error-bus-line_in_bus = Ce canal est une ligne d’un bus, sa piste reste donc a
 error-bus-pick_value_lane = Un bus affiché comme valeur ne peut remplir que la première ligne d’un bus d’un décodeur. Choisissez un seul canal pour cette ligne, ou affichez le bus en lignes. Rien n’a été modifié.
 error-decoder-pick_not_a_channel = Cette piste montre les résultats d'un décodeur, pas un canal, donc rien n'a été attribué. Cliquez sur la piste d'un canal, ou appuyez sur Échap pour arrêter de choisir.
 error-decoder-text_invalid = Le texte contient des erreurs, donc rien n'a été modifié. Vérifiez les endroits signalés, corrigez-les, puis appliquez de nouveau le texte.
+error-decoder-input_in_use = L'entrée est utilisée, donc rien n'a été modifié. Retirez-la d'abord des formules, ou choisissez un nom qu'aucune autre entrée ou sortie ne porte.

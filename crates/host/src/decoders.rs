@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use la_decoders::ChannelRef;
-use la_decoders::descriptor::{Descriptor, Input, OptionKind};
+use la_decoders::descriptor::{Descriptor, Input, OptionKind, TextCheck};
 use la_decoders::input::SnapshotSource;
 use la_decoders::lanes::{self, LANE_ROWS, OVERLAY_ROWS};
 use la_decoders::model::{Annotation, Kind, Target, Text};
@@ -2447,31 +2447,11 @@ impl Shell {
         let mut candidate = setup;
         candidate.options.insert(option.clone(), value);
         crate::free_inputs::fill(&candidate, descriptor, &names).apply_to(&mut candidate);
-        let executed = self.configure_decoder(state, id, candidate.clone())?;
-        if let Some(refusal) = state.decoders.refusal.as_mut() {
-            if refusal.code == la_decoders::error::TEXT_INVALID {
-                if let Some(la_decoders::setup::Value::Text(text)) = candidate.options.get(&option)
-                {
-                    let issues = descriptor.check_text(&candidate, &option, text);
-                    // The count only: the text is the user's and stays out of the log.
-                    tracing::info!(target: "la_host", issues = issues.len(), "a text has issues");
-                    refusal.issues = issues
-                        .into_iter()
-                        .map(|issue| {
-                            let args =
-                                issue.args.iter().fold(Args::new(), |args, (name, value)| {
-                                    issue_arg(args, name, value)
-                                });
-                            TextIssueView {
-                                line: issue.line,
-                                column: issue.column,
-                                length: issue.length,
-                                text: self.localizer.message(&Key::from_static(issue.key), &args),
-                            }
-                        })
-                        .collect();
-                }
-            }
+        if let Some(refused) = self.refuse_text(state, descriptor, &candidate) {
+            return Ok(refused);
+        }
+        let executed = self.configure_decoder(state, id, candidate)?;
+        if state.decoders.refusal.is_some() {
             return Ok(executed);
         }
         let after = state
@@ -2487,6 +2467,53 @@ impl Shell {
             }
         }
         Ok(executed)
+    }
+
+    /// The refusal of `candidate` with `decoder.text_invalid` when its texts have issues as applied
+    /// ([`TextCheck::Applied`]), with the issues localised; `None` when they have none. The count goes to the
+    /// log, never the text, which is the user's.
+    pub(crate) fn refuse_text(
+        &self,
+        state: &mut State,
+        descriptor: &Descriptor,
+        candidate: &Setup,
+    ) -> Option<Executed> {
+        let issues: Vec<la_decoders::descriptor::TextIssue> = candidate
+            .options
+            .iter()
+            .filter_map(|(option, value)| match value {
+                la_decoders::setup::Value::Text(text) => {
+                    Some(descriptor.check_text(candidate, option, text, TextCheck::Applied))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if issues.is_empty() {
+            return None;
+        }
+        tracing::info!(target: "la_host", issues = issues.len(), "a text has issues");
+        let executed = Self::refuse(
+            state,
+            &la_decoders::error::text_invalid(format!("options: {} issues", issues.len())),
+        );
+        if let Some(refusal) = state.decoders.refusal.as_mut() {
+            refusal.issues = issues
+                .into_iter()
+                .map(|issue| {
+                    let args = issue.args.iter().fold(Args::new(), |args, (name, value)| {
+                        issue_arg(args, name, value)
+                    });
+                    TextIssueView {
+                        line: issue.line,
+                        column: issue.column,
+                        length: issue.length,
+                        text: self.localizer.message(&Key::from_static(issue.key), &args),
+                    }
+                })
+                .collect();
+        }
+        Some(executed)
     }
 
     pub(crate) fn edit_decoder(

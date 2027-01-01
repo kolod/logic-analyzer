@@ -578,6 +578,13 @@ decoder-logic-option-formulas = 式
 logic-apply = 適用
 logic-inputs = 入力
 logic-not-applied = 変更は適用されていません
+logic-input-name = 新しい入力の名前
+logic-input-add = 入力を追加
+logic-input-name-invalid = 数式で使える名前ではありません。ラテン文字で始め、続けて文字・数字・単独の下線を使い、16 文字以内で、予約語以外にしてください。
+logic-input-name-taken = ほかの入力または出力がこの名前を使っています。
+logic-input-rename = 名前を変更…
+logic-input-remove = 入力を削除
+logic-input-to-choose = 未選択：すべてのラインにチャンネルが割り当てられるまで何も計算されません。
 logic-error-syntax = { $expected ->
     [value] 値
     [name] 名前

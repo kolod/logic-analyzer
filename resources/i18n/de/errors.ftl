@@ -148,3 +148,4 @@ error-bus-line_in_bus = Dieser Kanal ist eine Leitung eines Busses, daher bleibt
 error-bus-pick_value_lane = Ein als Wert angezeigter Bus kann nur die erste Leitung eines Busses eines Decoders füllen. Wählen Sie für diese Leitung einen einzelnen Kanal oder zeigen Sie den Bus als Leitungen an. Es wurde nichts geändert.
 error-decoder-pick_not_a_channel = Diese Spur zeigt die Ergebnisse eines Decoders, keinen Kanal, deshalb wurde nichts zugewiesen. Klicken Sie auf die Spur eines Kanals oder drücken Sie Escape, um die Auswahl zu beenden.
 error-decoder-text_invalid = Der Text enthält Fehler, deshalb wurde nichts geändert. Prüfen Sie die markierten Stellen, korrigieren Sie sie und übernehmen Sie den Text erneut.
+error-decoder-input_in_use = Der Eingang wird verwendet, deshalb wurde nichts geändert. Entfernen Sie ihn zuerst aus den Formeln, oder wählen Sie einen Namen, den kein anderer Eingang oder Ausgang hat.

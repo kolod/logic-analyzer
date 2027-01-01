@@ -1120,6 +1120,10 @@ impl Shell {
                     }),
                 }
             }
+            Command::RenameDecoderInput { id, from, to } => {
+                self.rename_decoder_input(state, id, &from, &to)
+            }
+            Command::RemoveDecoderInput { id, name } => self.remove_decoder_input(state, id, &name),
             Command::RenameDecoder { id, name } => {
                 self.edit_decoder(state, id, |setup| setup.name = name)
             }

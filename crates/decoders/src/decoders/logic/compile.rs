@@ -253,6 +253,19 @@ pub fn check(text: &str, width_of: &dyn Fn(&str) -> Option<u8>) -> Vec<TextIssue
     compile(text, width_of).err().unwrap_or_default()
 }
 
+/// As [`compile`], but an input that has fewer lines with channels than the formulas use has the lines they use
+/// (those without a channel are to be chosen), in place of an index issue.
+///
+/// # Errors
+///
+/// As [`compile`], with no `logic-error-index`.
+pub fn compile_kept(
+    text: &str,
+    width_of: &dyn Fn(&str) -> Option<u8>,
+) -> Result<Program, Vec<TextIssue>> {
+    compile_as(text, width_of, true)
+}
+
 /// The program of `text`, or its issues (at most 200 and a count of the rest).
 ///
 /// # Errors
@@ -263,11 +276,20 @@ pub fn compile(
     text: &str,
     width_of: &dyn Fn(&str) -> Option<u8>,
 ) -> Result<Program, Vec<TextIssue>> {
+    compile_as(text, width_of, false)
+}
+
+fn compile_as(
+    text: &str,
+    width_of: &dyn Fn(&str) -> Option<u8>,
+    grow: bool,
+) -> Result<Program, Vec<TextIssue>> {
     let (assignments, issues) = parse_all(text);
     let mut compiler = Compiler {
         outputs: BTreeMap::new(),
         inputs: Vec::new(),
         issues,
+        grow,
     };
     compiler.declare(&assignments, width_of);
     compiler.inputs(&assignments, width_of);
@@ -316,6 +338,8 @@ struct Compiler {
     outputs: BTreeMap<String, usize>,
     inputs: Vec<InputUse>,
     issues: Vec<TextIssue>,
+    /// An input with fewer lines than the formulas use grows to them ([`compile_kept`]).
+    grow: bool,
 }
 
 /// What the formulas need of one input.
@@ -437,6 +461,9 @@ impl Compiler {
         } in needs
         {
             let width = match width_of(&name) {
+                Some(width) if self.grow && need > u32::from(width) => u8::try_from(need)
+                    .unwrap_or(MAX_BUS_LINES)
+                    .min(MAX_BUS_LINES),
                 Some(width) => {
                     for (index, at, written) in &indexes {
                         if *index >= u32::from(width) {
