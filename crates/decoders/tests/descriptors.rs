@@ -12,8 +12,8 @@
 
 use la_decoders::ChannelRef;
 use la_decoders::descriptor::{
-    Bus, Descriptor, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS, OptionKind, OptionSpec, Preset,
-    Signal, VirtualChannel, is_identifier,
+    Bus, CheckText, Descriptor, Dynamic, FreeInputs, Input, InputRole, MAX_OPTIONS, MAX_SIGNALS,
+    OptionKind, OptionSpec, Preset, Signal, TextIssue, VirtualChannel, is_identifier,
 };
 use la_decoders::error;
 use la_decoders::registry::Registry;
@@ -81,6 +81,7 @@ static LOW: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// Reads `byte` items and produces `word` items.
@@ -101,6 +102,7 @@ static MIDDLE: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// Reads `word` items and produces nothing.
@@ -121,6 +123,7 @@ static TOP: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 fn registry() -> Registry {
@@ -567,6 +570,7 @@ const fn group(needs_one_of: &'static [&'static str]) -> Descriptor {
         virtual_channels: &[],
         presets: &[],
         preset_option: None,
+        dynamic: None,
     }
 }
 
@@ -719,6 +723,7 @@ fn virtual_channels_are_validated() {
         virtual_channels: &PINS,
         presets: &[],
         preset_option: None,
+        dynamic: None,
         ..LOW
     };
     assert_eq!(ok.validate(), Ok(()));
@@ -736,6 +741,7 @@ fn virtual_channels_are_validated() {
             virtual_channels: channels,
             presets: &[],
             preset_option: None,
+            dynamic: None,
             ..LOW
         };
         assert!(d.validate().is_err(), "{channels:?}");
@@ -744,6 +750,7 @@ fn virtual_channels_are_validated() {
         virtual_channels: &THIRTY_THREE,
         presets: &[],
         preset_option: None,
+        dynamic: None,
         ..LOW
     };
     assert!(too_many.validate().is_err());
@@ -755,6 +762,7 @@ fn virtual_channels_are_validated() {
         virtual_channels: &PINS,
         presets: &[],
         preset_option: None,
+        dynamic: None,
         ..LOW
     };
     assert_eq!(reader.validate(), Ok(()));
@@ -862,8 +870,8 @@ fn at_most_96_channels_are_read() {
 }
 
 #[test]
-fn the_decoder_api_is_version_2_1() {
-    assert_eq!(la_decoders::DECODER_API_VERSION, "2.1");
+fn the_decoder_api_is_version_2_2() {
+    assert_eq!(la_decoders::DECODER_API_VERSION, "2.2");
 }
 
 /// Options for the preset tests: a preset option and a level, both choices.
@@ -1012,11 +1020,138 @@ fn names_and_presets_are_validated() {
 }
 
 #[test]
-fn every_built_in_decoder_and_fixture_follows_the_rules_of_2_1() {
+fn every_built_in_decoder_and_fixture_follows_the_rules_of_2_2() {
     for descriptor in Registry::builtin().list() {
         assert_eq!(descriptor.validate(), Ok(()), "{}", descriptor.id);
     }
     for (descriptor, _) in la_decoders::testing::fixtures() {
         assert_eq!(descriptor.validate(), Ok(()), "{}", descriptor.id);
+    }
+}
+
+// Decoder API 2.2 (`specs/030-logic-expressions/data-model.md`): text options, channels decided by the
+// setup, text checks and free inputs.
+
+fn no_issues(_: &Setup, _: &str, _: &str, _: la_decoders::descriptor::TextCheck) -> Vec<TextIssue> {
+    Vec::new()
+}
+
+fn two_channels(_: &Setup) -> Vec<String> {
+    vec!["X".to_owned(), "Y".to_owned()]
+}
+
+fn any_name(name: &str) -> bool {
+    !name.is_empty()
+}
+
+fn text_option(max_bytes: u32) -> &'static [OptionSpec] {
+    Box::leak(Box::new([OptionSpec {
+        id: "formulas",
+        label: "decoder-test-option",
+        kind: OptionKind::Text {
+            max_bytes,
+            multiline: true,
+        },
+    }]))
+}
+
+fn dynamic(
+    check_text: Option<CheckText>,
+    channels_of: Option<fn(&Setup) -> Vec<String>>,
+    free_inputs: Option<FreeInputs>,
+) -> Option<&'static Dynamic> {
+    Some(Box::leak(Box::new(Dynamic {
+        check_text,
+        channels_of,
+        free_inputs,
+        inputs_of: None,
+        rename_input: None,
+    })))
+}
+
+/// A decoder of 2.2: one text option, channels from the setup, free inputs.
+fn free() -> Descriptor {
+    Descriptor {
+        id: "test.free",
+        signals: &[],
+        options: text_option(16_000),
+        dynamic: dynamic(
+            Some(no_issues),
+            Some(two_channels),
+            Some(FreeInputs {
+                max_lines: 96,
+                accepts: any_name,
+            }),
+        ),
+        ..LOW
+    }
+}
+
+#[test]
+fn a_decoder_with_a_text_option_free_inputs_and_channels_from_its_setup_is_valid() {
+    assert_eq!(free().validate(), Ok(()));
+    let setup = Setup::new(1, "test.free");
+    assert_eq!(
+        free().published(&setup),
+        vec!["X".to_owned(), "Y".to_owned()]
+    );
+    // Without `channels_of`, the published channels are those of the descriptor.
+    static NAMED: [VirtualChannel; 1] = [VirtualChannel { name: "P0" }];
+    let declared = Descriptor {
+        virtual_channels: &NAMED,
+        ..LOW
+    };
+    assert_eq!(declared.published(&setup), vec!["P0".to_owned()]);
+}
+
+#[test]
+fn the_rules_of_2_2_refuse_what_breaks_them() {
+    static NAMED: [VirtualChannel; 1] = [VirtualChannel { name: "P0" }];
+    let bad = [
+        // Channels from the setup and declared channels together.
+        Descriptor {
+            virtual_channels: &NAMED,
+            ..free()
+        },
+        // Free inputs with signals, or with buses.
+        Descriptor {
+            signals: &SIGNALS,
+            ..free()
+        },
+        Descriptor {
+            buses: Box::leak(Box::new([Bus {
+                prefix: "d",
+                label: "decoder-test-bus",
+                min: 0,
+                max: 8,
+                names: &[],
+            }])),
+            ..free()
+        },
+        // More free lines than a decoder may read.
+        Descriptor {
+            dynamic: dynamic(
+                None,
+                None,
+                Some(FreeInputs {
+                    max_lines: 97,
+                    accepts: any_name,
+                }),
+            ),
+            signals: &[],
+            ..LOW
+        },
+        // A text option of no bytes, or of more than the limit.
+        Descriptor {
+            options: text_option(0),
+            ..free()
+        },
+        Descriptor {
+            options: text_option(65_537),
+            ..free()
+        },
+    ];
+    for d in bad {
+        assert!(d.validate().is_err(), "{:?}", d.options);
     }
 }

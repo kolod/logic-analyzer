@@ -194,7 +194,7 @@ fn inputs_round_trip_and_older_versions_are_too_old() {
 
 #[test]
 fn a_newer_version_is_refused_as_newer() {
-    assert_eq!(rejected(&[5, 0, 0]), "newer");
+    assert_eq!(rejected(&[6, 0, 0]), "newer");
 }
 
 #[test]

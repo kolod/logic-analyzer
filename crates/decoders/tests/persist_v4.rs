@@ -195,7 +195,7 @@ fn version_4_is_refused_when_no_record_needs_it() {
     // The writer would write 3, so 4 would not write back the same.
     assert_eq!(
         rejected(&payload(4, &record(1, &[]))),
-        "no record needs version 4"
+        "no record needs the version of the section"
     );
 }
 
@@ -239,7 +239,7 @@ fn every_invalid_filled_block_says_what_is_wrong() {
 }
 
 #[test]
-fn a_version_above_4_is_newer() {
-    assert_eq!(rejected(&[5, 0, 0]), "newer");
+fn a_version_above_5_is_newer() {
+    assert_eq!(rejected(&[6, 0, 0]), "newer");
     assert_eq!(rejected(&[1, 0]), "too old");
 }

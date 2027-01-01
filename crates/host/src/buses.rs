@@ -1167,7 +1167,12 @@ impl crate::shell::Shell {
         else {
             return Vec::new();
         };
-        if !descriptor.buses.iter().any(|b| b.line_role(0) == role) {
+        // The first line of a bus of the descriptor, or of a free input (`a.0`).
+        let first = descriptor.buses.iter().any(|b| b.line_role(0) == role)
+            || descriptor
+                .free_line(role)
+                .is_some_and(|(_, line)| line == 0);
+        if !first {
             return Vec::new();
         }
         let allowed: Vec<ChannelRef> = self
@@ -1215,7 +1220,7 @@ impl crate::shell::Shell {
             .decoders
             .instance(id)
             .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-            .and_then(|d| d.bus(prefix))
+            .and_then(|d| crate::free_inputs::LineBus::of(d, prefix))
             .ok_or_else(ignored)?;
         let bus = state
             .presentation

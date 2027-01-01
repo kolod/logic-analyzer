@@ -217,8 +217,8 @@ fn a_next_ordinal_above_every_ordinal_is_kept_as_saved() {
 fn older_versions_are_too_old_and_newer_ones_newer() {
     assert_eq!(rejected(&[1, 0]), "too old");
     assert_eq!(rejected(&[2, 0]), "too old");
-    assert_eq!(rejected(&[5, 0, 0]), "newer");
-    assert_eq!(rejected(&[0, 0, 0]), "the version is not 3 or 4");
+    assert_eq!(rejected(&[6, 0, 0]), "newer");
+    assert_eq!(rejected(&[0, 0, 0]), "the version is not 3, 4 or 5");
     let dann_context = dann::Context {
         capture_length: 100,
         channels: CHANNELS,

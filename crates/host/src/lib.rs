@@ -23,6 +23,7 @@ mod decoder_sessions;
 pub mod decoders;
 pub mod devices;
 pub mod error;
+pub mod free_inputs;
 mod graveyard;
 pub mod layout_section;
 mod marker_ops;
@@ -62,4 +63,4 @@ pub use state::{
 
 /// Version of the host API contract (`docs/host-api.md`). A change to commands, state fields,
 /// events or their meaning changes this value together with the document.
-pub const HOST_API_VERSION: &str = "5.2";
+pub const HOST_API_VERSION: &str = "5.3";

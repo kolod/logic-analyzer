@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use la_core::Error;
 
 use crate::ChannelRef;
-use crate::descriptor::{Descriptor, Input, OptionKind, split_line};
+use crate::descriptor::{Descriptor, Input, OptionKind, TextCheck, split_free_line, split_line};
 use crate::error;
 use crate::registry::Registry;
-use crate::text::sanitize;
+use crate::text::{is_clean_text, sanitize};
 
 /// The most decoder instances in one capture.
 pub const MAX_INSTANCES: usize = 8;
@@ -39,6 +39,8 @@ pub enum Value {
     Integer(i64),
     /// A switch.
     Boolean(bool),
+    /// A text (decoder API 2.2).
+    Text(String),
 }
 
 /// The choices for one instance.
@@ -146,6 +148,7 @@ impl Setup {
             OptionKind::Choice { default, .. } => Value::Choice(default.to_owned()),
             OptionKind::Integer { default, .. } => Value::Integer(default),
             OptionKind::Boolean { default } => Value::Boolean(default),
+            OptionKind::Text { .. } => Value::Text(String::new()),
         })
     }
 
@@ -222,8 +225,11 @@ impl Setup {
         for (role, channel) in &self.channels {
             let setting = format!("channels.{role}");
             if !descriptor.reads_role(role) {
-                let beyond =
-                    split_line(role).is_some_and(|(prefix, _)| descriptor.bus(prefix).is_some());
+                let beyond = split_line(role)
+                    .is_some_and(|(prefix, _)| descriptor.bus(prefix).is_some())
+                    || descriptor.free_inputs().is_some_and(|free| {
+                        split_free_line(role).is_some_and(|(name, _)| (free.accepts)(name))
+                    });
                 return Err(if beyond {
                     error::bus_size(format!("{setting}: beyond the last line of the bus"))
                 } else {
@@ -244,8 +250,8 @@ impl Setup {
                     let declared = others
                         .iter()
                         .find(|o| o.instance == instance)
-                        .and_then(|o| registry.get(&o.decoder))
-                        .is_some_and(|d| usize::from(channel) < d.virtual_channels.len());
+                        .and_then(|o| Some((registry.get(&o.decoder)?, *o)))
+                        .is_some_and(|(d, o)| usize::from(channel) < d.published(o).len());
                     if !declared {
                         return Err(error::virtual_channel_unknown(format!(
                             "{setting}: instance {instance} publishes no channel {channel}"
@@ -280,6 +286,19 @@ impl Setup {
                     &format!("channels.{}", signal.role),
                     "a channel is required",
                 ));
+            }
+        }
+        // Every free input the texts name has a channel on each line they need (decoder API 2.2).
+        if complete {
+            for input in descriptor.inputs_of(self) {
+                if let Some(line) = (0..input.lines)
+                    .find(|l| !self.channels.contains_key(&format!("{}.{l}", input.name)))
+                {
+                    return Err(refused(
+                        &format!("channels.{}.{line}", input.name),
+                        "a channel is required",
+                    ));
+                }
             }
         }
         if complete
@@ -322,6 +341,42 @@ impl Setup {
                 )));
             }
         }
+        self.validate_free_inputs(descriptor)
+    }
+
+    /// The lines of each free input are assigned from line 0 with no gap, and there are at most
+    /// `max_lines` of them in all (decoder API 2.2).
+    fn validate_free_inputs(&self, descriptor: &Descriptor) -> Result<(), Error> {
+        let Some(free) = descriptor.free_inputs() else {
+            return Ok(());
+        };
+        let mut lines: BTreeMap<&str, Vec<u8>> = BTreeMap::new();
+        for role in self.channels.keys() {
+            if let Some((name, line)) = descriptor.free_line(role) {
+                lines.entry(name).or_default().push(line);
+            }
+        }
+        let mut total: usize = 0;
+        for (name, mut assigned) in lines {
+            assigned.sort_unstable();
+            let gap = assigned
+                .iter()
+                .zip(0u8..)
+                .find(|(line, expected)| **line != *expected)
+                .map(|(_, expected)| expected);
+            if let Some(missing) = gap {
+                return Err(error::bus_size(format!(
+                    "channels.{name}.{missing}: the line is not assigned but a later line is"
+                )));
+            }
+            total = total.saturating_add(assigned.len());
+        }
+        if total > usize::from(free.max_lines) {
+            return Err(error::bus_size(format!(
+                "channels: {total} input lines, at most {}",
+                free.max_lines
+            )));
+        }
         Ok(())
     }
 
@@ -337,6 +392,9 @@ impl Setup {
                 }
                 (OptionKind::Integer { min, max, .. }, Value::Integer(v)) => *v >= min && *v <= max,
                 (OptionKind::Boolean { .. }, Value::Boolean(_)) => true,
+                (OptionKind::Text { max_bytes, .. }, Value::Text(v)) => {
+                    u32::try_from(v.len()).is_ok_and(|len| len <= max_bytes)
+                }
                 _ => false,
             };
             if !fits {
@@ -344,6 +402,18 @@ impl Setup {
                     &setting,
                     "the value is of the wrong type or out of range",
                 ));
+            }
+            if let (OptionKind::Text { multiline, .. }, Value::Text(text)) = (spec.kind, value) {
+                if !is_clean_text(text, multiline) {
+                    return Err(refused(&setting, "the text holds a control character"));
+                }
+                let issues = descriptor.check_text(self, id, text, TextCheck::Kept);
+                if !issues.is_empty() {
+                    return Err(error::text_invalid(format!(
+                        "{setting}: {} issues",
+                        issues.len()
+                    )));
+                }
             }
         }
         Ok(())
@@ -485,4 +555,268 @@ fn height_above(id: InstanceId, others: &[&Setup], depth: usize) -> usize {
 
 fn refused(setting: &str, why: &str) -> Error {
     error::invalid_setup(format!("{setting}: {why}"))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used, clippy::expect_used)]
+
+    use super::*;
+    use crate::descriptor::{Dynamic, FreeInputs, OptionSpec, Signal, TextIssue};
+    use crate::testing::HEALTHY;
+
+    static TEXT_OPTIONS: [OptionSpec; 2] = [
+        OptionSpec {
+            id: "formulas",
+            label: "decoder-sample-clocked-bits-name",
+            kind: OptionKind::Text {
+                max_bytes: 32,
+                multiline: true,
+            },
+        },
+        OptionSpec {
+            id: "title",
+            label: "decoder-sample-clocked-bits-name",
+            kind: OptionKind::Text {
+                max_bytes: 32,
+                multiline: false,
+            },
+        },
+    ];
+
+    /// Refuses every text that holds `bad`.
+    fn check(_: &Setup, _: &str, text: &str, _: TextCheck) -> Vec<TextIssue> {
+        if text.contains("bad") {
+            vec![TextIssue {
+                line: 1,
+                column: 1,
+                length: 3,
+                key: "decoder-sample-clocked-bits-name",
+                args: Vec::new(),
+            }]
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// The words of `formulas`, upper-cased.
+    fn channels_of(setup: &Setup) -> Vec<String> {
+        match setup.options.get("formulas") {
+            Some(Value::Text(text)) => text.split_whitespace().map(str::to_uppercase).collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn lowercase(name: &str) -> bool {
+        !name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase())
+    }
+
+    static DYNAMIC: Dynamic = Dynamic {
+        check_text: Some(check),
+        channels_of: Some(channels_of),
+        free_inputs: Some(FreeInputs {
+            max_lines: 4,
+            accepts: lowercase,
+        }),
+        inputs_of: None,
+        rename_input: None,
+    };
+
+    static FREE: Descriptor = Descriptor {
+        id: "test.free",
+        signals: &[],
+        options: &TEXT_OPTIONS,
+        dynamic: Some(&DYNAMIC),
+        ..HEALTHY
+    };
+
+    static READ: [Signal; 1] = [Signal {
+        role: "line",
+        label: "decoder-sample-clocked-bits-signal-clock",
+        required: false,
+        may_share: false,
+        names: &[],
+    }];
+
+    static READER: Descriptor = Descriptor {
+        id: "test.reader",
+        signals: &READ,
+        ..HEALTHY
+    };
+
+    fn registry() -> Registry {
+        let mut registry = Registry::new();
+        registry.register(&FREE).unwrap();
+        registry.register(&READER).unwrap();
+        registry
+    }
+
+    fn free() -> Setup {
+        Setup::new(1, "test.free")
+    }
+
+    fn with_text(option: &str, text: &str) -> Setup {
+        let mut setup = free();
+        setup
+            .options
+            .insert(option.into(), Value::Text(text.into()));
+        setup
+    }
+
+    fn with_roles(roles: &[&str]) -> Setup {
+        let mut setup = free();
+        for (index, role) in roles.iter().enumerate() {
+            let channel = u8::try_from(index).unwrap();
+            setup
+                .channels
+                .insert((*role).into(), ChannelRef::Physical(channel));
+        }
+        setup
+    }
+
+    fn code(setup: &Setup, others: &[Setup]) -> Option<&'static str> {
+        setup
+            .validate_partial(&registry(), others, 16)
+            .err()
+            .map(|e| e.code())
+    }
+
+    #[test]
+    fn a_text_option_is_empty_by_default() {
+        assert_eq!(
+            free().option_value(&FREE, "formulas"),
+            Some(Value::Text(String::new()))
+        );
+    }
+
+    #[test]
+    fn a_text_is_refused_above_its_bytes() {
+        assert_eq!(code(&with_text("formulas", &"a".repeat(32)), &[]), None);
+        assert_eq!(
+            code(&with_text("formulas", &"a".repeat(33)), &[]),
+            Some(error::INVALID_SETUP)
+        );
+        // Bytes, not characters: 16 letters of 2 bytes fit, 11 letters of 3 bytes do not.
+        assert_eq!(code(&with_text("formulas", &"я".repeat(16)), &[]), None);
+        assert_eq!(
+            code(&with_text("formulas", &"ア".repeat(11)), &[]),
+            Some(error::INVALID_SETUP)
+        );
+    }
+
+    #[test]
+    fn line_ends_and_tabs_are_kept_only_in_a_multiline_text() {
+        assert_eq!(code(&with_text("formulas", "a\n\tb\n"), &[]), None);
+        assert_eq!(
+            code(&with_text("title", "a\nb"), &[]),
+            Some(error::INVALID_SETUP)
+        );
+        assert_eq!(
+            code(&with_text("title", "a\tb"), &[]),
+            Some(error::INVALID_SETUP)
+        );
+        for control in ["\r", "\u{0}", "\u{1b}", "\u{202e}", "\u{200b}"] {
+            assert_eq!(
+                code(&with_text("formulas", &format!("a{control}b")), &[]),
+                Some(error::INVALID_SETUP),
+                "{control:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_text_with_issues_is_refused_with_text_invalid() {
+        assert_eq!(code(&with_text("formulas", "good"), &[]), None);
+        assert_eq!(
+            code(&with_text("formulas", "a bad one"), &[]),
+            Some(error::TEXT_INVALID)
+        );
+        assert_eq!(
+            code(&with_text("title", "bad"), &[]),
+            Some(error::TEXT_INVALID)
+        );
+    }
+
+    #[test]
+    fn a_text_value_for_another_kind_is_refused() {
+        let mut setup = free();
+        setup.options.insert("formulas".into(), Value::Integer(1));
+        assert_eq!(code(&setup, &[]), Some(error::INVALID_SETUP));
+    }
+
+    #[test]
+    fn free_input_roles_are_accepted_when_the_decoder_accepts_the_name() {
+        assert_eq!(code(&with_roles(&["a.0", "a.1", "b.0"]), &[]), None);
+        for role in ["A.0", "a", "a.", ".0", "a.01", "a.x", "a0"] {
+            assert_eq!(
+                code(&with_roles(&[role]), &[]),
+                Some(error::INVALID_SETUP),
+                "{role}"
+            );
+        }
+        assert_eq!(
+            code(&with_roles(&["a.32"]), &[]),
+            Some(error::BUS_SIZE),
+            "a line beyond 31"
+        );
+    }
+
+    #[test]
+    fn a_gap_in_the_lines_of_a_free_input_is_refused() {
+        assert_eq!(
+            code(&with_roles(&["a.0", "a.2"]), &[]),
+            Some(error::BUS_SIZE)
+        );
+        assert_eq!(code(&with_roles(&["a.1"]), &[]), Some(error::BUS_SIZE));
+        // Roles sort as text (`a.10` before `a.2`): the check does not depend on it.
+        let lines: Vec<String> = (0..4).map(|l| format!("a.{l}")).collect();
+        let roles: Vec<&str> = lines.iter().map(String::as_str).collect();
+        assert_eq!(code(&with_roles(&roles), &[]), None);
+    }
+
+    #[test]
+    fn more_free_lines_than_the_decoder_allows_are_refused() {
+        assert_eq!(code(&with_roles(&["a.0", "a.1", "b.0", "c.0"]), &[]), None);
+        assert_eq!(
+            code(&with_roles(&["a.0", "a.1", "b.0", "c.0", "d.0"]), &[]),
+            Some(error::BUS_SIZE)
+        );
+    }
+
+    #[test]
+    fn a_virtual_channel_is_checked_against_what_the_other_instance_publishes() {
+        let publisher = with_text("formulas", "cs we");
+        let mut reader = Setup::new(2, "test.reader");
+        for (channel, expected) in [
+            (0, None),
+            (1, None),
+            (2, Some(error::VIRTUAL_CHANNEL_UNKNOWN)),
+        ] {
+            reader.channels.insert(
+                "line".into(),
+                ChannelRef::Virtual {
+                    instance: 1,
+                    channel,
+                },
+            );
+            assert_eq!(
+                code(&reader, std::slice::from_ref(&publisher)),
+                expected,
+                "channel {channel}"
+            );
+        }
+        // With one name less, channel 1 is no longer published.
+        let publisher = with_text("formulas", "cs");
+        reader.channels.insert(
+            "line".into(),
+            ChannelRef::Virtual {
+                instance: 1,
+                channel: 1,
+            },
+        );
+        assert_eq!(
+            code(&reader, std::slice::from_ref(&publisher)),
+            Some(error::VIRTUAL_CHANNEL_UNKNOWN)
+        );
+    }
 }

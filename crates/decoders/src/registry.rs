@@ -28,6 +28,10 @@ pub type MakeGroupClaims = fn(&[Setup]) -> Vec<Claim>;
 /// setup reads, and takes the place of the claims of the generators of those instances.
 pub type MakeStackedClaim = fn(&Setup, &[Setup]) -> Option<Claim>;
 
+/// Makes the claim of a generator that drives only what no other takes (the inputs of Logic expressions):
+/// called after every other generator, for each setup of the decoder, with the channels claimed so far.
+pub type MakeLastClaim = fn(&Setup, u32) -> Option<Claim>;
+
 /// The decoders the application knows.
 #[derive(Debug, Default, Clone)]
 pub struct Registry {
@@ -35,6 +39,7 @@ pub struct Registry {
     generators: Vec<(&'static str, MakeClaim)>,
     group_generators: Vec<(&'static str, MakeGroupClaims)>,
     stacked_generators: Vec<(&'static str, MakeStackedClaim)>,
+    last_generators: Vec<(&'static str, MakeLastClaim)>,
 }
 
 impl Registry {
@@ -91,6 +96,12 @@ impl Registry {
         ) {
             tracing::error!(code = e.code(), "a built-in decoder was not registered");
         }
+        if let Err(e) = registry.register_decoder(
+            &crate::decoders::logic::DESCRIPTOR,
+            crate::decoders::logic::create,
+        ) {
+            tracing::error!(code = e.code(), "a built-in decoder was not registered");
+        }
         registry.generators.push((
             crate::decoders::clocked_bits::ID,
             crate::generators::clocked_bits::claim,
@@ -121,6 +132,9 @@ impl Registry {
             crate::decoders::pcf8574::ID,
             crate::generators::pcf8574::claim,
         );
+        // After every other generator: it drives only the inputs no other claim takes.
+        registry
+            .register_last_generator(crate::decoders::logic::ID, crate::generators::logic::claim);
         registry
     }
 
@@ -133,6 +147,11 @@ impl Registry {
     /// once (see [`MakeGroupClaims`]).
     pub fn register_group_generator(&mut self, id: &'static str, make: MakeGroupClaims) {
         self.group_generators.push((id, make));
+    }
+
+    /// Registers a generator that runs after every other one (see [`MakeLastClaim`]).
+    pub fn register_last_generator(&mut self, id: &'static str, make: MakeLastClaim) {
+        self.last_generators.push((id, make));
     }
 
     /// Registers the generator of a decoder that reads other decoders (see [`MakeStackedClaim`]).
@@ -181,6 +200,15 @@ impl Registry {
             let covered = stacked.iter().fold(0, |mask, c| mask | c.channels);
             claims.retain(|c| c.channels & covered == 0);
             claims.extend(stacked);
+        }
+        let mut taken = claims.iter().fold(0, |mask, c| mask | c.channels);
+        for (id, make) in &self.last_generators {
+            for setup in setups.iter().filter(|setup| setup.decoder == *id) {
+                if let Some(claim) = make(setup, taken) {
+                    taken |= claim.channels;
+                    claims.push(claim);
+                }
+            }
         }
         claims
     }

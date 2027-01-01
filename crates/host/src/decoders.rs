@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use la_decoders::ChannelRef;
-use la_decoders::descriptor::{Descriptor, Input, OptionKind};
+use la_decoders::descriptor::{Descriptor, Input, OptionKind, TextCheck};
 use la_decoders::input::SnapshotSource;
 use la_decoders::lanes::{self, LANE_ROWS, OVERLAY_ROWS};
 use la_decoders::model::{Annotation, Kind, Target, Text};
@@ -78,6 +78,13 @@ pub enum CatalogueOptionKind {
     Boolean {
         /// The default.
         default: bool,
+    },
+    /// A text (decoder API 2.2), empty by default.
+    Text {
+        /// The most bytes.
+        max_bytes: u32,
+        /// Whether it holds several lines.
+        multiline: bool,
     },
 }
 
@@ -203,6 +210,21 @@ pub struct Refusal {
     pub code: &'static str,
     /// The setting that was refused (`name`, `source`, `channels.<role>`, `options.<id>`), or empty.
     pub setting: String,
+    /// The issues of a refused text (`decoder.text_invalid`), in the order of the text; empty otherwise.
+    pub issues: Vec<TextIssueView>,
+}
+
+/// One issue of a refused text, as the user reads it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextIssueView {
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1, in characters.
+    pub column: u32,
+    /// The characters it covers, at least 1.
+    pub length: u32,
+    /// The message, in the current language.
+    pub text: String,
 }
 
 /// Which annotation: the store it lives in and how to find it again.
@@ -453,6 +475,13 @@ pub(crate) fn catalogue(registry: &Registry, localizer: &Localizer) -> Vec<Catal
                             CatalogueOptionKind::Integer { min, max, default }
                         }
                         OptionKind::Boolean { default } => CatalogueOptionKind::Boolean { default },
+                        OptionKind::Text {
+                            max_bytes,
+                            multiline,
+                        } => CatalogueOptionKind::Text {
+                            max_bytes,
+                            multiline,
+                        },
                     },
                 })
                 .collect(),
@@ -563,6 +592,20 @@ fn message_args(args: &[String]) -> Args {
     formatted
 }
 
+/// One argument of an issue of a text: a plain ASCII word (a code such as `value`, a number, a name) as it is, so
+/// that the messages can select on it; any other text isolated, as the user wrote it.
+fn issue_arg(args: Args, name: &str, value: &str) -> Args {
+    let word = !value.is_empty()
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+    if word {
+        args.trusted(name, value)
+    } else {
+        args.text(name, value)
+    }
+}
+
 fn refusal_of(error: &la_core::Error) -> Refusal {
     // The detail of a setup error starts with the setting it is about: `channels.clock: ...`.
     let setting = error
@@ -575,6 +618,7 @@ fn refusal_of(error: &la_core::Error) -> Refusal {
     Refusal {
         code: error.code(),
         setting,
+        issues: Vec::new(),
     }
 }
 
@@ -891,11 +935,12 @@ impl Shell {
                     self.decoders.streams.insert(id, output.clone());
                     // A decoder that publishes channels gets a new source for this pass; the
                     // instances that read them start again below and take it.
-                    let channel_output = (!descriptor.virtual_channels.is_empty()).then(|| {
-                        let derived = DerivedSource::new();
-                        self.decoders.channels.insert(id, derived.clone());
-                        derived
-                    });
+                    let channel_output =
+                        (!descriptor.published(&view.setup).is_empty()).then(|| {
+                            let derived = DerivedSource::new();
+                            self.decoders.channels.insert(id, derived.clone());
+                            derived
+                        });
                     let job = Job::spawn(JobSpec {
                         descriptor,
                         setup: view.setup.clone(),
@@ -1334,6 +1379,12 @@ impl Shell {
                 b.inputs.clone(),
             ) || a.generator != b.generator
         };
+        // The channels it publishes before and after, for a decoder that takes them from its setup.
+        let published = self
+            .decoders
+            .registry
+            .get(&setup.decoder)
+            .map(|d| (d.published(&current.setup), d.published(&setup)));
         if let Some(slot) = state.decoders.instance_mut(id) {
             slot.setup = setup;
         }
@@ -1341,7 +1392,113 @@ impl Shell {
         if changes_results || current.state == InstanceState::Waiting {
             self.start_pass_keeping(state, id, true);
         }
-        Ok(Executed::Changed(Changes::DECODERS))
+        let mut changes = Changes::DECODERS;
+        if let Some((before, after)) = published {
+            if before != after {
+                changes.insert(self.remap_outputs(state, id, &before, &after));
+            }
+        }
+        Ok(Executed::Changed(changes))
+    }
+
+    /// After the channels instance `id` publishes changed from `before` to `after` (decoder API 2.2): every
+    /// reference to one of them, in the readers, the lanes and the buses, follows its name to its new index
+    /// (the case of the name ignored, as the formulas ignore it). The references to a name that is gone are
+    /// cleared: the readers lose that role, its lane and its bus line go, and one notice names the readers.
+    fn remap_outputs(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        before: &[String],
+        after: &[String],
+    ) -> Changes {
+        let new_index = |old: u8| -> Option<u8> {
+            let name = before.get(usize::from(old))?;
+            let index = after.iter().position(|n| n.eq_ignore_ascii_case(name))?;
+            u8::try_from(index).ok()
+        };
+        let remapped = |channel: ChannelRef| -> Option<Option<ChannelRef>> {
+            match channel {
+                ChannelRef::Virtual { instance, channel } if instance == id => Some(
+                    new_index(channel).map(|channel| ChannelRef::Virtual { instance, channel }),
+                ),
+                _ => None,
+            }
+        };
+        let mut moved: Vec<u32> = Vec::new();
+        let mut lost: Vec<(u32, String)> = Vec::new();
+        for instance in &mut state.decoders.instances {
+            if instance.id == id {
+                continue;
+            }
+            let mut changed = false;
+            let mut cleared = false;
+            instance
+                .setup
+                .channels
+                .retain(|_, channel| match remapped(*channel) {
+                    None => true,
+                    Some(Some(new)) => {
+                        changed |= new != *channel;
+                        *channel = new;
+                        true
+                    }
+                    Some(None) => {
+                        cleared = true;
+                        false
+                    }
+                });
+            if cleared {
+                lost.push((instance.id, instance.identifier_prefix()));
+            } else if changed {
+                moved.push(instance.id);
+            }
+        }
+        for reader in &moved {
+            self.start_pass_keeping(state, *reader, true);
+        }
+        for (reader, _) in &lost {
+            // Not ready any more, like a reader of a removed instance.
+            self.start_pass_keeping(state, *reader, false);
+            if let Some(view) = state.decoders.instance_mut(*reader) {
+                view.incomplete = true;
+            }
+        }
+        // The lanes and the bus lines: moved to the new index, or removed.
+        let presentation = &mut state.presentation;
+        presentation
+            .virtual_lanes
+            .retain_mut(|lane| match remapped(lane.channel) {
+                None => true,
+                Some(Some(new)) => {
+                    lane.channel = new;
+                    true
+                }
+                Some(None) => false,
+            });
+        presentation.drop_bus_lines(|channel| matches!(remapped(channel), Some(None)));
+        for bus in &mut presentation.buses {
+            for line in &mut bus.lines {
+                if let Some(Some(new)) = remapped(line.channel) {
+                    line.channel = new;
+                }
+            }
+        }
+        let mut changes = Changes::PRESENTATION;
+        if !lost.is_empty() {
+            let names: Vec<&str> = lost.iter().map(|(_, name)| name.as_str()).collect();
+            tracing::info!(target: "la_host", readers = lost.len(), "outputs removed from their readers");
+            state.notices.add(
+                Severity::Warning,
+                NoticeContent::Info {
+                    key: "notice-outputs-removed",
+                    text: Some(names.join(", ")),
+                },
+                crate::shell::now_seconds(),
+            );
+            changes.insert(Changes::NOTICES);
+        }
+        changes
     }
 
     /// The annotation `reference` of `instance`, with the text in the current language.
@@ -1952,8 +2109,15 @@ impl Shell {
         let declared = state
             .decoders
             .instance(id)
-            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-            .map_or(0, |d| d.virtual_channels.len());
+            .and_then(|i| {
+                Some(
+                    self.decoders
+                        .registry
+                        .get(&i.setup.decoder)?
+                        .published(&i.setup),
+                )
+            })
+            .map_or(0, |names| names.len());
         if usize::from(channel) >= declared {
             return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
         }
@@ -2057,17 +2221,18 @@ impl Shell {
     /// is shown and its colour. Empty for an instance that does not exist or publishes none.
     #[must_use]
     pub fn virtual_channels(&self, instance: u32) -> Vec<VirtualChannel> {
-        let Some(descriptor) = self
-            .state
-            .decoders
-            .instance(instance)
-            .and_then(|i| self.decoders.registry.get(&i.setup.decoder))
-        else {
+        let Some(names) = self.state.decoders.instance(instance).and_then(|i| {
+            Some(
+                self.decoders
+                    .registry
+                    .get(&i.setup.decoder)?
+                    .published(&i.setup),
+            )
+        }) else {
             return Vec::new();
         };
-        descriptor
-            .virtual_channels
-            .iter()
+        names
+            .into_iter()
             .enumerate()
             .filter_map(|(n, declared)| {
                 let channel = u8::try_from(n).ok()?;
@@ -2075,7 +2240,7 @@ impl Shell {
                 let lane = self.state.presentation.virtual_lane(reference);
                 Some(VirtualChannel {
                     channel,
-                    name: declared.name.to_owned(),
+                    name: declared,
                     shown: lane.is_some_and(|l| l.visible),
                     colour: crate::presentation::virtual_colour(lane, reference),
                 })
@@ -2260,6 +2425,97 @@ impl Shell {
     }
 
     /// Changes one instance's setup with `edit` and applies it like `ConfigureDecoder`.
+    /// `SetDecoderOption` with a text (decoder API 2.2, research R4, R8, R10): the text is checked by the
+    /// decoder and refused with its issues; else it is set, the inputs it names that have no channel are filled
+    /// by names (marked filled), and a lane is shown for each channel the instance publishes now and did not
+    /// before.
+    pub(crate) fn apply_text(
+        &mut self,
+        state: &mut State,
+        id: u32,
+        option: String,
+        value: la_decoders::setup::Value,
+    ) -> Result<Executed, Reject> {
+        let Some(setup) = state.decoders.instance(id).map(|i| i.setup.clone()) else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let Some(descriptor) = self.decoders.registry.get(&setup.decoder) else {
+            return Err(Reject::Ignored(crate::error::INVALID_COMMAND));
+        };
+        let before = descriptor.published(&setup);
+        let names = self.names_in(state, id);
+        let mut candidate = setup;
+        candidate.options.insert(option.clone(), value);
+        crate::free_inputs::fill(&candidate, descriptor, &names).apply_to(&mut candidate);
+        if let Some(refused) = self.refuse_text(state, descriptor, &candidate) {
+            return Ok(refused);
+        }
+        let executed = self.configure_decoder(state, id, candidate)?;
+        if state.decoders.refusal.is_some() {
+            return Ok(executed);
+        }
+        let after = state
+            .decoders
+            .instance(id)
+            .map(|i| descriptor.published(&i.setup))
+            .unwrap_or_default();
+        for (index, name) in after.iter().enumerate() {
+            let new = !before.iter().any(|b| b.eq_ignore_ascii_case(name));
+            if let (true, Ok(channel)) = (new, u8::try_from(index)) {
+                // A lane that exists is kept as it is.
+                let _ = self.show_virtual_channel(state, id, channel, true);
+            }
+        }
+        Ok(executed)
+    }
+
+    /// The refusal of `candidate` with `decoder.text_invalid` when its texts have issues as applied
+    /// ([`TextCheck::Applied`]), with the issues localised; `None` when they have none. The count goes to the
+    /// log, never the text, which is the user's.
+    pub(crate) fn refuse_text(
+        &self,
+        state: &mut State,
+        descriptor: &Descriptor,
+        candidate: &Setup,
+    ) -> Option<Executed> {
+        let issues: Vec<la_decoders::descriptor::TextIssue> = candidate
+            .options
+            .iter()
+            .filter_map(|(option, value)| match value {
+                la_decoders::setup::Value::Text(text) => {
+                    Some(descriptor.check_text(candidate, option, text, TextCheck::Applied))
+                }
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        if issues.is_empty() {
+            return None;
+        }
+        tracing::info!(target: "la_host", issues = issues.len(), "a text has issues");
+        let executed = Self::refuse(
+            state,
+            &la_decoders::error::text_invalid(format!("options: {} issues", issues.len())),
+        );
+        if let Some(refusal) = state.decoders.refusal.as_mut() {
+            refusal.issues = issues
+                .into_iter()
+                .map(|issue| {
+                    let args = issue.args.iter().fold(Args::new(), |args, (name, value)| {
+                        issue_arg(args, name, value)
+                    });
+                    TextIssueView {
+                        line: issue.line,
+                        column: issue.column,
+                        length: issue.length,
+                        text: self.localizer.message(&Key::from_static(issue.key), &args),
+                    }
+                })
+                .collect();
+        }
+        Some(executed)
+    }
+
     pub(crate) fn edit_decoder(
         &mut self,
         state: &mut State,

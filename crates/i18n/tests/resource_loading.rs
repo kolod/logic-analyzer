@@ -56,7 +56,16 @@ fn every_message_of_every_language_formats_without_a_problem() {
             .trusted("kept", "2")
             .uint("percent", 3)
             .trusted("rate", "1 MHz")
-            .trusted("length", "1 s");
+            .trusted("length", "1 s")
+            // The issues of a text of formulas (spec 030).
+            .trusted("operator", "nand")
+            .trusted("index", "4")
+            .trusted("width", "4")
+            .trusted("left", "4")
+            .trusted("right", "3")
+            .trusted("expected", "value")
+            .trusted("at", "token")
+            .text("found", ";");
         for id in &ids {
             let text = l.message(
                 &Key::from_static(Box::leak(id.clone().into_boxed_str())),

@@ -60,6 +60,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// What the decoder was called with, in order.

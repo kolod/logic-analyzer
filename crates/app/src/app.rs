@@ -233,6 +233,22 @@ pub enum Message {
     DecoderOptionCommit(u32, String),
     /// A switch option of a decoder instance was changed.
     DecoderOptionFlag(u32, String, bool),
+    /// The draft of a text option of a decoder instance was edited (`formula_editor.rs`).
+    FormulaEdited(u32, String, iced::widget::text_editor::Action),
+    /// The draft of a text option is applied: Apply, or Ctrl+Enter in the editor.
+    FormulaApplied(u32, String),
+    /// The user left the editor of a text option (a mouse press outside it, or Escape): a changed draft is applied.
+    FormulaLeft(u32, String),
+    /// The name typed in the **Add input** field of an instance changed.
+    InputNameEdited(u32, String),
+    /// The name typed in the **Add input** field is added as an input with no channel yet.
+    InputAdded(u32),
+    /// The new name typed for the input (instance, name as its roles write it) changed.
+    InputRenameEdited(u32, String, String),
+    /// The new name typed for the input is applied (`Command::RenameDecoderInput`).
+    InputRenamed(u32, String),
+    /// An input added in the block that has no channel yet is dropped.
+    InputDropped(u32, String),
     /// A generator option of a decoder instance changed (`errors` or `error_rate`).
     DecoderGenerator(u32, &'static str, i64),
     /// The text of the generator's error rate changed.
@@ -605,6 +621,18 @@ pub struct App {
     /// The decoders whose properties are folded away.
     folded_decoders: std::collections::BTreeSet<u32>,
     option_texts: std::collections::BTreeMap<(u32, String), String>,
+    /// The drafts of the text options of the instances (the formulas of Logic expressions).
+    formula_drafts: crate::formula_editor::Drafts,
+    /// The text option whose draft was applied last, for the issues of a refusal.
+    formula_applied: Option<(u32, String)>,
+    /// The inputs added in the block of an instance that have no channel yet, so no role: by instance, in the
+    /// order added, as their roles write them.
+    added_inputs: std::collections::BTreeMap<u32, Vec<String>>,
+    /// The name typed in the **Add input** field, by instance, and why it was refused when it was.
+    input_names:
+        std::collections::BTreeMap<u32, (String, Option<la_host::free_inputs::InputNameRefused>)>,
+    /// The new names typed for inputs, by instance and input.
+    input_renames: std::collections::BTreeMap<(u32, String), String>,
     /// The numbers typed into number options and not yet applied (applied when the field loses the focus or
     /// on Enter), by instance and option.
     number_drafts: std::collections::BTreeMap<(u32, String), i64>,
@@ -864,6 +892,11 @@ impl App {
             zoom_animation: None,
             folded_decoders: std::collections::BTreeSet::new(),
             option_texts: std::collections::BTreeMap::new(),
+            formula_drafts: crate::formula_editor::Drafts::default(),
+            formula_applied: None,
+            added_inputs: std::collections::BTreeMap::new(),
+            input_names: std::collections::BTreeMap::new(),
+            input_renames: std::collections::BTreeMap::new(),
             number_drafts: std::collections::BTreeMap::new(),
             instance: None,
             pending_pan: None,
@@ -879,6 +912,7 @@ impl App {
             editing: None,
         };
         app.sync_texts();
+        app.sync_drafts();
         app.refresh();
         app
     }
@@ -888,6 +922,46 @@ impl App {
     }
 
     /// Copies the numbers of the configuration into the text fields.
+    /// Brings the drafts of the text options up to date with the setups, and drops those of removed instances.
+    fn sync_drafts(&mut self) {
+        let state = self.shell.state();
+        let mut options: Vec<(u32, String, String)> = Vec::new();
+        for instance in &state.decoders.instances {
+            let Some(entry) = state
+                .decoders
+                .catalogue
+                .iter()
+                .find(|c| c.id == instance.setup.decoder)
+            else {
+                continue;
+            };
+            for option in &entry.options {
+                if let CatalogueOptionKind::Text { .. } = option.kind {
+                    let current = match instance.setup.options.get(&option.id) {
+                        Some(Value::Text(text)) => text.clone(),
+                        _ => String::new(),
+                    };
+                    options.push((instance.id, option.id.clone(), current));
+                }
+            }
+        }
+        self.formula_drafts
+            .retain(|id, option| options.iter().any(|(i, o, _)| *i == id && o == option));
+        for (id, option, current) in &options {
+            self.formula_drafts.sync(*id, option, current);
+        }
+        // An input added in the block is one of the instance once it has a channel.
+        let shell = &self.shell;
+        self.added_inputs.retain(|id, names| {
+            let known = shell.free_inputs(*id);
+            names.retain(|name| !known.iter().any(|i| i.name == *name));
+            shell.state().decoders.instance(*id).is_some() && !names.is_empty()
+        });
+        let exists = |id: u32| shell.state().decoders.instance(id).is_some();
+        self.input_names.retain(|id, _| exists(*id));
+        self.input_renames.retain(|(id, _), _| exists(*id));
+    }
+
     fn sync_texts(&mut self) {
         let config = &self.shell.state().config;
         self.rate_text = config.sample_rate_hz.to_string();
@@ -1517,6 +1591,7 @@ impl App {
         };
         let started = Instant::now();
         let task = self.update_message(message);
+        self.sync_drafts();
         crate::frame_log::record(stage, started.elapsed());
         task
     }
@@ -2166,6 +2241,71 @@ impl App {
                 option,
                 value: Value::Boolean(on),
             }),
+            Message::FormulaEdited(id, option, action) => {
+                self.formula_drafts.perform(id, &option, action);
+                Task::none()
+            }
+            // A draft the setup holds already is not sent again (Apply pressed right after leaving the field).
+            Message::FormulaApplied(id, option) => match self.formula_drafts.text(id, &option) {
+                Some(draft) if self.formula_drafts.is_changed(id, &option) => {
+                    self.formula_applied = Some((id, option.clone()));
+                    self.run(Command::SetDecoderOption {
+                        id,
+                        option,
+                        value: Value::Text(draft),
+                    })
+                }
+                _ => Task::none(),
+            },
+            Message::FormulaLeft(id, option) => {
+                self.update_message(Message::FormulaApplied(id, option))
+            }
+            Message::InputNameEdited(id, name) => {
+                self.input_names.insert(id, (name, None));
+                Task::none()
+            }
+            Message::InputAdded(id) => {
+                let typed = self
+                    .input_names
+                    .get(&id)
+                    .map(|(name, _)| name.clone())
+                    .unwrap_or_default();
+                let added = self.added_inputs.entry(id).or_default();
+                match self.shell.new_input_name(id, &typed) {
+                    Ok(name) if added.contains(&name) => {
+                        self.input_names.insert(
+                            id,
+                            (typed, Some(la_host::free_inputs::InputNameRefused::Taken)),
+                        );
+                    }
+                    Ok(name) => {
+                        added.push(name);
+                        self.input_names.remove(&id);
+                    }
+                    Err(refused) => {
+                        self.input_names.insert(id, (typed, Some(refused)));
+                    }
+                }
+                Task::none()
+            }
+            Message::InputRenameEdited(id, name, to) => {
+                self.input_renames.insert((id, name), to);
+                Task::none()
+            }
+            Message::InputRenamed(id, from) => {
+                match self.input_renames.remove(&(id, from.clone())) {
+                    Some(to) if !to.trim().is_empty() => {
+                        self.run(Command::RenameDecoderInput { id, from, to })
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::InputDropped(id, name) => {
+                if let Some(names) = self.added_inputs.get_mut(&id) {
+                    names.retain(|n| *n != name);
+                }
+                Task::none()
+            }
             Message::MenuToggled(index) => {
                 self.open_submenu = None;
                 self.tab_menu = None;
@@ -3677,6 +3817,16 @@ impl App {
                             })
                             .into()
                     }
+                    // A text option is edited in the formula editor (`formula_editor.rs`), with the
+                    // inputs it names under it.
+                    CatalogueOptionKind::Text { .. } => {
+                        if let Some(editor) =
+                            self.formula_editor(id, &option_id, option.label.clone())
+                        {
+                            block = block.push(editor);
+                        }
+                        continue;
+                    }
                 };
                 block = block.push(labelled(option.label.clone(), field));
             }
@@ -3735,6 +3885,198 @@ impl App {
             .width(Fill)
             .style(container::bordered_box)
             .into()
+    }
+
+    /// The editor of the text option `option` of instance `id`, with the free inputs of the instance.
+    fn formula_editor(&self, id: u32, option: &str, label: String) -> Option<Element<'_, Message>> {
+        // The issues of the last text refused, when it was this one.
+        let state = self.shell.state();
+        let issues = match (&state.decoders.refusal, &self.formula_applied) {
+            (Some(refusal), Some((i, o)))
+                if refusal.code == la_decoders::error::TEXT_INVALID && *i == id && o == option =>
+            {
+                refusal
+                    .issues
+                    .iter()
+                    .map(|issue| format!("{}:{}  {}", issue.line, issue.column, issue.text))
+                    .collect()
+            }
+            _ => Vec::new(),
+        };
+        crate::formula_editor::view(
+            &self.formula_drafts,
+            id,
+            option,
+            crate::formula_editor::Labels {
+                option: label,
+                apply: self.t("logic-apply"),
+                not_applied: self.t("logic-not-applied"),
+            },
+            issues,
+            self.free_input_block(id),
+        )
+    }
+
+    /// The free inputs of instance `id` (`Shell::free_inputs`, then those added here with no channel yet): each
+    /// with a picker per line, the fill buttons and a bus for the first line (027, 028), a field to rename it and
+    /// a bin, and "to be chosen" while a line the formulas need has no channel; then the **Add input** field.
+    fn free_input_block(&self, id: u32) -> Element<'_, Message> {
+        let Some(instance) = self.shell.state().decoders.instance(id) else {
+            return column![].into();
+        };
+        let mut inputs = self.shell.free_inputs(id);
+        let known = inputs.len();
+        for name in self.added_inputs.get(&id).into_iter().flatten() {
+            if !inputs.iter().any(|i| i.name == *name) {
+                inputs.push(la_host::free_inputs::FreeInputView {
+                    name: name.clone(),
+                    lines: vec![None],
+                });
+            }
+        }
+        let mut block = column![text(self.t("logic-inputs")).size(12)].spacing(6);
+        let mut unrecorded_assigned = false;
+        for (index, input) in inputs.into_iter().enumerate() {
+            let added = index >= known;
+            let upper = input.name.to_ascii_uppercase();
+            let bin = |message: Message| {
+                tooltip(
+                    button(icons::icon(Icon::Trash, false))
+                        .style(button::text)
+                        .padding(2)
+                        .on_press(message),
+                    container(text(self.t("logic-input-remove")).size(12))
+                        .padding(4)
+                        .style(container::bordered_box),
+                    tooltip::Position::Top,
+                )
+            };
+            let mut head = row![
+                text(upper.clone())
+                    .size(13)
+                    .font(iced::Font::MONOSPACE)
+                    .width(Fill)
+            ]
+            .spacing(4)
+            .align_y(iced::Alignment::Center);
+            if added {
+                head = head.push(bin(Message::InputDropped(id, input.name.clone())));
+            } else {
+                let name = input.name.clone();
+                let draft = self
+                    .input_renames
+                    .get(&(id, input.name.clone()))
+                    .map_or("", String::as_str);
+                head = head
+                    .push(
+                        text_input(&self.t("logic-input-rename"), draft)
+                            .id(input_rename_id(id, &input.name))
+                            .size(12)
+                            .width(120)
+                            .on_input(move |to| Message::InputRenameEdited(id, name.clone(), to))
+                            .on_submit(Message::InputRenamed(id, input.name.clone())),
+                    )
+                    .push(bin(Message::Run(Command::RemoveDecoderInput {
+                        id,
+                        name: input.name.clone(),
+                    })));
+            }
+            let mut lines = column![head].spacing(3);
+            if input.lines.iter().any(Option::is_none) {
+                lines = lines.push(
+                    text(self.t("logic-input-to-choose"))
+                        .size(12)
+                        .style(text::warning),
+                );
+            }
+            let count = input.lines.len();
+            for line in 0..count {
+                let role = format!("{}.{line}", input.name);
+                let rows = self.picker_rows(id, &role);
+                let current = instance.setup.channels.get(&role).copied();
+                unrecorded_assigned |= self.unrecorded_assigned(id, &role);
+                let open = self
+                    .picker
+                    .as_ref()
+                    .is_some_and(|(i, r)| *i == id && *r == role);
+                let picker = crate::channel_picker::view(crate::channel_picker::Picker {
+                    instance: id,
+                    role,
+                    rows,
+                    current,
+                    open,
+                    filter: if open { &self.picker_filter } else { "" },
+                    texts: self.picker_texts(),
+                });
+                let label = if count > 1 {
+                    format!("{upper}({line})")
+                } else {
+                    upper.clone()
+                };
+                lines = lines.push(labelled(label, picker));
+            }
+            // Once the first line is chosen, an input of several lines can be filled in one step (FR-028).
+            let first = instance
+                .setup
+                .channels
+                .contains_key(&format!("{}.0", input.name));
+            if first && count > 1 {
+                let prefix = format!("{}.", input.name);
+                let fill = |key: &'static str, by: la_host::FillBy| {
+                    button(text(self.t(key)).size(12))
+                        .style(button::secondary)
+                        .padding([2, 6])
+                        .on_press(Message::Run(Command::FillBus {
+                            id,
+                            prefix: prefix.clone(),
+                            by,
+                        }))
+                };
+                lines = lines.push(
+                    row![
+                        fill("decoder-bus-fill-following", la_host::FillBy::Following),
+                        fill("decoder-bus-fill-names", la_host::FillBy::Names),
+                    ]
+                    .spacing(4)
+                    .wrap(),
+                );
+            }
+            block = block.push(lines);
+        }
+        if unrecorded_assigned {
+            block = block.push(
+                text(self.t("decoder-channels-unrecorded"))
+                    .size(12)
+                    .style(text::danger),
+            );
+        }
+        let (typed, refused) = self
+            .input_names
+            .get(&id)
+            .map_or(("", None), |(name, refused)| (name.as_str(), *refused));
+        let add = row![
+            text_input(&self.t("logic-input-name"), typed)
+                .id(input_name_id(id))
+                .size(12)
+                .width(Fill)
+                .on_input(move |name| Message::InputNameEdited(id, name))
+                .on_submit(Message::InputAdded(id)),
+            button(text(self.t("logic-input-add")).size(12))
+                .style(button::secondary)
+                .padding([2, 6])
+                .on_press(Message::InputAdded(id)),
+        ]
+        .spacing(4)
+        .align_y(iced::Alignment::Center);
+        block = block.push(add);
+        if let Some(refused) = refused {
+            let key = match refused {
+                la_host::free_inputs::InputNameRefused::Invalid => "logic-input-name-invalid",
+                la_host::free_inputs::InputNameRefused::Taken => "logic-input-name-taken",
+            };
+            block = block.push(text(self.t(key)).size(12).style(text::danger));
+        }
+        block.into()
     }
 
     /// The rows of the channel picker of the role `role` of instance `id`, as the host lists them
@@ -4472,6 +4814,16 @@ fn open_folder(path: &std::path::Path) {
 }
 
 /// A small label above a field.
+/// The identity of the **Add input** field of instance `id`.
+fn input_name_id(id: u32) -> iced::widget::Id {
+    iced::widget::Id::from(format!("decoder-{id}-input-name"))
+}
+
+/// The identity of the field that renames the input `name` of instance `id`.
+fn input_rename_id(id: u32, name: &str) -> iced::widget::Id {
+    iced::widget::Id::from(format!("decoder-{id}-input-{name}-rename"))
+}
+
 fn labelled<'a>(label: String, field: Element<'a, Message>) -> Element<'a, Message> {
     column![text(label).size(12), field].spacing(2).into()
 }
@@ -4801,6 +5153,262 @@ mod tests {
                 la_host::plan::LaneSlot::Bus(n) => format!("B{}", plan.buses[*n].id),
             })
             .collect()
+    }
+
+    /// The formulas of a Logic expressions instance are typed in its editor and applied with Ctrl+Enter;
+    /// Enter alone breaks the line (`specs/030-logic-expressions`, T021).
+    #[test]
+    fn typing_formulas_and_ctrl_enter_applies_them() {
+        let _turn = render_turn();
+        let mut app = app_with_capture("logic-editor");
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: la_decoders::decoders::logic::ID.to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let ctrl_enter = iced::Event::Keyboard(keyboard::Event::KeyPressed {
+            key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            modified_key: keyboard::Key::Named(keyboard::key::Named::Enter),
+            physical_key: keyboard::key::Physical::Unidentified(
+                keyboard::key::NativeCode::Unidentified,
+            ),
+            location: keyboard::Location::Standard,
+            modifiers: keyboard::Modifiers::CTRL,
+            repeat: false,
+            text: None,
+        });
+        let messages: Vec<Message> = {
+            let mut ui = iced_test::Simulator::with_size(
+                crate::fonts::settings(),
+                iced::Size::new(1180.0, 900.0),
+                app.view(),
+            );
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            let _ = ui.typewrite("Y <= D0;");
+            let _ = ui.tap_key(keyboard::Key::Named(keyboard::key::Named::Enter));
+            let _ = ui.typewrite("Z <= not Y;");
+            let _ = ui.simulate([ctrl_enter]);
+            ui.into_messages().collect()
+        };
+        assert!(
+            matches!(messages.last(), Some(Message::FormulaApplied(i, o)) if *i == id && o == option),
+            "{:?}",
+            messages.last()
+        );
+        let applied = messages
+            .iter()
+            .filter(|m| matches!(m, Message::FormulaApplied(..)))
+            .count();
+        assert_eq!(applied, 1, "Enter alone does not apply");
+        for message in messages {
+            let _ = app.update(message);
+        }
+        let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+        assert_eq!(
+            setup.options.get(option),
+            Some(&Value::Text("Y <= D0;\nZ <= not Y;".to_owned()))
+        );
+        let names: Vec<String> = app
+            .shell
+            .virtual_channels(id)
+            .into_iter()
+            .map(|c| c.name)
+            .collect();
+        assert_eq!(names, ["Y", "Z"]);
+    }
+
+    /// A capture with a Logic expressions instance in the decoders panel: (app, its id).
+    fn app_with_logic(name: &str) -> (App, u32) {
+        let mut app = app_with_capture(name);
+        let _ = app.update(Message::SidePanel(la_host::SidePanel::Decoders));
+        let _ = app.update(Message::AddDecoderPicked(Choice {
+            value: la_decoders::decoders::logic::ID.to_owned(),
+            label: String::new(),
+        }));
+        let id = app.shell.state().decoders.instances.last().unwrap().id;
+        (app, id)
+    }
+
+    /// Replaces the draft of the formulas of `id` with `text`, as a paste would.
+    fn draft(app: &mut App, id: u32, text: &str) {
+        use iced::widget::text_editor::{Action, Edit};
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS.to_owned();
+        let _ = app.update(Message::FormulaEdited(
+            id,
+            option.clone(),
+            Action::SelectAll,
+        ));
+        let _ = app.update(Message::FormulaEdited(
+            id,
+            option,
+            Action::Edit(Edit::Paste(std::sync::Arc::new(text.to_owned()))),
+        ));
+    }
+
+    fn formulas(app: &App, id: u32) -> Option<Value> {
+        app.shell
+            .state()
+            .decoders
+            .instance(id)
+            .unwrap()
+            .setup
+            .options
+            .get(la_decoders::decoders::logic::OPTION_FORMULAS)
+            .cloned()
+    }
+
+    /// A refused text shows its issues under the field, `line:column  message`, and the draft is marked as not
+    /// applied; a valid text clears both (`specs/030-logic-expressions`, T027).
+    #[test]
+    fn a_refused_text_shows_its_issues_and_the_draft_is_marked() {
+        let _turn = render_turn();
+        let (mut app, id) = app_with_logic("logic-issues");
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let size = iced::Size::new(1180.0, 900.0);
+        let not_applied = app.t("logic-not-applied");
+        draft(&mut app, id, "Y <= D0 and;\nsignal <= D1;\n");
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(
+                ui.find(not_applied.as_str()).is_ok(),
+                "an edited draft is marked"
+            );
+        }
+        let _ = app.update(Message::FormulaApplied(id, option.to_owned()));
+        assert_eq!(formulas(&app, id), None, "the text is refused");
+        let issues: Vec<String> = app
+            .shell
+            .state()
+            .decoders
+            .refusal
+            .clone()
+            .unwrap()
+            .issues
+            .iter()
+            .map(|i| format!("{}:{}  {}", i.line, i.column, i.text))
+            .collect();
+        assert_eq!(issues.len(), 2);
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            for issue in &issues {
+                assert!(ui.find(issue.as_str()).is_ok(), "{issue}");
+            }
+            assert!(ui.find(not_applied.as_str()).is_ok());
+        }
+        draft(&mut app, id, "Y <= D0 and D1;\n");
+        let _ = app.update(Message::FormulaApplied(id, option.to_owned()));
+        assert_eq!(
+            formulas(&app, id),
+            Some(Value::Text("Y <= D0 and D1;\n".into()))
+        );
+        let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+        assert!(
+            ui.find(not_applied.as_str()).is_err(),
+            "an applied draft is not marked"
+        );
+        assert!(ui.find(issues[0].as_str()).is_err(), "the issues are gone");
+    }
+
+    /// Leaving the field with the mouse or with Escape applies a changed draft; leaving it unchanged does
+    /// nothing (`specs/030-logic-expressions`, T027).
+    #[test]
+    fn leaving_the_editor_applies_a_changed_draft() {
+        let _turn = render_turn();
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        let size = iced::Size::new(1180.0, 900.0);
+        for (name, by_escape) in [("logic-leave-mouse", false), ("logic-leave-escape", true)] {
+            let (mut app, id) = app_with_logic(name);
+            let label = app.t("decoder-logic-option-formulas");
+            let messages: Vec<Message> = {
+                let mut ui =
+                    iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+                ui.click(crate::formula_editor::editor_id(id, option))
+                    .unwrap();
+                let _ = ui.typewrite("Y <= not D0;");
+                if by_escape {
+                    let _ = ui.tap_key(keyboard::Key::Named(keyboard::key::Named::Escape));
+                } else {
+                    ui.click(label.as_str()).unwrap();
+                }
+                ui.into_messages().collect()
+            };
+            assert!(
+                messages
+                    .iter()
+                    .any(|m| matches!(m, Message::FormulaLeft(i, o) if *i == id && o == option)),
+                "{name}"
+            );
+            assert!(
+                !messages
+                    .iter()
+                    .any(|m| matches!(m, Message::FormulaApplied(..))),
+                "{name}"
+            );
+            for message in messages {
+                let _ = app.update(message);
+            }
+            assert_eq!(
+                formulas(&app, id),
+                Some(Value::Text("Y <= not D0;".into())),
+                "{name}"
+            );
+        }
+
+        // Apply pressed with a changed draft: the press leaves the field and applies it, the button then has
+        // nothing left to send.
+        let (mut app, id) = app_with_logic("logic-leave-apply");
+        let apply = app.t("logic-apply");
+        let messages: Vec<Message> = {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            let _ = ui.typewrite("Y <= D0;");
+            ui.click(apply.as_str()).unwrap();
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaLeft(..)))
+        );
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaApplied(..)))
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(formulas(&app, id), Some(Value::Text("Y <= D0;".into())));
+        assert!(!app.formula_drafts.is_changed(id, option));
+
+        // Unchanged: nothing is applied.
+        let (mut app, id) = app_with_logic("logic-leave-unchanged");
+        let label = app.t("decoder-logic-option-formulas");
+        let messages: Vec<Message> = {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            ui.click(crate::formula_editor::editor_id(id, option))
+                .unwrap();
+            ui.click(label.as_str()).unwrap();
+            ui.into_messages().collect()
+        };
+        assert!(
+            messages
+                .iter()
+                .any(|m| matches!(m, Message::FormulaLeft(..)))
+        );
+        for message in messages {
+            let _ = app.update(message);
+        }
+        assert_eq!(formulas(&app, id), None);
+        assert!(app.shell.state().decoders.refusal.is_none());
     }
 
     /// I2C on channels 0 and 1, the expander on it, and SPI with nothing assigned, all in the
@@ -5236,6 +5844,109 @@ mod tests {
         let _ = app.update(Message::Run(Command::RemoveDecoder(expander)));
         let mut ui = iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
         assert!(ui.find("P0").is_err());
+    }
+
+    #[test]
+    fn the_inputs_are_chosen_added_and_renamed_in_the_block() {
+        let _turn = render_turn();
+        let (mut app, id) = app_with_logic("logic-inputs");
+        let option = la_decoders::decoders::logic::OPTION_FORMULAS;
+        draft(&mut app, id, "Y <= D0 and Q;");
+        let _ = app.update(Message::FormulaApplied(id, option.to_owned()));
+        let to_choose = app.t("logic-input-to-choose");
+        let size = iced::Size::new(1180.0, 1400.0);
+        let enter = keyboard::Key::Named(keyboard::key::Named::Enter);
+
+        // No channel has the name D0 or Q, so both are to be chosen, each with one picker.
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(ui.find(to_choose.as_str()).is_ok());
+            assert!(ui.find("D0").is_ok() && ui.find("Q").is_ok());
+        }
+        assert_eq!(app.shell.free_inputs(id).len(), 2);
+        let _ = app.update(Message::PickerChoose(
+            id,
+            "d0.0".to_owned(),
+            Some(ChannelRef::Physical(0)),
+        ));
+        let _ = app.update(Message::PickerChoose(
+            id,
+            "q.0".to_owned(),
+            Some(ChannelRef::Physical(2)),
+        ));
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(
+                ui.find(to_choose.as_str()).is_err(),
+                "every line has a channel"
+            );
+        }
+
+        // A name the formulas cannot use is refused; a good one is listed, to be chosen, with no role yet.
+        let type_in = |app: &mut App, field: iced::widget::Id, typed: &str| {
+            let messages: Vec<Message> = {
+                let mut ui =
+                    iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+                ui.click(field).unwrap();
+                let _ = ui.typewrite(typed);
+                let _ = ui.tap_key(enter.clone());
+                ui.into_messages().collect()
+            };
+            for message in messages {
+                let _ = app.update(message);
+            }
+        };
+        type_in(&mut app, input_name_id(id), "and");
+        let invalid = app.t("logic-input-name-invalid");
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(ui.find(invalid.as_str()).is_ok());
+        }
+        let _ = app.update(Message::InputNameEdited(id, String::new()));
+        type_in(&mut app, input_name_id(id), "Strobe");
+        assert_eq!(app.added_inputs.get(&id), Some(&vec!["strobe".to_owned()]));
+        {
+            let mut ui =
+                iced_test::Simulator::with_size(crate::fonts::settings(), size, app.view());
+            assert!(ui.find("STROBE").is_ok());
+            assert!(ui.find(to_choose.as_str()).is_ok());
+            assert!(ui.find(invalid.as_str()).is_err());
+        }
+        assert!(
+            !app.shell
+                .state()
+                .decoders
+                .instance(id)
+                .unwrap()
+                .setup
+                .channels
+                .keys()
+                .any(|r| r.starts_with("strobe."))
+        );
+        // Once it has a channel it is an input of the instance.
+        let _ = app.update(Message::PickerChoose(
+            id,
+            "strobe.0".to_owned(),
+            Some(ChannelRef::Physical(3)),
+        ));
+        assert_eq!(app.added_inputs.get(&id), None);
+        assert!(app.shell.free_inputs(id).iter().any(|i| i.name == "strobe"));
+
+        // Renaming D0 renames its role and the formulas in one change.
+        type_in(&mut app, input_rename_id(id, "d0"), "Data");
+        let setup = &app.shell.state().decoders.instance(id).unwrap().setup;
+        assert_eq!(setup.channels.get("data.0"), Some(&ChannelRef::Physical(0)));
+        assert_eq!(
+            formulas(&app, id),
+            Some(Value::Text("Y <= Data and Q;".to_owned()))
+        );
+        assert!(
+            !app.formula_drafts.is_changed(id, option),
+            "the draft follows"
+        );
     }
 
     fn app_with_capture(name: &str) -> App {
@@ -6812,13 +7523,14 @@ mod tests {
     fn a_registered_test_decoder_appears_without_changing_the_shell() {
         let _turn = render_turn();
         let mut app = app_with_capture("decoder-registered");
-        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574 and Parallel.
-        assert_eq!(app.shell.state().decoders.catalogue.len(), 7);
+        // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574, Parallel and Logic
+        // expressions.
+        assert_eq!(app.shell.state().decoders.catalogue.len(), 8);
         app.shell
             .register_decoder(&ECHO, la_decoders::decoders::clocked_bits::create)
             .unwrap();
         let catalogue = &app.shell.state().decoders.catalogue;
-        assert_eq!(catalogue.len(), 8);
+        assert_eq!(catalogue.len(), 9);
         let echo = catalogue.iter().find(|c| c.id == "test.echo").unwrap();
         // The setup form is built from the descriptor: its signals and options.
         assert_eq!(echo.signals.len(), 2);
@@ -6901,7 +7613,7 @@ mod tests {
             .iter()
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
-        assert_eq!(names.len(), 7);
+        assert_eq!(names.len(), 8);
         assert!(names.iter().any(|(id, _)| id == "spi" || id == "uart"));
         for (id, _) in &names {
             let _ = app.update(Message::MenuToggled(menu));

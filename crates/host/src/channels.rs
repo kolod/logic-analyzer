@@ -84,7 +84,7 @@ impl Shell {
             ChannelRef::Constant(high) => if high { "1" } else { "0" }.to_owned(),
             ChannelRef::Virtual { instance, channel } => self
                 .virtual_channel(instance, channel)
-                .map_or_else(|| "?".to_owned(), |(_, name)| name.to_owned()),
+                .map_or_else(|| "?".to_owned(), |(_, name)| name),
         }
     }
 
@@ -181,7 +181,8 @@ impl Shell {
             let Some(published) = self.decoders.registry.get(&source.setup.decoder) else {
                 continue;
             };
-            if published.virtual_channels.is_empty() {
+            let count = published.published(&source.setup).len();
+            if count == 0 {
                 continue;
             }
             let mut name = self.instance_title(source);
@@ -194,7 +195,7 @@ impl Shell {
                     .text("name", &name)
                     .text("prefix", &source.identifier_prefix()),
             );
-            for index in 0..published.virtual_channels.len() {
+            for index in 0..count {
                 let Ok(channel) = u8::try_from(index) else {
                     break;
                 };
@@ -215,7 +216,7 @@ impl Shell {
     }
 
     /// The setup of `instance` and the name of its virtual channel `channel`, if both exist.
-    fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, &'static str)> {
+    fn virtual_channel(&self, instance: InstanceId, channel: u8) -> Option<(&Setup, String)> {
         self.virtual_channel_in(self.state(), instance, channel)
     }
 
@@ -225,11 +226,14 @@ impl Shell {
         state: &'s State,
         instance: InstanceId,
         channel: u8,
-    ) -> Option<(&'s Setup, &'static str)> {
+    ) -> Option<(&'s Setup, String)> {
         let view = state.decoders.instances.iter().find(|i| i.id == instance)?;
         let descriptor = self.decoders.registry.get(&view.setup.decoder)?;
-        let declared = descriptor.virtual_channels.get(usize::from(channel))?;
-        Some((&view.setup, declared.name))
+        let name = descriptor
+            .published(&view.setup)
+            .into_iter()
+            .nth(usize::from(channel))?;
+        Some((&view.setup, name))
     }
 
     /// The name of physical channel `index`, or its default label when it has none.
@@ -272,6 +276,10 @@ impl Shell {
                 return format!("{} {line}", text(bus.label));
             }
         }
+        // A line of a free input as a formula reads it: `a(3)`.
+        if let Some((name, line)) = descriptor.free_line(role) {
+            return format!("{name}({line})");
+        }
         role.to_owned()
     }
 }
@@ -293,7 +301,7 @@ impl Shell {
             .decoders
             .registry
             .get(&view.setup.decoder)
-            .and_then(|d| d.bus(prefix))
+            .and_then(|d| crate::free_inputs::LineBus::of(d, prefix))
             .ok_or_else(ignored)?;
         let first_role = bus.line_role(0);
         let Some(first) = view.setup.channels.get(&first_role).copied() else {
@@ -360,7 +368,7 @@ fn next_name(name: &str) -> Option<String> {
 }
 
 /// Whether `role` of `descriptor` must be assigned; `None` when the decoder has no such role. A bus
-/// line may be left unassigned (the host keeps a bus without gaps).
+/// line, or a line of a free input, may be left unassigned (the host keeps a bus without gaps).
 pub(crate) fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool> {
     if let Some(signal) = descriptor.signals.iter().find(|s| s.role == role) {
         return Some(signal.required);
@@ -370,6 +378,8 @@ pub(crate) fn role_required(descriptor: &Descriptor, role: &str) -> Option<bool>
         .iter()
         .find(|bus| bus_line(bus.prefix, role).is_some_and(|line| line < bus.max))
         .map(|_| false)
+        // A line of a free input may be cleared too; one the texts need is to be chosen (decoder API 2.2).
+        .or_else(|| descriptor.free_line(role).map(|_| false))
 }
 
 /// The line number of `role` in the bus `prefix` (`d3` → 3).

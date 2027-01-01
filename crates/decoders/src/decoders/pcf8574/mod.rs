@@ -80,6 +80,7 @@ pub static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &PINS,
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// The address the instance answers: `0x20 + address` or `0x38 + address`.

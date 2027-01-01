@@ -159,7 +159,105 @@ pub enum OptionKind {
         /// The default.
         default: bool,
     },
+    /// A text (decoder API 2.2), empty by default: at most `max_bytes` bytes, sanitised like a name, with line
+    /// ends and tabs kept when `multiline`.
+    Text {
+        /// The most bytes, 1 to [`MAX_TEXT_OPTION_BYTES`].
+        max_bytes: u32,
+        /// Whether it holds several lines.
+        multiline: bool,
+    },
 }
+
+/// The most bytes a text option may hold (decoder API 2.2).
+pub const MAX_TEXT_OPTION_BYTES: u32 = 65_536;
+
+/// A problem a decoder finds in the text of an option (decoder API 2.2): where it is and what it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextIssue {
+    /// The line, from 1.
+    pub line: u32,
+    /// The column, from 1, counted in characters.
+    pub column: u32,
+    /// The characters it covers, at least 1.
+    pub length: u32,
+    /// The message key, a message of the decoder.
+    pub key: &'static str,
+    /// The arguments of the message.
+    pub args: Vec<(&'static str, String)>,
+}
+
+/// Inputs whose names the setup gives (decoder API 2.2): roles `{name}.{line}`, `line` 0 to 31, the lines
+/// of one name from 0 without a gap.
+#[derive(Debug, Clone, Copy)]
+pub struct FreeInputs {
+    /// The most roles in all, at most [`MAX_CHANNELS_READ`].
+    pub max_lines: u8,
+    /// Whether a name is one the decoder accepts.
+    pub accepts: fn(&str) -> bool,
+}
+
+/// Checks the text of an option (setup, option id, text, when) and gives its issues (decoder API 2.2).
+pub type CheckText = fn(&crate::setup::Setup, &str, &str, TextCheck) -> Vec<TextIssue>;
+
+/// When a text is checked (decoder API 2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextCheck {
+    /// The text is applied, or rewritten by renaming an input: every issue, those of the channels included
+    /// (an index beyond the lines an input has).
+    Applied,
+    /// The setup changes otherwise (a channel, a session read back): a text applied before stays, and what the
+    /// channels do not give yet is to be chosen, so only the issues of the text itself.
+    Kept,
+}
+
+/// What a decoder decides from its setup (decoder API 2.2): the checks of its texts, the channels it
+/// publishes, its free inputs. Each is `None` for a decoder that does not need it.
+#[derive(Debug, Clone, Copy)]
+pub struct Dynamic {
+    /// Checks the text of option `option` (setup, option id, text): no issue means it may be applied.
+    pub check_text: Option<CheckText>,
+    /// The channels the instance publishes, in order, in place of [`Descriptor::virtual_channels`].
+    pub channels_of: Option<fn(&crate::setup::Setup) -> Vec<String>>,
+    /// The free inputs, in place of signals and buses.
+    pub free_inputs: Option<FreeInputs>,
+    /// The free inputs the texts of the setup name, with the lines they need, for the host to fill by names.
+    pub inputs_of: Option<fn(&crate::setup::Setup) -> Vec<NamedInput>>,
+    /// A text with every use of the free input `from` written `to` (text, from, to), for renaming an input.
+    pub rename_input: Option<RenameInput>,
+}
+
+/// The type of [`Dynamic::rename_input`]: the text, the old name and the new one, to the new text.
+pub type RenameInput = fn(&str, &str, &str) -> String;
+
+/// A free input a text names (decoder API 2.2), as [`Dynamic::inputs_of`] gives it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NamedInput {
+    /// The name, as the roles write it.
+    pub name: String,
+    /// The lines it needs, at least 1.
+    pub lines: u8,
+    /// Whether it is used with an index or a slice (filled as a bus), rather than as one bit (filled by its
+    /// name alone).
+    pub indexed: bool,
+}
+
+impl PartialEq for FreeInputs {
+    fn eq(&self, other: &Self) -> bool {
+        self.max_lines == other.max_lines && std::ptr::fn_addr_eq(self.accepts, other.accepts)
+    }
+}
+
+impl Eq for FreeInputs {}
+
+/// Two `Dynamic`s are equal when they are the same one: a decoder has a single static `Dynamic`.
+impl PartialEq for Dynamic {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
+}
+
+impl Eq for Dynamic {}
 
 /// One option of a decoder.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +308,8 @@ pub struct Descriptor {
     /// The `Choice` option that selects a preset: its choices are [`NO_PRESET`] and the ids of
     /// `presets`. `None` exactly when `presets` is empty.
     pub preset_option: Option<&'static str>,
+    /// What it decides from its setup (decoder API 2.2); `None` for most decoders.
+    pub dynamic: Option<&'static Dynamic>,
 }
 
 /// Splits a role into a prefix of lowercase letters and a number without leading zeros.
@@ -224,6 +324,20 @@ pub(crate) fn split_line(role: &str) -> Option<(&str, u8)> {
         return None;
     }
     Some((prefix, number.parse().ok()?))
+}
+
+/// The name and line number of a role `{name}.{line}`: a name that is not empty and a decimal line
+/// without leading zeros.
+pub(crate) fn split_free_line(role: &str) -> Option<(&str, u8)> {
+    let (name, number) = role.rsplit_once('.')?;
+    if name.is_empty()
+        || number.is_empty()
+        || !number.chars().all(|c| c.is_ascii_digit())
+        || (number.len() > 1 && number.starts_with('0'))
+    {
+        return None;
+    }
+    Some((name, number.parse().ok()?))
 }
 
 /// Whether `name` is a channel name a role may recognise: upper-case ASCII letters and digits, at most
@@ -284,6 +398,14 @@ impl OptionSpec {
                 }
             }
             OptionKind::Boolean { .. } => {}
+            OptionKind::Text { max_bytes, .. } => {
+                if max_bytes == 0 || max_bytes > MAX_TEXT_OPTION_BYTES {
+                    return Err(format!(
+                        "option `{}` holds 1 to {MAX_TEXT_OPTION_BYTES} bytes",
+                        self.id
+                    ));
+                }
+            }
         }
         Ok(())
     }
@@ -370,9 +492,79 @@ impl Descriptor {
             return Err("an output item kind is malformed or repeated".to_owned());
         }
         self.validate_virtual_channels()?;
+        self.validate_dynamic()?;
         self.validate_buses()?;
         self.validate_names()?;
         self.validate_presets()
+    }
+
+    fn validate_dynamic(&self) -> Result<(), String> {
+        let Some(dynamic) = self.dynamic else {
+            return Ok(());
+        };
+        if dynamic.channels_of.is_some() && !self.virtual_channels.is_empty() {
+            return Err("channels from the setup and declared channels together".to_owned());
+        }
+        if let Some(free) = dynamic.free_inputs {
+            if !self.signals.is_empty() || !self.buses.is_empty() {
+                return Err("free inputs with signals or buses".to_owned());
+            }
+            if usize::from(free.max_lines) > MAX_CHANNELS_READ {
+                return Err(format!("more than {MAX_CHANNELS_READ} free lines"));
+            }
+        }
+        Ok(())
+    }
+
+    /// The names of the channels an instance with `setup` publishes, in order: from
+    /// [`Dynamic::channels_of`] when the decoder has it, else those of [`Descriptor::virtual_channels`].
+    #[must_use]
+    pub fn published(&self, setup: &crate::setup::Setup) -> Vec<String> {
+        match self.dynamic.and_then(|d| d.channels_of) {
+            Some(channels_of) => channels_of(setup),
+            None => self
+                .virtual_channels
+                .iter()
+                .map(|c| c.name.to_owned())
+                .collect(),
+        }
+    }
+
+    /// The free inputs the texts of `setup` name (decoder API 2.2); none when the decoder does not say.
+    #[must_use]
+    pub fn inputs_of(&self, setup: &crate::setup::Setup) -> Vec<NamedInput> {
+        self.dynamic
+            .and_then(|d| d.inputs_of)
+            .map_or_else(Vec::new, |inputs_of| inputs_of(setup))
+    }
+
+    /// `text` with the free input `from` renamed `to` (decoder API 2.2), or `None` for a decoder that cannot.
+    #[must_use]
+    pub fn rename_input(&self, text: &str, from: &str, to: &str) -> Option<String> {
+        self.dynamic
+            .and_then(|d| d.rename_input)
+            .map(|rename| rename(text, from, to))
+    }
+
+    /// The free inputs of the decoder (decoder API 2.2), if it has them.
+    #[must_use]
+    pub fn free_inputs(&self) -> Option<FreeInputs> {
+        self.dynamic.and_then(|d| d.free_inputs)
+    }
+
+    /// The issues of the text `text` of option `option` for `setup`, checked `when`; none when the decoder
+    /// does not check it.
+    #[must_use]
+    pub fn check_text(
+        &self,
+        setup: &crate::setup::Setup,
+        option: &str,
+        text: &str,
+        when: TextCheck,
+    ) -> Vec<TextIssue> {
+        self.dynamic
+            .and_then(|d| d.check_text)
+            .map_or_else(Vec::new, |check| check(setup, option, text, when))
     }
 
     fn validate_names(&self) -> Result<(), String> {
@@ -527,10 +719,21 @@ impl Descriptor {
         self.buses.iter().find(|b| b.prefix == prefix)
     }
 
-    /// Whether `role` is a signal role or a line of a bus of this decoder.
+    /// Whether `role` is a signal role, a line of a bus or a line of a free input of this decoder.
     #[must_use]
     pub fn reads_role(&self, role: &str) -> bool {
-        self.signal(role).is_some() || self.bus_line(role).is_some()
+        self.signal(role).is_some()
+            || self.bus_line(role).is_some()
+            || self.free_line(role).is_some()
+    }
+
+    /// The name and line of a free input role `{name}.{line}` (decoder API 2.2): the decoder has free inputs
+    /// and accepts the name, and the line is below [`MAX_BUS_LINES`].
+    #[must_use]
+    pub fn free_line<'r>(&self, role: &'r str) -> Option<(&'r str, u8)> {
+        let free = self.free_inputs()?;
+        let (name, line) = split_free_line(role)?;
+        (line < MAX_BUS_LINES && (free.accepts)(name)).then_some((name, line))
     }
 
     /// The index of the virtual channel named `name`.

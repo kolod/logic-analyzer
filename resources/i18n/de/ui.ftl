@@ -532,6 +532,7 @@ notice-buses-newer = Die Busse in dieser Datei stammen aus einer neueren Version
 notice-buses-changed = Busse, die nicht wie gespeichert wiederhergestellt werden konnten: { $text }. Fehlende Leitungen wurden entfernt, und ein Bus, den die Kanalnamen nicht mehr bilden oder der weniger als zwei Leitungen hat, wurde aufgelöst.
 notice-buses-decoder-removed = Der entfernte Decoder hat seine Kanäle aus diesen Bussen genommen: { $text }. Ein Bus mit weniger als zwei Leitungen wurde aufgelöst.
 notice-source-removed = { $text } wurde entfernt: Bei den Decodern, die seine Kanäle lasen, sind diese Rollen jetzt leer. Wählen Sie andere Kanäle dafür.
+notice-outputs-removed = Eine Formel, die andere Decoder lesen, gibt es nicht mehr, deshalb haben sie diesen Kanal verloren: { $text }. Wählen Sie andere Kanäle für sie.
 notice-channel-names-cleared = Einige Kanalnamen dieser Datei sind nicht mehr erlaubt (ein doppelter Name oder einer mit Punkt), deshalb zeigen diese Kanäle ihre Standardbezeichnung: { $text }. Benennen Sie sie bei Bedarf um.
 notice-results-outdated = Die gespeicherten Ergebnisse dieser Decoder stammen von einer früheren Version, deshalb werden sie neu dekodiert: { $text }.
 settings-save-decoder-results = Decodierte Ergebnisse mit der Sitzung speichern
@@ -574,6 +575,52 @@ decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
 decoder-pcf8574-address = Adresspins A2 A1 A0
 decoder-parallel-name = Paralleler Bus
 decoder-parallel-description = Liest einen parallelen Bus (Daten- und Adressleitungen, Lese- und Schreibstrobes, Chip-Select und Steuerleitungen): ein Zyklus an jeder abtastenden Flanke eines Strobes, mit Richtung, Adresse und Daten. Eine Vorgabe setzt die Pegel und Flanken eines bekannten Busses und findet seine Leitungen an ihren Namen.
+decoder-logic-name = Logische Ausdrücke
+decoder-logic-description = Berechnet Kanäle aus Kanälen mit Formeln in einer Teilmenge von VHDL (and, or, xor, not, Ausschnitte, Vergleiche, when … else). Jeder Ausgang ist ein Kanal, der als Spur gezeigt und von anderen Decodern gelesen werden kann; die Eingänge werden an ihren Namen gefunden.
+decoder-logic-option-formulas = Formeln
+logic-apply = Anwenden
+logic-inputs = Eingänge
+logic-not-applied = Änderungen nicht übernommen
+logic-input-name = Name des neuen Eingangs
+logic-input-add = Eingang hinzufügen
+logic-input-name-invalid = Kein Name, den die Formeln verwenden können: ein lateinischer Buchstabe, dann Buchstaben, Ziffern und einzelne Unterstriche, höchstens 16 Zeichen, und kein reserviertes Wort.
+logic-input-name-taken = Ein anderer Eingang oder ein Ausgang hat diesen Namen.
+logic-input-rename = Umbenennen in…
+logic-input-remove = Eingang entfernen
+logic-input-to-choose = Noch zu wählen: Nichts wird berechnet, bis jede Leitung einen Kanal hat.
+logic-error-syntax = Erwartet { $expected ->
+    [value] ein Wert
+    [name] ein Name
+    [number] eine Zahl
+    [bit] '0' oder '1'
+    [assign] „<=“
+    [semicolon] „;“
+    [close] „)“
+    [else] „else“
+    [downto] „downto“
+    [quote] „"“
+   *[formula] eine Formel
+}, gefunden { $at ->
+    [end] das Ende des Textes
+    [line-end] das Ende der Zeile
+   *[token] „{ $found }“
+}.
+logic-error-mixed = „{ $first }“ und „{ $second }“ brauchen Klammern, die zeigen, was zuerst gilt.
+logic-error-chain = „{ $operator }“ kann nicht verkettet werden: Klammern setzen.
+logic-error-reserved = „{ $name }“ ist ein reserviertes Wort und kann kein Name sein.
+logic-error-name = „{ $name }“ ist kein gültiger Name: ein lateinischer Buchstabe, dann Buchstaben, Ziffern und einzelne Unterstriche, höchstens 16 Zeichen.
+logic-error-bits = { $text } ist keine gültige Bitfolge: 1 bis 32 Bits aus 0 und 1 oder Hexadezimalziffern nach x.
+logic-error-downto = Die Indizes von hoch nach niedrig mit „downto“ schreiben.
+logic-error-index = { $name }({ $index }) liegt außerhalb des Eingangs, der { $width } Leitungen hat.
+logic-error-width = Die Seiten haben { $left } und { $right } Bits: Werte gleicher Breite vergleichen.
+logic-error-not-bit = „{ $name }“ hat mehrere Leitungen: eine mit einem Index wählen oder mit einer Bitfolge vergleichen.
+logic-error-twice = „{ $name }“ wird zweimal zugewiesen.
+logic-error-order = „{ $name }“ wird vor seiner Formel verwendet: diese Formel nach oben verschieben.
+logic-error-input-output = „{ $name }“ ist der Name eines Eingangs und kann kein Ausgang sein.
+logic-error-too-many = Grenze von { $limit } überschritten: höchstens 32 Ausgänge, 32 Leitungen in einem Eingang und 96 Eingangsleitungen insgesamt.
+logic-error-too-deep = Tiefer als { $limit } verschachtelt: die Formel aufteilen.
+logic-error-too-long = Der Text ist länger als { $limit } Bytes.
+logic-error-more = Weitere nicht angezeigte Probleme: { $count }.
 decoder-parallel-bus-d = Daten (D)
 decoder-parallel-bus-a = Adresse (A, optional)
 decoder-parallel-signal-rd = Lesestrobe (RD, optional)

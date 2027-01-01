@@ -22,6 +22,14 @@ fn is_removed(c: char) -> bool {
         )
 }
 
+/// Whether `text` may be the value of a text option (decoder API 2.2): it holds no character that
+/// [`sanitize`] removes, except line feeds and tabs when `multiline`. The ends are not trimmed.
+#[must_use]
+pub fn is_clean_text(text: &str, multiline: bool) -> bool {
+    text.chars()
+        .all(|c| !is_removed(c) || (multiline && matches!(c, '\n' | '\t')))
+}
+
 /// `text` without control, bidirectional and invisible characters, trimmed at both ends.
 /// Applying it twice gives the same result as applying it once.
 #[must_use]

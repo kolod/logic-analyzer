@@ -1,6 +1,6 @@
 # Host API
 
-Version: 5.2
+Version: 5.3
 
 This is the authoritative description of the API between a user interface and the core. The crate
 is `la-host`; its constant `la_host::HOST_API_VERSION` and the version line above must agree (a test
@@ -150,9 +150,11 @@ redraws only the parts whose flag is set. `QUIT` means the shell may close the w
 | Decoders | `AddDecoder { decoder }` | needs a capture on screen; creates an instance of the registered decoder with default options; since 5.2 the roles whose names match one channel alone are filled (see *Roles filled by names and presets*); refused with `decoder.too_many_instances` at eight instances |
 | | `ConfigureDecoder { id, setup }` | replaces channels, options, name, lane visibility and generator options in one step; validated as a whole (`decoder.invalid_setup` names the setting in `decoders.refusal`); a valid change that alters results starts a new pass. Since 5.2 a role of `setup.filled` stays filled only when it was filled and keeps its channel |
 | | `SetDecoderChannel { id, role, channel }` | one channel assignment (a `ChannelRef`: physical, constant or virtual), or none; same validation and effect. For a bus line `{prefix}{n}`, `n` is at most the number of lines assigned (equal appends) and only the last line can be cleared, so a bus has no gap; anything else is refused with `decoder.bus_size` |
-| | `FillBus { id, prefix, by }` | fills the bus role `prefix` from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
-| | `AssignBus { id, prefix, bus }` | fills the bus role `prefix` from the bus `bus` of the capture (5.0), bit 0 to line 0: a missing line of the bus gives `Constant(false)`, and the lines after the bus's width are cleared; a bus wider than the role's `max` fills it up to its last line, with the notice `bus-lines-left-out`. Refused as `SetDecoderChannel`; ignored for a role that is not a bus |
-| | `SetDecoderOption { id, option, value }` | one option value; same validation and effect. Since 5.2, on the descriptor's `preset_option` with one of its choices, it applies the preset: its options are set, the filled roles are cleared, and the empty roles are filled again |
+| | `FillBus { id, prefix, by }` | fills the bus role `prefix` (since 5.3 also a free input, `a.`) from its first line (4.0): with `FillBy::Following`, the channels that follow it in the list of `Shell::channel_choices` (no constant); with `FillBy::Names`, the channels whose identifiers carry its prefix and the next numbers (`D0`, `D1`, ...; `DB4`, `DB5`, ...), case ignored. The lines after the first are replaced, and filling stops at the bus's `max` or at the first channel missing. Refused with `decoder.bus_size` when the first line is not set |
+| | `AssignBus { id, prefix, bus }` | fills the bus role `prefix` (since 5.3 also a free input, `a.`) from the bus `bus` of the capture (5.0), bit 0 to line 0: a missing line of the bus gives `Constant(false)`, and the lines after the bus's width are cleared; a bus wider than the role's `max` fills it up to its last line, with the notice `bus-lines-left-out`. Refused as `SetDecoderChannel`; ignored for a role that is not a bus |
+| | `SetDecoderOption { id, option, value }` | one option value; same validation and effect. Since 5.2, on the descriptor's `preset_option` with one of its choices, it applies the preset: its options are set, the filled roles are cleared, and the empty roles are filled again. Since 5.3 a `Value::Text` is checked as applied (`TextCheck::Applied`): a text with issues is refused with `decoder.text_invalid`, the setup unchanged and the issues in `decoders.refusal.issues`; the free inputs it names that have no channel are filled by names (see *Texts and free inputs*) |
+| | `RenameDecoderInput { id, from, to }` | since 5.3, for a decoder with free inputs: renames the roles `{from}.{n}` to `{to}.{n}` and the input in its texts, in one change; refused like a text with issues, or with `decoder.input_in_use` for a name another input or an output has |
+| | `RemoveDecoderInput { id, name }` | since 5.3: clears the roles of a free input; refused with `decoder.input_in_use` while a text names it |
 | | `RenameDecoder { id, name }` | sanitized, at most 64 characters |
 | | `ShowDecoderLane { id, visible }` | shows or hides the lane and its overlays |
 | | `ShowVirtualChannel { id, channel, shown }` | shows virtual channel `channel` (an index into the decoder's `virtual_channels`) as a lane right under the instance's lane, after the instance's shown channels with a lower index, every other lane keeping its place (4.0); shows a hidden one again where it was; `shown: false` removes the lane (assignments that read the channel stay); ignored for a channel the decoder does not declare. Since 5.0 `shown: false` is refused with `bus.line_in_bus` for a channel that is a line of a bus |
@@ -393,7 +395,8 @@ signals, options with their types and defaults, and since 4.0 the buses it reads
 `CatalogueEntry::virtual_channels`), the instances (setup, state `Waiting`, `Running`,
 `Finished`, `Cancelled` or `Failed`, whether the setup is complete, progress, the flags `incomplete`,
 `outdated` and `loaded`, the stable code of the last fault, and the counts of annotations and refused
-records), the reason the last command was refused (`refusal`: code and the setting), the selected
+records), the reason the last command was refused (`refusal`: code and the setting, and since 5.3 the `issues` of a refused
+text, each a `TextIssueView { line, column, length, text }` with the message localised), the selected
 annotation with its details, and the limits in force. `Versions.decoders` and the change flag
 `DECODERS` tell a shell what to redraw; results growing during a pass bump them. A pass runs on a
 supervised worker and never blocks `apply` or `poll`; closing the capture, opening a file or starting a
@@ -434,6 +437,32 @@ names its roles recognise (`Signal::names`, `Bus::names`) and presets (`Descript
   takes it out, so a later preset leaves it as the user set it.
 - **`ChannelChoice::recognised`** is true on the row of the channel a filled role has; the picker marks it.
 
+### Texts and free inputs
+
+Since 5.3 (decoder API 2.2, `specs/030-logic-expressions`) a decoder may have text options, publish channels named
+by its setup (`Descriptor::published`) and read free inputs, roles `{name}.{line}` (the Logic expressions decoder,
+[decoders/logic.md](decoders/logic.md)).
+
+- **Applying a text** (`SetDecoderOption` with `Value::Text`) checks it with `TextCheck::Applied`, every issue
+  included: an index beyond the lines an input has is one. Refused, the setup stays as it was and
+  `decoders.refusal.issues` holds every issue with its place. Changing a channel or reading a session checks the
+  texts with `TextCheck::Kept`: the lines a text needs that have no channel are to be chosen, and the instance is not
+  complete until they have one.
+- **The free inputs a text names** that have no channel are filled by names with the rules of presets: an input used
+  as one bit takes the one channel of its name (`E`), one used with an index or a slice the one run `{name}0`,
+  `{name}1`, … or the one bus of that name. A channel chosen by hand stays when the text is applied again, and an
+  input no text names keeps its channels until it is removed.
+- **`Shell::free_inputs(id)`** lists them for the block: those the texts name in order of first use, then those
+  with channels that no text names, by name, each a `FreeInputView { name, lines }`.
+  **`Shell::new_input_name(id, name)`** gives the role name of a new input, or `InputNameRefused::Invalid` or
+  `Taken`. `Shell::channel_choices` and `Shell::bus_choices` accept the lines of a free input.
+- **`RenameDecoderInput`** renames the roles and rewrites the texts with `Dynamic::rename_input` in one change,
+  checked as applied; **`RemoveDecoderInput`** clears the roles of an input no text names.
+- **The published channels follow their names**: when a change alters `Descriptor::published`, every reader of
+  the instance's channels, every `VLAN` lane and every bus line is moved to the new index of the same name (case
+  ignored). A reference to a name that is gone is cleared, those readers become incomplete, and one notice
+  `notice-outputs-removed` names them. A lane is added for each name that was not published before.
+
 The lane text of a block may since 5.2 be a message whose key ends in `-max`, with three shorter forms: the key with
 `-full` in place of `-max`, the key without the ending, and that key with `-bare` (`annotation_text_fallbacks`).
 
@@ -450,7 +479,9 @@ Saving writes `DECO` (the setup of every instance, in stack order) when there ar
 format minor 2. The payloads are defined by `specs/007-decoder-framework-annotations/contracts/deco-section.md`
 (canonical varints, every value validated, the same state giving the same bytes). Since 5.2 the writer writes
 `DECO` 4 (`specs/029-parallel-bus-decoder/contracts/api-changes.md`) when a record has a filled role or more than 16
-options, else `DECO` 3; version 4 adds the filled roles after the channels block, and both are read. Opening restores the
+options, else `DECO` 3; version 4 adds the filled roles after the channels block, and both are read. Since 5.3 it
+writes `DECO` 5 (`specs/030-logic-expressions/contracts/api-changes.md`) when a record has a text value (up to
+16 000 bytes); versions 3, 4 and 5 are read, and a saved text the decoder refuses keeps the record raw. Opening restores the
 instances and starts their passes again, or, when the file has valid results, shows them at once flagged
 `loaded` without starting a pass until the user runs one or changes the setup. A damaged section never
 fails the open: the capture opens, a warning with `decoder.section_invalid` is shown and the section is
@@ -547,6 +578,12 @@ text), capture and operation lifecycle, and every failure with its code and tech
 signal data, channel names or marker names.
 
 ## Compatibility
+
+Version 5.3 (the Logic expressions decoder, spec 030; decoder API 2.2) adds text options and their issues
+(`DecoderRefusal::issues`, `TextIssueView`, `decoder.text_invalid`), free inputs (`Shell::free_inputs`,
+`Shell::new_input_name`, the commands `RenameDecoderInput` and `RemoveDecoderInput`, `decoder.input_in_use`, and
+`FillBus`, `AssignBus` and the pickers on a free input), published channels that follow their names, and `DECO` 5.
+A shell needs no change; the block of `la-app` has the formula editor and the inputs.
 
 Version 5.2 (the Parallel decoder, spec 029; decoder API 2.1) fills the roles of a decoder from the names of the
 channels: `AddDecoder` fills them, `SetDecoderOption` on a decoder's preset option applies the preset, and

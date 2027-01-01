@@ -4,6 +4,8 @@
 //! The reader holds a snapshot, so every answer is consistent with the moment the chunk was cut
 //! and nothing can be written through it.
 
+use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::iter::Peekable;
 
 use la_storage::{CaptureReader, DerivedSnapshot, Gap, LevelState, Snapshot, TransitionIter};
@@ -29,9 +31,11 @@ pub enum Level {
 pub struct Edge {
     /// The first position with the new level.
     pub position: u64,
-    /// The signal role whose channel changed, or the prefix of the bus for a bus line.
+    /// The signal role whose channel changed, or the prefix of the bus for a bus line; empty for a
+    /// line of a free input (decoder API 2.2).
     pub role: &'static str,
-    /// The number of the bus line; 0 for a single role (decoder API 2.0).
+    /// The number of the bus line; 0 for a single role (decoder API 2.0). For a line of a free input,
+    /// the index of the line among the free lines of the reader ([`SignalReader::free_line`]).
     pub line: u8,
     /// `true` for a change from low to high.
     pub rising: bool,
@@ -51,14 +55,16 @@ pub enum ChannelSource {
 /// One assigned role or bus line of a reader.
 #[derive(Debug, Clone)]
 struct Input {
-    /// The role as the setup names it (`clk`, `d3`).
+    /// The role as the setup names it (`clk`, `d3`, `cs.0`).
     role: String,
-    /// The role, or the bus prefix for a bus line.
-    name: &'static str,
+    /// The role, or the bus prefix for a bus line (`{name}.` for a free input).
+    name: Cow<'static, str>,
     /// The bus line; 0 for a single role.
     line: u8,
-    /// Whether it is a bus line.
+    /// Whether it is a bus line (a line of a free input too).
     bus: bool,
+    /// What its edges carry as [`Edge::role`] and [`Edge::line`].
+    edge: (&'static str, u8),
     source: ChannelSource,
 }
 
@@ -98,7 +104,9 @@ pub struct SignalReader {
     snapshot: Snapshot,
     inputs: Vec<Input>,
     /// The lines the setup assigns to each bus, from line 0.
-    buses: Vec<(&'static str, u8)>,
+    buses: Vec<(Cow<'static, str>, u8)>,
+    /// The name and line of each free line, in the order of the names then of the lines.
+    free: Vec<(String, u8)>,
 }
 
 impl SignalReader {
@@ -110,9 +118,10 @@ impl SignalReader {
             .into_iter()
             .map(|(role, channel)| Input {
                 role: role.to_owned(),
-                name: role,
+                name: Cow::Borrowed(role),
                 line: 0,
                 bus: false,
+                edge: (role, 0),
                 source: ChannelSource::Recorded(channel),
             })
             .collect();
@@ -120,11 +129,13 @@ impl SignalReader {
             snapshot,
             inputs,
             buses: Vec::new(),
+            free: Vec::new(),
         }
     }
 
     /// A reader for the roles and bus lines of `descriptor` that `setup` assigns, in the order of
-    /// the signals, then of the buses and their lines. `derived` gives the channels an instance
+    /// the signals, then of the buses and their lines, then of the free inputs by name and their
+    /// lines (a free input `{name}` reads as a bus with the prefix `{name}.`). `derived` gives the channels an instance
     /// publishes, as published so far; a role whose source it does not know reads as unassigned.
     #[must_use]
     pub fn from_setup(
@@ -145,9 +156,10 @@ impl SignalReader {
             if let Some(source) = setup.channels.get(signal.role).and_then(|c| source(*c)) {
                 inputs.push(Input {
                     role: signal.role.to_owned(),
-                    name: signal.role,
+                    name: Cow::Borrowed(signal.role),
                     line: 0,
                     bus: false,
+                    edge: (signal.role, 0),
                     source,
                 });
             }
@@ -164,20 +176,68 @@ impl SignalReader {
                 if let Some(source) = source(*c) {
                     inputs.push(Input {
                         role,
-                        name: bus.prefix,
+                        name: Cow::Borrowed(bus.prefix),
                         line,
                         bus: true,
+                        edge: (bus.prefix, line),
                         source,
                     });
                 }
             }
-            buses.push((bus.prefix, length));
+            buses.push((Cow::Borrowed(bus.prefix), length));
+        }
+        // The free inputs: by name, each from line 0 up to the first line without a channel.
+        let mut by_name: BTreeMap<&str, BTreeMap<u8, ChannelRef>> = BTreeMap::new();
+        for (role, channel) in &setup.channels {
+            if let Some((name, line)) = descriptor.free_line(role) {
+                by_name.entry(name).or_default().insert(line, *channel);
+            }
+        }
+        let mut free = Vec::new();
+        for (name, lines) in by_name {
+            let prefix = format!("{name}.");
+            let mut length: u8 = 0;
+            for (line, c) in lines {
+                if line != length {
+                    break;
+                }
+                length = length.saturating_add(1);
+                let index = u8::try_from(free.len()).unwrap_or(u8::MAX);
+                free.push((name.to_owned(), line));
+                if let Some(source) = source(c) {
+                    inputs.push(Input {
+                        role: format!("{prefix}{line}"),
+                        name: Cow::Owned(prefix.clone()),
+                        line,
+                        bus: true,
+                        edge: ("", index),
+                        source,
+                    });
+                }
+            }
+            buses.push((Cow::Owned(prefix), length));
         }
         Self {
             snapshot,
             inputs,
             buses,
+            free,
         }
+    }
+
+    /// The name and line of free line `index` (decoder API 2.2): the [`Edge::line`] of an edge whose
+    /// [`Edge::role`] is empty. Free lines are numbered by name, then by line, from 0.
+    #[must_use]
+    pub fn free_line(&self, index: u8) -> Option<(&str, u8)> {
+        self.free
+            .get(usize::from(index))
+            .map(|(name, line)| (name.as_str(), *line))
+    }
+
+    /// The number of free lines (decoder API 2.2).
+    #[must_use]
+    pub fn free_lines(&self) -> usize {
+        self.free.len()
     }
 
     /// The number of positions of the snapshot.
@@ -208,12 +268,13 @@ impl SignalReader {
     }
 
     /// The number of lines the setup assigns to the bus `prefix`, counted from line 0 (decoder
-    /// API 2.0); a line whose source is not known counts and reads as missing.
+    /// API 2.0); a line whose source is not known counts and reads as missing. A free input `{name}`
+    /// is the bus `{name}.` (decoder API 2.2).
     #[must_use]
     pub fn bus_len(&self, prefix: &str) -> u8 {
         self.buses
             .iter()
-            .find(|(p, _)| *p == prefix)
+            .find(|(p, _)| p == prefix)
             .map_or(0, |(_, length)| *length)
     }
 
@@ -281,7 +342,7 @@ impl SignalReader {
                     ChannelSource::Constant(_) => continue,
                 };
                 if let Ok(iter) = iter {
-                    sources.push((input.name, input.line, iter.peekable()));
+                    sources.push((input.edge.0, input.edge.1, iter.peekable()));
                 }
             }
         }
@@ -298,6 +359,26 @@ impl SignalReader {
             .copied()
             .collect()
     }
+
+    /// The not-known ranges of the channels of other instances the roles read that intersect `[start, end)`
+    /// (decoder API 2.2), sorted by their start; they may overlap. A level becomes known or not known at their
+    /// bounds with no edge there, so a decoder that keeps the levels reads them again at each bound.
+    #[must_use]
+    pub fn not_known_in(&self, start: u64, end: u64) -> Vec<Gap> {
+        let mut ranges: Vec<Gap> = self
+            .inputs
+            .iter()
+            .filter_map(|input| match &input.source {
+                ChannelSource::Derived(derived, channel) => derived.unknown_ranges(*channel).ok(),
+                _ => None,
+            })
+            .flatten()
+            .filter(|g| g.start < end && g.end().is_none_or(|e| e > start))
+            .copied()
+            .collect();
+        ranges.sort_unstable_by_key(|g| g.start);
+        ranges
+    }
 }
 
 /// The levels of the roles of a [`SignalReader`], read with one cursor per role (decoder API 2.1): a read at a
@@ -309,7 +390,7 @@ pub struct Levels<'a> {
     reader: &'a SignalReader,
     cursors: Vec<Option<Cursor<'a>>>,
     /// For each bus, the input of each line.
-    lines: Vec<(&'static str, Vec<Option<usize>>)>,
+    lines: Vec<(&'a str, Vec<Option<usize>>)>,
     /// The inputs of the single roles.
     singles: Vec<usize>,
     /// The capture has no gap: every position before its length has a level.
@@ -327,7 +408,7 @@ impl SignalReader {
     /// Reads levels with one cursor per role (see [`Levels`]).
     #[must_use]
     pub fn levels(&self) -> Levels<'_> {
-        let mut lines: Vec<(&'static str, Vec<Option<usize>>)> = Vec::new();
+        let mut lines: Vec<(&str, Vec<Option<usize>>)> = Vec::new();
         let mut singles = Vec::new();
         for (index, input) in self.inputs.iter().enumerate() {
             if !input.bus {
@@ -337,7 +418,7 @@ impl SignalReader {
             let slot = match lines.iter().position(|(prefix, _)| *prefix == input.name) {
                 Some(slot) => slot,
                 None => {
-                    lines.push((input.name, Vec::new()));
+                    lines.push((input.name.as_ref(), Vec::new()));
                     lines.len().saturating_sub(1)
                 }
             };

@@ -48,9 +48,13 @@ pub const SOURCE_INCOMPLETE: &str = "decoder.source_incomplete";
 pub const SOURCE_REMOVED: &str = "decoder.source_removed";
 /// In pick mode, a lane that does not show a channel (a decoder's lane) was clicked.
 pub const PICK_NOT_A_CHANNEL: &str = "decoder.pick_not_a_channel";
+/// The text of an option has issues the decoder found (decoder API 2.2); the setup is unchanged.
+pub const TEXT_INVALID: &str = "decoder.text_invalid";
+/// A free input cannot be removed while a text names it, or take a name another input has (decoder API 2.2).
+pub const INPUT_IN_USE: &str = "decoder.input_in_use";
 
 /// Every code of this module, for the completeness checks.
-pub const ALL_CODES: [&str; 20] = [
+pub const ALL_CODES: [&str; 22] = [
     FAILED,
     PANICKED,
     NOT_RESPONDING,
@@ -71,6 +75,8 @@ pub const ALL_CODES: [&str; 20] = [
     SOURCE_INCOMPLETE,
     SOURCE_REMOVED,
     PICK_NOT_A_CHANNEL,
+    TEXT_INVALID,
+    INPUT_IN_USE,
 ];
 
 macro_rules! constructor {
@@ -226,4 +232,16 @@ constructor!(
     pick_not_a_channel,
     InvalidInput,
     PICK_NOT_A_CHANNEL
+);
+constructor!(
+    /// The text of an option has issues.
+    text_invalid,
+    InvalidInput,
+    TEXT_INVALID
+);
+constructor!(
+    /// A free input is named by a text, or its new name is taken.
+    input_in_use,
+    InvalidInput,
+    INPUT_IN_USE
 );

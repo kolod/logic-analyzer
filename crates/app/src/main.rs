@@ -15,6 +15,7 @@ mod decoder_view;
 mod dialogs;
 mod dwell;
 mod fonts;
+mod formula_editor;
 mod frame_log;
 mod icons;
 mod instance;

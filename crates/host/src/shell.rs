@@ -1099,6 +1099,9 @@ impl Shell {
                     .and_then(|view| self.decoders.registry.get(&view.setup.decoder))
                     .filter(|d| d.preset_option == Some(option.as_str()));
                 match (preset, &value) {
+                    (_, la_decoders::setup::Value::Text(_)) => {
+                        self.apply_text(state, id, option, value)
+                    }
                     (Some(descriptor), la_decoders::setup::Value::Choice(choice))
                         if descriptor.option(&option).is_some_and(|spec| {
                             matches!(spec.kind, la_decoders::descriptor::OptionKind::Choice { choices, .. }
@@ -1117,6 +1120,10 @@ impl Shell {
                     }),
                 }
             }
+            Command::RenameDecoderInput { id, from, to } => {
+                self.rename_decoder_input(state, id, &from, &to)
+            }
+            Command::RemoveDecoderInput { id, name } => self.remove_decoder_input(state, id, &name),
             Command::RenameDecoder { id, name } => {
                 self.edit_decoder(state, id, |setup| setup.name = name)
             }

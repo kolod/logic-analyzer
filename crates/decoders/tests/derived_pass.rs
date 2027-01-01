@@ -69,6 +69,7 @@ static RECORDER: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 type Seen = Arc<Mutex<Vec<(u64, u64)>>>;

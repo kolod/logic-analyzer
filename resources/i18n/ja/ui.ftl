@@ -532,6 +532,7 @@ notice-buses-newer = このファイルのバスは新しいバージョンで�
 notice-buses-changed = 保存時のとおりに復元できなかったバス: { $text }。存在しないラインは外し、チャンネル名がバスの規則に合わなくなったバスやラインが2本未満になったバスはグループを解除しました。
 notice-buses-decoder-removed = 削除したデコーダーのチャンネルを次のバスから外しました: { $text }。ラインが2本未満になったバスはグループを解除しました。
 notice-source-removed = { $text } が削除されました。そのチャンネルを読み取っていたデコーダーの役割は空になりました。別のチャンネルを選んでください。
+notice-outputs-removed = 他のデコーダーが読んでいた式がなくなったため、そのチャネルが外れました: { $text }。別のチャネルを選んでください。
 notice-channel-names-cleared = このファイルの一部のチャンネル名は使えなくなったため（重複した名前、またはドットを含む名前）、次のチャンネルは既定のラベルで表示されます：{ $text }。必要に応じて名前を付け直してください。
 notice-results-outdated = 次のデコーダーの保存済み結果は以前のバージョンで作成されたため、再度デコードしています：{ $text }。
 settings-save-decoder-results = デコード結果をセッションと一緒に保存する
@@ -571,6 +572,52 @@ decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
 decoder-pcf8574-address = アドレスピン A2 A1 A0
 decoder-parallel-name = パラレルバス
 decoder-parallel-description = パラレルバス（データ線とアドレス線、リード／ライトストローブ、チップセレクト、制御線）を読みます。ストローブのサンプリングエッジごとに 1 サイクルを、方向・アドレス・データとともに示します。プリセットは既知のバスのレベルとエッジを設定し、線を名前で見つけます。
+decoder-logic-name = 論理式
+decoder-logic-description = VHDL のサブセットの式（and、or、xor、not、スライス、比較、when … else）で、チャンネルからチャンネルを計算します。各出力はレーンとして表示でき、他のデコーダーで読めるチャンネルです。入力は名前で見つけます。
+decoder-logic-option-formulas = 式
+logic-apply = 適用
+logic-inputs = 入力
+logic-not-applied = 変更は適用されていません
+logic-input-name = 新しい入力の名前
+logic-input-add = 入力を追加
+logic-input-name-invalid = 数式で使える名前ではありません。ラテン文字で始め、続けて文字・数字・単独の下線を使い、16 文字以内で、予約語以外にしてください。
+logic-input-name-taken = ほかの入力または出力がこの名前を使っています。
+logic-input-rename = 名前を変更…
+logic-input-remove = 入力を削除
+logic-input-to-choose = 未選択：すべてのラインにチャンネルが割り当てられるまで何も計算されません。
+logic-error-syntax = { $expected ->
+    [value] 値
+    [name] 名前
+    [number] 数
+    [bit] '0' か '1'
+    [assign] 「<=」
+    [semicolon] 「;」
+    [close] 「)」
+    [else] 「else」
+    [downto] 「downto」
+    [quote] 「"」
+   *[formula] 式
+} が必要ですが、{ $at ->
+    [end] テキストの終わり
+    [line-end] 行の終わり
+   *[token] 「{ $found }」
+} があります。
+logic-error-mixed = 「{ $first }」と「{ $second }」には、どちらが先かを示す括弧が必要です。
+logic-error-chain = 「{ $operator }」は連ねて書けません。括弧を付けてください。
+logic-error-reserved = 「{ $name }」は予約語なので名前にできません。
+logic-error-name = 「{ $name }」は正しい名前ではありません。ラテン文字で始め、文字・数字・単独の下線で 16 文字までにしてください。
+logic-error-bits = { $text } は正しいビット列ではありません。0 と 1 で 1～32 ビット、または x の後に 16 進数字です。
+logic-error-downto = 添字は「downto」で大きい方から小さい方へ書いてください。
+logic-error-index = { $name }({ $index }) は入力の範囲外です。この入力の線は { $width } 本です。
+logic-error-width = 両辺のビット数が { $left } と { $right } です。同じ幅の値を比べてください。
+logic-error-not-bit = 「{ $name }」には複数の線があります。添字で 1 本を選ぶか、ビット列と比べてください。
+logic-error-twice = 「{ $name }」が 2 回代入されています。
+logic-error-order = 「{ $name }」がその式より前で使われています。その式を上へ移してください。
+logic-error-input-output = 「{ $name }」は入力の名前なので出力にできません。
+logic-error-too-many = 上限 { $limit } を超えています。出力は 32 個、1 つの入力の線は 32 本、入力の線は合計 96 本までです。
+logic-error-too-deep = 入れ子が { $limit } 段を超えています。式を分けてください。
+logic-error-too-long = テキストが { $limit } バイトを超えています。
+logic-error-more = 表示されていない問題: { $count }。
 decoder-parallel-bus-d = データ(D)
 decoder-parallel-bus-a = アドレス(A、省略可)
 decoder-parallel-signal-rd = リードストローブ(RD、省略可)

@@ -721,6 +721,7 @@ notice-buses-newer = The buses in this file come from a newer version and were n
 notice-buses-changed = Buses that could not be restored as saved: { $text }. Their missing lines were dropped, and a bus whose channel names no longer form it, or that has fewer than two lines left, was ungrouped.
 notice-buses-decoder-removed = The removed decoder took its channels out of these buses: { $text }. A bus left with fewer than two lines was ungrouped.
 notice-source-removed = { $text } was removed: the decoders that read its channels have those roles empty now. Choose other channels for them.
+notice-outputs-removed = A formula that other decoders read is gone, so they lost that channel: { $text }. Choose other channels for them.
 notice-channel-names-cleared = Some channel names of this file are no longer allowed (a name used twice, or one with a dot), so these channels show their default labels: { $text }. Rename them if you want.
 notice-results-outdated = The saved results of these decoders were made by an earlier version of them, so they are being decoded again: { $text }.
 settings-save-decoder-results = Save decoded results with the session
@@ -787,6 +788,52 @@ decoder-pcf8574-chip-pcf8574a = PCF8574A (0x38–0x3F)
 decoder-pcf8574-address = Address pins A2 A1 A0
 decoder-parallel-name = Parallel bus
 decoder-parallel-description = Reads a parallel bus (data and address lines, read and write strobes, chip select and control lines): one cycle at each sampling edge of a strobe, with its direction, address and data. A preset sets the levels and edges of a known bus and finds its lines by their names.
+decoder-logic-name = Logic expressions
+decoder-logic-description = Computes channels from channels with formulas in a subset of VHDL (and, or, xor, not, slices, comparisons, when … else). Each output is a channel that can be shown as a lane and read by other decoders; the inputs are found by their names.
+decoder-logic-option-formulas = Formulas
+logic-apply = Apply
+logic-inputs = Inputs
+logic-not-applied = Changes not applied
+logic-input-name = New input name
+logic-input-add = Add input
+logic-input-name-invalid = Not a name the formulas can use: a Latin letter, then letters, digits and single underscores, at most 16 characters, and not a reserved word.
+logic-input-name-taken = Another input or an output has this name.
+logic-input-rename = Rename to…
+logic-input-remove = Remove the input
+logic-input-to-choose = To be chosen: nothing is computed until every line has a channel.
+logic-error-syntax = Expected { $expected ->
+    [value] a value
+    [name] a name
+    [number] a number
+    [bit] '0' or '1'
+    [assign] “<=”
+    [semicolon] “;”
+    [close] “)”
+    [else] “else”
+    [downto] “downto”
+    [quote] “"”
+   *[formula] a formula
+}, found { $at ->
+    [end] the end of the text
+    [line-end] the end of the line
+   *[token] “{ $found }”
+}.
+logic-error-mixed = “{ $first }” and “{ $second }” need parentheses to show which comes first.
+logic-error-chain = “{ $operator }” cannot be chained: add parentheses.
+logic-error-reserved = “{ $name }” is a reserved word and cannot be a name.
+logic-error-name = “{ $name }” is not a valid name: a Latin letter, then letters, digits and single underscores, at most 16 characters.
+logic-error-bits = { $text } is not a valid bit string: 1 to 32 bits of 0 and 1, or hexadecimal digits after x.
+logic-error-downto = Write the indices from high to low with “downto”.
+logic-error-index = { $name }({ $index }) is beyond the input, which has { $width } lines.
+logic-error-width = The sides have { $left } and { $right } bits: compare values of the same width.
+logic-error-not-bit = “{ $name }” has several lines: take one with an index or compare it with a bit string.
+logic-error-twice = “{ $name }” is assigned twice.
+logic-error-order = “{ $name }” is used before its formula: move that formula above.
+logic-error-input-output = “{ $name }” is the name of an input and cannot be an output.
+logic-error-too-many = Over the limit of { $limit }: at most 32 outputs, 32 lines in one input and 96 input lines in all.
+logic-error-too-deep = Nested more than { $limit } deep: split the formula.
+logic-error-too-long = The text is longer than { $limit } bytes.
+logic-error-more = { $count } more issues are not shown.
 decoder-parallel-bus-d = Data (D)
 decoder-parallel-bus-a = Address (A, optional)
 decoder-parallel-signal-rd = Read strobe (RD, optional)

@@ -49,6 +49,7 @@ static DESCRIPTOR: Descriptor = Descriptor {
     virtual_channels: &[],
     presets: &[],
     preset_option: None,
+    dynamic: None,
 };
 
 /// What a test decoder says about its progress.

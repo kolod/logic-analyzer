@@ -73,8 +73,9 @@ fn with_decoder(dir: &TempDir) -> (Shell, u32) {
 fn a_decoder_needs_a_capture() {
     let dir = TempDir::new("deco-none");
     let mut shell = Shell::new(ShellConfig::for_tests(dir.path()));
-    // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574 and Parallel.
-    assert_eq!(shell.state().decoders.catalogue.len(), 7);
+    // The built-in decoders: the sample decoder, I2C, SPI, UART, Modbus RTU, PCF8574, Parallel and Logic
+    // expressions.
+    assert_eq!(shell.state().decoders.catalogue.len(), 8);
     assert!(shell.state().decoders.catalogue.iter().any(|c| c.id == ID));
     let outcome = shell.apply(Command::AddDecoder {
         decoder: ID.to_owned(),
